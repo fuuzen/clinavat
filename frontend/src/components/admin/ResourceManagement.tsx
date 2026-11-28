@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import { errorText, statusLabel } from "../../api";
 import { hasClientDeviceIdentity, useClientShell } from "../../client";
+import { formatJumpChain, hostJumpHosts } from "../../host-types";
 import type { DevHost, Overview, Project, User } from "../../types";
 import ClientDeviceCard from "../hosts/ClientDeviceCard";
 import { isClientDirectProject, isClientHost, isClientHostOnline } from "../hosts/client-device";
@@ -171,11 +172,12 @@ export default function ResourceManagement({ kind, overview, users, selectedUser
                 );
               }
               const connecting = connectingId === host.id;
+              const jumps = hostJumpHosts(host);
               return (
                 <article className="admin-resource-connection" key={host.id}>
                   <div className="admin-resource-connection-title"><span className="admin-resource-icon"><Server size={20} /></span><div className="admin-resource-name"><strong>{host.name}</strong><span>SSH · 远程开发环境</span></div><ResourceStatus status={host.status} /></div>
                   <MobileCardDetails label={`${host.name} 连接`} summary={<div className="admin-resource-connection-summary"><code title={`${host.username}@${host.host}:${host.port}`}>{host.username}@{host.host}</code><span>{projectCount} 个项目</span></div>}>
-                    <dl className="admin-resource-connection-details"><div><dt>连接地址</dt><dd><code>{host.username}@{host.host}:{host.port}</code></dd></div><div><dt>跳板机</dt><dd>{host.jump_host ? <code>{host.jump_username || host.username}@{host.jump_host}:{host.jump_port || 22}</code> : "直连 · 无跳板机"}</dd></div><div><dt>关联项目</dt><dd>{projectCount} 个 Workspace</dd></div></dl>
+                    <dl className="admin-resource-connection-details"><div><dt>连接地址</dt><dd><code>{host.username}@{host.host}:{host.port}</code></dd></div><div><dt>跳板机</dt><dd>{jumps.length > 0 ? <code>{formatJumpChain(jumps, host.username)}</code> : "直连 · 无跳板机"}</dd></div><div><dt>关联项目</dt><dd>{projectCount} 个 Workspace</dd></div></dl>
                     <div className="admin-resource-connection-actions"><button className="button button-secondary button-small" disabled={connecting || readOnly} title={readOnly ? readOnlyNote : undefined} onClick={() => onEditHost(host)}><Settings2 size={13} />编辑连接</button><button className="button button-secondary button-small" disabled={Boolean(connectingId) || readOnly} title={readOnly ? readOnlyNote : undefined} onClick={() => void connect(host)}>{connecting ? <LoaderCircle className="spin" size={13} /> : <Link2 size={13} />}{connecting ? "正在连接…" : "测试连接"}</button></div>
                   </MobileCardDetails>
                 </article>

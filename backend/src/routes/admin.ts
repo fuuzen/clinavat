@@ -18,6 +18,7 @@ import { adminMachineRoutes } from './admin-machines.js';
 import { adminDevHostRoutes } from './admin-dev-hosts.js';
 import { adminMaintenanceRoutes } from './admin-maintenance.js';
 import { agentEngines, engineProfiles } from '../agent/engines.js';
+import { parseJumpHosts } from '../runtime/types.js';
 
 const slotId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/);
 export function adminRoutes(app: FastifyInstance, context: Context) {
@@ -84,8 +85,9 @@ export function adminRoutes(app: FastifyInstance, context: Context) {
     const user = store.get<User>('SELECT * FROM users WHERE id=?', userId);
     if (!user) throw new HttpError(404, '用户不存在');
     const hosts = store.all<Omit<Host, 'user_id'>>(`SELECT id,name,host,port,username,kind,status,created_at,
-      jump_host,jump_port,jump_username FROM dev_hosts
-      WHERE user_id=? AND (kind IN ('ssh','client') OR ?='admin') ORDER BY kind,created_at`, user.id, user.role);
+      jump_host,jump_port,jump_username,jump_hosts FROM dev_hosts
+      WHERE user_id=? AND (kind IN ('ssh','client') OR ?='admin') ORDER BY kind,created_at`, user.id, user.role)
+      .map(host => ({ ...host, jump_hosts: parseJumpHosts(host) }));
     const projects = store.all<Pick<Project, 'id' | 'dev_host_id' | 'name' | 'remote_path' | 'local_path'
       | 'sync_status' | 'created_at' | 'path_mode' | 'execution_mode'>>(`SELECT p.id,p.dev_host_id,p.name,
       p.remote_path,p.local_path,p.sync_status,p.created_at,p.path_mode,p.execution_mode

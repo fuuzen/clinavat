@@ -46,7 +46,7 @@ export function initializeSchema(db: DatabaseSync): void {
       id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), name TEXT NOT NULL,
       host TEXT NOT NULL, port INTEGER NOT NULL, username TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'DISCONNECTED', created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      jump_host TEXT, jump_port INTEGER, jump_username TEXT,
+      jump_host TEXT, jump_port INTEGER, jump_username TEXT, jump_hosts TEXT,
       kind TEXT NOT NULL DEFAULT 'ssh' CHECK(kind IN ('ssh','local','client'))
     );
     CREATE TABLE IF NOT EXISTS client_devices (

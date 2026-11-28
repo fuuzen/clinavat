@@ -92,6 +92,51 @@ export class KeyStore {
     await this.validatePrivateKey(userId, privateKey);
     await this.ensureUserKey(userId);
     await atomicWrite(join(this.directory(userId), `${hostId}.enc`), this.encrypt(`${privateKey.trim()}\n`));
+    await rm(join(this.runtimeDirectory(userId), hostId), { force: true });
+  }
+
+  /**
+   * Synchronizes per-hop encrypted keys atomically (supporting jump reordering and removals).
+   * Must be called inside `withHostKeyRollback` covering all targetIds and staleIds.
+   */
+  async syncMappedHostKeys(
+    userId: string,
+    plan: { targetId: string; privateKey?: string; sourceId?: string }[],
+    staleIds: string[],
+  ): Promise<void> {
+    await this.ensureUserKey(userId);
+    const sourceBlobs = new Map<string, string | undefined>();
+    const sourceIds = [...new Set(plan.map(item => item.sourceId).filter((id): id is string => !!id))];
+    await Promise.all(sourceIds.map(async sourceId => {
+      assertIdentifier(sourceId);
+      const blob = await readFile(join(this.directory(userId), `${sourceId}.enc`), 'utf8').catch(error => {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+        throw error;
+      });
+      sourceBlobs.set(sourceId, blob);
+    }));
+    const targetIds = new Set(plan.map(item => item.targetId));
+    for (const item of plan) {
+      assertIdentifier(item.targetId);
+      if (item.privateKey) {
+        await this.importHostKey(userId, item.targetId, item.privateKey);
+      } else if (item.sourceId) {
+        const blob = sourceBlobs.get(item.sourceId);
+        if (blob !== undefined) {
+          if (item.sourceId !== item.targetId) {
+            await atomicWrite(join(this.directory(userId), `${item.targetId}.enc`), blob);
+            await rm(join(this.runtimeDirectory(userId), item.targetId), { force: true });
+          }
+        } else {
+          await this.deleteHost(userId, item.targetId);
+        }
+      } else {
+        await this.deleteHost(userId, item.targetId);
+      }
+    }
+    for (const staleId of staleIds) {
+      if (!targetIds.has(staleId)) await this.deleteHost(userId, staleId);
+    }
   }
 
   async withHostKeyRollback<T>(userId: string, hostIds: string[], operation: () => Promise<T>): Promise<T> {

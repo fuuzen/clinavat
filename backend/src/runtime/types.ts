@@ -12,6 +12,14 @@ export interface RuntimeConfig {
   mutagenBinary?: string;
 }
 
+export const maxJumpHosts = 5;
+
+export interface JumpHostEndpoint {
+  host: string;
+  port: number;
+  username: string;
+}
+
 export interface DevHost {
   id: string;
   user_id: string;
@@ -23,6 +31,38 @@ export interface DevHost {
   jump_host?: string | null;
   jump_port?: number | null;
   jump_username?: string | null;
+  jump_hosts?: string | JumpHostEndpoint[] | null;
+}
+
+export function jumpKeyId(hostId: string, index: number): string {
+  return index === 0 ? `${hostId}-jump` : `${hostId}-jump-${index}`;
+}
+
+export function parseJumpHosts(
+  host: Pick<DevHost, 'jump_host' | 'jump_port' | 'jump_username' | 'jump_hosts'>,
+): JumpHostEndpoint[] {
+  const raw = host.jump_hosts;
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed as JumpHostEndpoint[];
+    } catch {
+      // Fall back to legacy single-jump columns if stored JSON is malformed.
+    }
+  }
+  if (host.jump_host) {
+    return [{
+      host: host.jump_host,
+      port: host.jump_port ?? 22,
+      username: host.jump_username ?? '',
+    }];
+  }
+  return [];
+}
+
+export function serializeJumpHostsColumn(jumps: JumpHostEndpoint[]): string | null {
+  return jumps.length ? JSON.stringify(jumps) : null;
 }
 
 export interface WorkspaceProject {
@@ -87,10 +127,17 @@ export function assertHostOwner(userId: string, host: DevHost): void {
   if (!isValidSshHost(host.host)) throw new Error('开发机地址格式无效');
   if (!isValidSshUsername(host.username)) throw new Error('SSH 用户名格式无效');
   if (!Number.isInteger(host.port) || host.port < 1 || host.port > 65535) throw new Error('SSH 端口无效');
-  if (host.jump_host != null || host.jump_port != null || host.jump_username != null) {
-    if (!host.jump_host || !isValidSshHost(host.jump_host)) throw new Error('跳板机地址格式无效');
-    if (!host.jump_username || !isValidSshUsername(host.jump_username)) throw new Error('跳板机 SSH 用户名格式无效');
-    if (!Number.isInteger(host.jump_port) || host.jump_port! < 1 || host.jump_port! > 65535) throw new Error('跳板机 SSH 端口无效');
+  const jumps = parseJumpHosts(host);
+  if (jumps.length > maxJumpHosts) throw new Error(`最多支持 ${maxJumpHosts} 级跳板机`);
+  for (let i = 0; i < jumps.length; i++) {
+    const jump = jumps[i]!;
+    const prefix = jumps.length > 1 ? `第 ${i + 1} 级跳板机` : '跳板机';
+    if (!jump.host || !isValidSshHost(jump.host)) throw new Error(`${prefix}地址格式无效`);
+    if (!jump.username || !isValidSshUsername(jump.username)) throw new Error(`${prefix} SSH 用户名格式无效`);
+    if (!Number.isInteger(jump.port) || jump.port < 1 || jump.port > 65535) throw new Error(`${prefix} SSH 端口无效`);
+  }
+  if (!jumps.length && (host.jump_host != null || host.jump_port != null || host.jump_username != null)) {
+    throw new Error('跳板机配置不完整');
   }
 }
 

@@ -145,6 +145,8 @@ function widenNativeInspectToolsCheck(db: DatabaseSync, store: MigrationStore): 
 
 export function runMigrations(db: DatabaseSync, store: MigrationStore): void {
   addColumn(db, store, 'execution_machines', 'timezone', 'TEXT');
+  // Ordered JSON list of SSH jump hops; jump_host/jump_port/jump_username mirror the first hop for compatibility.
+  addColumn(db, store, 'dev_hosts', 'jump_hosts', 'TEXT');
   addColumn(db, store, 'sessions', 'slot_mode', "TEXT NOT NULL DEFAULT 'manual' CHECK(slot_mode IN ('manual','auto'))");
   // The Codex thread total a conversation last counted, so repeated totals are not counted twice.
   addColumn(db, store, 'sessions', 'token_usage_cursor', 'TEXT');

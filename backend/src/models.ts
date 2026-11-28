@@ -2,6 +2,7 @@ import type { PermissionMode } from './agent/permissions.js';
 import type { AgentMode, QuestionMode, RolePreset } from './agent/session-settings.js';
 import type { AgentEngine } from './agent/engines.js';
 import type { OrchestrationMode, SuperReadMode } from './agent/orchestration-tools.js';
+import type { JumpHostEndpoint } from './runtime/types.js';
 
 export interface User {
   id: string; username: string; password_hash: string; role: 'admin' | 'user'; created_at: string;
@@ -26,6 +27,7 @@ export interface Host {
   kind: 'ssh' | 'local' | 'client';
   status: string; created_at: string;
   jump_host?: string | null; jump_port?: number | null; jump_username?: string | null;
+  jump_hosts?: string | JumpHostEndpoint[] | null;
 }
 export interface ClientDevice {
   id: string;

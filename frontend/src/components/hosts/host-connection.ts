@@ -11,6 +11,7 @@ export interface HostConnection {
   status: string;
   fingerprint?: string;
   jumpFingerprint?: string;
+  jumpFingerprints?: string[];
   message?: string;
   pendingApproval?: boolean;
   viaRelay?: boolean;
@@ -24,6 +25,11 @@ export function hostConnectionMessage(name: string, connection: HostConnection) 
   const relayHint = connection.viaRelay ? "（已通过安全中继连通）" : "";
   if (!connection.fingerprint) return `${name} 已连接${relayHint}`;
   const fingerprints = [`开发机指纹 ${connection.fingerprint}`];
-  if (connection.jumpFingerprint) fingerprints.push(`跳板机指纹 ${connection.jumpFingerprint}`);
+  const jumpFingerprints = connection.jumpFingerprints?.filter(Boolean);
+  if (jumpFingerprints && jumpFingerprints.length > 1) {
+    jumpFingerprints.forEach((fp, index) => fingerprints.push(`跳板机 ${index + 1} 指纹 ${fp}`));
+  } else if (jumpFingerprints?.[0] || connection.jumpFingerprint) {
+    fingerprints.push(`跳板机指纹 ${jumpFingerprints?.[0] || connection.jumpFingerprint}`);
+  }
   return `连接成功${relayHint} · ${fingerprints.join("；")}`;
 }

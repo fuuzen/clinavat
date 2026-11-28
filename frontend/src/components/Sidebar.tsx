@@ -33,6 +33,7 @@ import {
 import ClientHubSwitch from "./ClientHubSwitch";
 import SyncProgressBar from "./projects/SyncProgressBar";
 import { statusLabel } from "../api";
+import { formatJumpChain, hostJumpHosts } from "../host-types";
 import type { DevHost, Overview, Project, Session, SyncProgress } from "../types";
 
 interface Props {
@@ -168,6 +169,7 @@ export default function Sidebar(props: Props) {
               : client
                 ? `${clientPlatformLabel(host.device?.platform)} 客户端 · ${online ? "在线" : "客户端离线，请在桌面客户端确认连接"}`
                 : undefined;
+            const jumps = client ? [] : hostJumpHosts(host);
             return (
               <div className="host-group" key={host.id}>
                 <div className="host-row">
@@ -175,8 +177,8 @@ export default function Sidebar(props: Props) {
                     {collapsed.has(host.id) ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
                     {host.kind === "local" ? <Monitor size={15} /> : client ? <Laptop size={15} /> : <Server size={15} />}
                     <span title={hostTitle}>{host.name}</span>
-                    {!client && host.jump_host && (
-                      <span className="host-jump-indicator" title={`通过 ${host.jump_username}@${host.jump_host}:${host.jump_port || 22}`}>
+                    {jumps.length > 0 && (
+                      <span className="host-jump-indicator" title={`通过 ${formatJumpChain(jumps, host.username)}`}>
                         <Network size={12} aria-label="通过跳板机连接" />
                       </span>
                     )}

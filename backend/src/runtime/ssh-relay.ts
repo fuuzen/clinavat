@@ -9,6 +9,7 @@ import {
   type ParsedRelayCommand, type SshRelayHop,
 } from './ssh-relay-protocol.js';
 import { isPrivateIpv4, TargetPolicyError, type SshTargetPolicy } from './target-policy.js';
+import { parseJumpHosts } from './types.js';
 
 export type { SshRelayHop } from './ssh-relay-protocol.js';
 
@@ -97,6 +98,7 @@ interface DevHostRow {
   port: number;
   jump_host: string | null;
   jump_port: number | null;
+  jump_hosts: string | null;
 }
 
 const defaultProbeTtlMs = 60_000;
@@ -278,19 +280,25 @@ export class SshRelayServer {
     }
 
     const host = this.store.get<DevHostRow>(
-      "SELECT id,user_id,kind,host,port,jump_host,jump_port FROM dev_hosts WHERE id=? AND user_id=? AND kind='ssh'",
+      "SELECT id,user_id,kind,host,port,jump_host,jump_port,jump_hosts FROM dev_hosts WHERE id=? AND user_id=? AND kind='ssh'",
       command.hostId, caller.userId,
     );
     if (!host) throw new Error('unknown host');
 
-    const hasJump = !!host.jump_host?.trim();
+    const firstJump = parseJumpHosts({
+      jump_host: host.jump_host,
+      jump_port: host.jump_port,
+      jump_username: '',
+      jump_hosts: host.jump_hosts,
+    })[0];
+    const hasJump = !!firstJump?.host?.trim();
     const expectedHop: SshRelayHop = hasJump ? 'jump' : 'target';
     if (command.hop !== expectedHop) {
       throw new Error(hasJump ? 'hop must be jump when jump host is configured' : 'jump host not configured');
     }
 
-    const hostname = expectedHop === 'jump' ? host.jump_host : host.host;
-    const port = expectedHop === 'jump' ? host.jump_port : host.port;
+    const hostname = expectedHop === 'jump' ? firstJump?.host : host.host;
+    const port = expectedHop === 'jump' ? firstJump?.port : host.port;
     if (!hostname || !port) throw new Error('invalid target configuration');
 
     const classified = await this.policy.classifyTarget(hostname, port);

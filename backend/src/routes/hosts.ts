@@ -4,7 +4,10 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { type Context, assertProjectIdle, hostFor, withResourceLocks } from '../context.js';
 import { HttpError, type Host, type Project } from '../models.js';
-import { isValidSshHost, isValidSshUsername } from '../runtime/types.js';
+import {
+  isValidSshHost, isValidSshUsername, maxJumpHosts, parseJumpHosts, serializeJumpHostsColumn,
+  type JumpHostEndpoint,
+} from '../runtime/types.js';
 import { mapClientRpcError } from '../client-host/workspace-adapter.js';
 import { ensureLocalHost } from '../local-host.js';
 import { localDirectories } from './local-projects.js';
@@ -21,13 +24,31 @@ const endpointFields = {
   username: z.string().trim().min(1).max(64).refine(isValidSshUsername, 'SSH 用户名格式无效'),
   privateKey: z.string().trim().min(1).max(65536).optional(),
 };
+const jumpEndpointInput = z.object({
+  ...endpointFields,
+  sourceIndex: z.number().int().min(0).max(maxJumpHosts - 1).nullable().optional(),
+});
 const hostInput = z.object({
   name: z.string().trim().min(1).max(100),
   ...endpointFields,
   jumpHost: z.object(endpointFields).nullable().optional(),
+  jumpHosts: z.array(jumpEndpointInput).max(maxJumpHosts).optional(),
 });
 const hostPatch = hostInput.partial().extend({ port: portInput.optional() });
 const hostTestInput = hostInput.omit({ name: true }).extend({ hostId: z.uuid().optional() });
+
+type JumpHopInput = z.infer<typeof jumpEndpointInput>;
+
+function resolveInputJumps(
+  input: Pick<z.infer<typeof hostPatch>, 'jumpHost' | 'jumpHosts'>,
+  legacySourceIndex?: number,
+): JumpHopInput[] | undefined {
+  if (input.jumpHosts !== undefined) return input.jumpHosts;
+  if (input.jumpHost !== undefined) {
+    return input.jumpHost ? [{ ...input.jumpHost, sourceIndex: legacySourceIndex }] : [];
+  }
+  return undefined;
+}
 
 const pendingApprovalSaveMessage =
   '该内网开发机尚未获得管理员审批，已提交审批申请，请联系管理员在「网关 / 内网开发机审批」面板批准后再连接。';
@@ -42,13 +63,14 @@ function mapTargetPolicyError(error: TargetPolicyError): HttpError {
   return new HttpError(statusCode, error.message);
 }
 
-function firstHopOf(host: Pick<Host, 'host' | 'port' | 'jump_host' | 'jump_port'>): { hop: 'target' | 'jump'; host: string; port: number } {
-  return host.jump_host
-    ? { hop: 'jump', host: host.jump_host, port: host.jump_port! }
+function firstHopOf(host: Pick<Host, 'host' | 'port' | 'jump_host' | 'jump_port' | 'jump_username' | 'jump_hosts'>): { hop: 'target' | 'jump'; host: string; port: number } {
+  const firstJump = parseJumpHosts(host)[0];
+  return firstJump
+    ? { hop: 'jump', host: firstJump.host, port: firstJump.port }
     : { hop: 'target', host: host.host, port: host.port };
 }
 
-async function classifyForSave(context: Context, host: Pick<Host, 'host' | 'port' | 'jump_host' | 'jump_port'>): Promise<ClassifiedTarget | undefined> {
+async function classifyForSave(context: Context, host: Pick<Host, 'host' | 'port' | 'jump_host' | 'jump_port' | 'jump_username' | 'jump_hosts'>): Promise<ClassifiedTarget | undefined> {
   const first = firstHopOf(host);
   try {
     return await context.targetPolicy.classifyTarget(first.host, first.port);
@@ -61,11 +83,20 @@ async function classifyForSave(context: Context, host: Pick<Host, 'host' | 'port
   }
 }
 
-function jumpFields(jump: z.infer<typeof hostInput>['jumpHost']): Pick<Host, 'jump_host' | 'jump_port' | 'jump_username'> {
+function jumpColumns(jumps: JumpHostEndpoint[]): Pick<Host, 'jump_host' | 'jump_port' | 'jump_username' | 'jump_hosts'> {
+  const first = jumps[0];
   return {
-    jump_host: jump?.host ?? null,
-    jump_port: jump?.port ?? null,
-    jump_username: jump?.username ?? null,
+    jump_host: first?.host ?? null,
+    jump_port: first?.port ?? null,
+    jump_username: first?.username ?? null,
+    jump_hosts: serializeJumpHostsColumn(jumps),
+  };
+}
+
+function formatHostResponse(host: Host) {
+  return {
+    ...host,
+    jump_hosts: parseJumpHosts(host),
   };
 }
 
@@ -113,11 +144,12 @@ export function serializeHost(context: Context, row: HostWithClientDeviceRow) {
     device_id, device_platform, device_arch, device_os_version,
     device_default_shell, device_homedir, device_last_seen_at, ...host
   } = row;
-  if (host.kind !== 'client') return host;
-  const online = context.clientHostRegistry.isOnline(host.id);
+  const formatted = formatHostResponse(host);
+  if (formatted.kind !== 'client') return formatted;
+  const online = context.clientHostRegistry.isOnline(formatted.id);
   return {
-    ...host,
-    status: online ? 'CONNECTED' : host.status,
+    ...formatted,
+    status: online ? 'CONNECTED' : formatted.status,
     device: device_id ? {
       id: device_id,
       platform: device_platform ?? '',
@@ -154,23 +186,32 @@ export function hostRoutes(app: FastifyInstance, context: Context) {
   app.post('/api/hosts', async (request, reply) => {
     const input = hostInput.parse(request.body);
     return withResourceLocks(context, [`user-hosts:${request.user.id}`], async () => {
+      const inputJumps = resolveInputJumps(input) ?? [];
+      const jumpEndpoints = inputJumps.map(({ host, port, username }) => ({ host, port, username }));
+      const jumpPrivateKeys = inputJumps.map(item => item.privateKey);
       const host: Host = {
         id: randomUUID(), user_id: request.user.id, name: input.name, host: input.host,
         port: input.port, username: input.username, status: 'DISCONNECTED',
-        kind: 'ssh', created_at: new Date().toISOString(), ...jumpFields(input.jumpHost),
+        kind: 'ssh', created_at: new Date().toISOString(), ...jumpColumns(jumpEndpoints),
       };
       const classified = await classifyForSave(context, host);
-      await validateKeys(context, request.user.id, [input.privateKey, input.jumpHost?.privateKey]);
+      await validateKeys(context, request.user.id, [input.privateKey, ...jumpPrivateKeys]);
       try {
-        await ssh.addHost(request.user.id, host, input.privateKey, input.jumpHost?.privateKey,
-          classified ? { useRelay: classified.kind === 'private' } : undefined);
-        store.run('INSERT INTO dev_hosts(id,user_id,name,host,port,username,jump_host,jump_port,jump_username) VALUES(?,?,?,?,?,?,?,?,?)',
+        await ssh.addHost(request.user.id, host, input.privateKey, jumpPrivateKeys, {
+          ...(classified ? { useRelay: classified.kind === 'private' } : {}),
+          previousJumpCount: 0,
+        });
+        store.run(
+          'INSERT INTO dev_hosts(id,user_id,name,host,port,username,jump_host,jump_port,jump_username,jump_hosts) VALUES(?,?,?,?,?,?,?,?,?,?)',
           host.id, host.user_id, host.name, host.host, host.port, host.username,
-          host.jump_host ?? null, host.jump_port ?? null, host.jump_username ?? null);
+          host.jump_host ?? null, host.jump_port ?? null, host.jump_username ?? null,
+          typeof host.jump_hosts === 'string' ? host.jump_hosts : null,
+        );
       } catch (error) {
         await ssh.deleteHost(request.user.id, host).catch(() => undefined);
         throw new HttpError(400, `无法保存 SSH 配置：${error instanceof Error ? error.message : String(error)}`);
       }
+      const responseHost = formatHostResponse(host);
       if (classified?.kind === 'private') {
         const first = firstHopOf(host);
         const approval = devHostApprovals.requestOrGet({
@@ -178,10 +219,10 @@ export function hostRoutes(app: FastifyInstance, context: Context) {
           hostname: first.host, pinnedIp: classified.pinnedIp, port: classified.port,
         });
         if (approval.status !== 'approved') {
-          return reply.code(201).send({ ...host, pendingApproval: true, approval, message: pendingApprovalSaveMessage });
+          return reply.code(201).send({ ...responseHost, pendingApproval: true, approval, message: pendingApprovalSaveMessage });
         }
       }
-      return reply.code(201).send(host);
+      return reply.code(201).send(responseHost);
     });
   });
   app.patch('/api/hosts/:id', async request => {
@@ -191,7 +232,7 @@ export function hostRoutes(app: FastifyInstance, context: Context) {
     if (existingHost.kind === 'local') throw new HttpError(403, '本机开发机为固定连接，不能修改');
     if (existingHost.kind === 'client') {
       const hasUnsupportedFields = input.host !== undefined || input.port !== undefined || input.username !== undefined
-        || input.privateKey !== undefined || input.jumpHost !== undefined;
+        || input.privateKey !== undefined || input.jumpHost !== undefined || input.jumpHosts !== undefined;
       if (hasUnsupportedFields) throw new HttpError(400, '客户端设备连接参数由客户端自动维护，仅支持修改名称');
       return withResourceLocks(context, [`host:${id}`, `user-hosts:${request.user.id}`], () => {
         if (input.name !== undefined) store.run("UPDATE dev_hosts SET name=? WHERE id=? AND kind='client'", input.name, id);
@@ -208,30 +249,45 @@ export function hostRoutes(app: FastifyInstance, context: Context) {
     const projects = store.all<Project>('SELECT * FROM projects WHERE dev_host_id=? AND user_id=?', id, request.user.id);
     return withResourceLocks(context, [`host:${id}`, `user-hosts:${request.user.id}`, ...projects.map(project => `project:${project.id}`)], async () => {
       const previous = hostFor(context, id, request.user.id);
+      const previousJumps = parseJumpHosts(previous);
+      const inputJumps = resolveInputJumps(input, previousJumps.length ? 0 : undefined);
+      const nextJumps = inputJumps
+        ? inputJumps.map(({ host, port, username }) => ({ host, port, username }))
+        : previousJumps;
+      const jumpPrivateKeys = inputJumps?.map(item => item.privateKey);
+      const jumpSourceIndices = inputJumps?.map(item => item.sourceIndex);
       const host: Host = {
         ...previous,
         name: input.name ?? previous.name,
         host: input.host ?? previous.host,
         port: input.port ?? previous.port,
         username: input.username ?? previous.username,
-        ...(input.jumpHost === undefined ? {} : jumpFields(input.jumpHost)),
+        ...(inputJumps === undefined ? {} : jumpColumns(nextJumps)),
       };
-      const targetChanged = (['host', 'port', 'jump_host', 'jump_port'] as const)
-        .some(field => (host[field] ?? null) !== (previous[field] ?? null));
+      const targetChanged = host.host !== previous.host || host.port !== previous.port
+        || nextJumps.length !== previousJumps.length
+        || nextJumps.some((jump, index) => jump.host !== previousJumps[index]!.host || jump.port !== previousJumps[index]!.port);
       const previousFirstHop = firstHopOf(previous);
       const nextFirstHop = firstHopOf(host);
       const firstHopChanged = previousFirstHop.hop !== nextFirstHop.hop
         || previousFirstHop.host !== nextFirstHop.host
         || previousFirstHop.port !== nextFirstHop.port;
-      const changed = targetChanged || !!input.privateKey || !!input.jumpHost?.privateKey
-        || (['username', 'jump_username'] as const).some(field => (host[field] ?? null) !== (previous[field] ?? null));
+      const jumpKeyOrUserChanged = Boolean(
+        inputJumps?.some((jump, index) => (
+          !!jump.privateKey
+          || jump.username !== previousJumps[index]?.username
+          || (jump.sourceIndex !== undefined && jump.sourceIndex !== index)
+          || (jump.sourceIndex === undefined && index < previousJumps.length)
+        )),
+      );
+      const changed = targetChanged || !!input.privateKey || host.username !== previous.username || jumpKeyOrUserChanged;
       if (!changed) {
         store.run('UPDATE dev_hosts SET name=? WHERE id=?', host.name, id);
-        return hostFor(context, id, request.user.id);
+        return formatHostResponse(hostFor(context, id, request.user.id));
       }
       const classified = targetChanged ? await classifyForSave(context, host) : undefined;
       for (const project of projects) await assertProjectIdle(context, project.id);
-      await validateKeys(context, request.user.id, [input.privateKey, input.jumpHost?.privateKey]);
+      await validateKeys(context, request.user.id, [input.privateKey, ...(jumpPrivateKeys ?? [])]);
       try {
         for (const project of projects) {
           await context.workspaces.pause(project);
@@ -242,19 +298,25 @@ export function hostRoutes(app: FastifyInstance, context: Context) {
         await sshRelay.revoke({ userId: request.user.id, devHostId: id }, 'host_updated');
         revokeTerminalSockets({ userId: request.user.id, devHostId: id }, '开发机连接配置已修改');
         await ssh.disconnectHost(request.user.id, previous);
-        await ssh.addHost(request.user.id, host, input.privateKey, input.jumpHost?.privateKey,
-          classified ? { useRelay: classified.kind === 'private' } : undefined);
+        await ssh.addHost(request.user.id, host, input.privateKey, jumpPrivateKeys, {
+          ...(classified ? { useRelay: classified.kind === 'private' } : {}),
+          ...(inputJumps !== undefined ? { jumpSourceIndices, previousJumpCount: previousJumps.length } : {}),
+        });
         if (firstHopChanged) {
           await revokeHostApprovals(context, request.user.id, id, 'host_target_changed', '开发机目标地址或端口已变更');
         }
-        store.run("UPDATE dev_hosts SET name=?,host=?,port=?,username=?,jump_host=?,jump_port=?,jump_username=?,status='DISCONNECTED' WHERE id=?",
+        store.run(
+          "UPDATE dev_hosts SET name=?,host=?,port=?,username=?,jump_host=?,jump_port=?,jump_username=?,jump_hosts=?,status='DISCONNECTED' WHERE id=?",
           host.name, host.host, host.port, host.username, host.jump_host ?? null,
-          host.jump_port ?? null, host.jump_username ?? null, id);
+          host.jump_port ?? null, host.jump_username ?? null,
+          typeof host.jump_hosts === 'string' ? host.jump_hosts : null, id,
+        );
       } catch (error) {
         await ssh.addHost(request.user.id, previous).catch(() => undefined);
         throw new HttpError(502, `SSH 配置更新失败，项目同步已暂停，可检查后重试：${error instanceof Error ? error.message : String(error)}`);
       }
       const updated = hostFor(context, id, request.user.id);
+      const responseHost = formatHostResponse(updated);
       if (targetChanged && classified?.kind === 'private') {
         const first = firstHopOf(updated);
         const approval = devHostApprovals.requestOrGet({
@@ -262,10 +324,10 @@ export function hostRoutes(app: FastifyInstance, context: Context) {
           hostname: first.host, pinnedIp: classified.pinnedIp, port: classified.port,
         });
         if (approval.status !== 'approved') {
-          return { ...updated, pendingApproval: true, approval, message: pendingApprovalSaveMessage };
+          return { ...responseHost, pendingApproval: true, approval, message: pendingApprovalSaveMessage };
         }
       }
-      return updated;
+      return responseHost;
     });
   });
   app.post('/api/hosts/:id/connect', async (request, reply) => {
@@ -297,14 +359,22 @@ export function hostRoutes(app: FastifyInstance, context: Context) {
     const saved = input.hostId ? hostFor(context, input.hostId, request.user.id) : undefined;
     if (saved?.kind === 'local') throw new HttpError(400, '本机开发机为固定连接，无需测试');
     if (saved?.kind === 'client') throw new HttpError(400, '客户端设备由本地客户端主动连接，无需 SSH 连接测试');
-    await validateKeys(context, request.user.id, [input.privateKey, input.jumpHost?.privateKey]);
+    const savedJumps = saved ? parseJumpHosts(saved) : [];
+    const inputJumps = resolveInputJumps(input, savedJumps.length ? 0 : undefined) ?? [];
+    const jumpEndpoints = inputJumps.map(({ host, port, username }) => ({ host, port, username }));
+    const jumpPrivateKeys = inputJumps.map(item => item.privateKey);
+    const jumpSourceIndices = inputJumps.map(item => item.sourceIndex);
+    await validateKeys(context, request.user.id, [input.privateKey, ...jumpPrivateKeys]);
     const host = {
       id: saved?.id ?? randomUUID(), user_id: request.user.id, name: saved?.name ?? '连接测试',
-      host: input.host, port: input.port, username: input.username, ...jumpFields(input.jumpHost),
+      host: input.host, port: input.port, username: input.username, ...jumpColumns(jumpEndpoints),
     };
     try {
       return await ssh.probe(request.user.id, host, {
-        privateKey: input.privateKey, jumpPrivateKey: input.jumpHost?.privateKey, savedHostId: saved?.id,
+        privateKey: input.privateKey,
+        jumpPrivateKeys,
+        jumpSourceIndices,
+        savedHostId: saved?.id,
       });
     } catch (error) {
       if (error instanceof TargetPolicyError) throw mapTargetPolicyError(error);

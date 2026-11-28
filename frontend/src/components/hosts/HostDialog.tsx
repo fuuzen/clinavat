@@ -3,13 +3,14 @@ import { Check, Clock, Laptop, LoaderCircle, Plug, Plus, Server } from "lucide-r
 import { api, ApiError, errorText, post } from "../../api";
 import { hasClientDeviceIdentity, useClientShell } from "../../client";
 import type { DevHost, Overview } from "../../types";
+import { hostJumpHosts } from "../../host-types";
 import { Modal } from "../Dialogs";
 import ClientDeviceCard from "./ClientDeviceCard";
 import { clientPlatformLabel, isClientHost } from "./client-device";
 import EndpointFields, { type SshEndpoint } from "./EndpointFields";
 import IdentityFields from "./IdentityFields";
-import JumpHostFields from "./JumpHostFields";
-import { hostPayload } from "./host-form";
+import JumpHostFields, { createJumpHopDraft } from "./JumpHostFields";
+import { hostPayload, type JumpHopDraft } from "./host-form";
 import {
   hostConnectionMessage,
   type HostApprovalHint,
@@ -49,10 +50,13 @@ export default function HostDialog({ overview, initialHost, onClose, onCreated }
   const [target, setTarget] = useState<SshEndpoint>({
     host: initialHost?.host || "", port: initialHost?.port || 22, username: initialHost?.username || "",
   });
-  const [jumpEnabled, setJumpEnabled] = useState(Boolean(initialHost?.jump_host));
-  const [jump, setJump] = useState<SshEndpoint>({
-    host: initialHost?.jump_host || "", port: initialHost?.jump_port || 22, username: initialHost?.jump_username || "",
-  });
+  const initialJumps = hostJumpHosts(initialHost);
+  const [jumpEnabled, setJumpEnabled] = useState(initialJumps.length > 0);
+  const [jumps, setJumps] = useState<JumpHopDraft[]>(() =>
+    initialJumps.length > 0
+      ? initialJumps.map((hop, index) => createJumpHopDraft({ ...hop, sourceIndex: index }))
+      : [createJumpHopDraft()],
+  );
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<TestResultState | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -60,7 +64,11 @@ export default function HostDialog({ overview, initialHost, onClose, onCreated }
   const editingClient = isClientHost(initialHost);
   const [clientName, setClientName] = useState(initialHost?.name || "");
   const close = () => { if (!busy) onClose(); };
-  useEffect(() => setTestResult(null), [target, jump, jumpEnabled]);
+  useEffect(() => setTestResult(null), [target, jumps, jumpEnabled]);
+  function handleJumpEnabledChange(next: boolean) {
+    setJumpEnabled(next);
+    if (next && jumps.length === 0) setJumps([createJumpHopDraft()]);
+  }
   async function submitClientRename(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!initialHost || !clientName.trim()) return;
@@ -121,7 +129,7 @@ export default function HostDialog({ overview, initialHost, onClose, onCreated }
     // The name only labels the host, so a connection can be tested before it is filled in.
     const fields = [...form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input:not([name=name]), textarea")];
     if (!fields.every((field) => field.reportValidity())) return;
-    const { name, ...body } = hostPayload(form, target, jumpEnabled ? jump : null);
+    const { name, ...body } = hostPayload(form, target, jumpEnabled ? jumps : []);
     setTesting(true);
     setTestResult(null);
     try {
@@ -151,7 +159,7 @@ export default function HostDialog({ overview, initialHost, onClose, onCreated }
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const body = hostPayload(event.currentTarget, target, jumpEnabled ? jump : null);
+    const body = hostPayload(event.currentTarget, target, jumpEnabled ? jumps : []);
     setBusy(true);
     setError("");
     try {
@@ -192,8 +200,8 @@ export default function HostDialog({ overview, initialHost, onClose, onCreated }
           <EndpointFields value={target} onChange={setTarget} />
           <IdentityFields name="privateKey" label="开发机" editing={editing} publicKey={overview.user.ssh_public_key} />
           <JumpHostFields
-            enabled={jumpEnabled} onEnabledChange={setJumpEnabled}
-            value={jump} onChange={setJump} target={target}
+            enabled={jumpEnabled} onEnabledChange={handleJumpEnabledChange}
+            jumps={jumps} onChange={setJumps} target={target}
             editing={editing} publicKey={overview.user.ssh_public_key}
           />
           {editing && <p className="host-help">更改连接后，需重新测试连接并恢复项目同步；运行中的任务需先停止。</p>}

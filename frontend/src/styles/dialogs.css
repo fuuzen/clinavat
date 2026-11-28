@@ -175,6 +175,51 @@
   border-left: 1px solid var(--line-strong);
   padding-left: 14px;
 }
+.jump-hop-single {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.jump-hop-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 13px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.jump-hop-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.jump-hop-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text);
+}
+.jump-hop-badge {
+  font-size: 10px;
+  line-height: 1.5;
+  padding: 1px 6px;
+  border-radius: 999px;
+  color: var(--accent);
+  background: var(--accent-dim);
+}
+.jump-hop-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.jump-hop-add {
+  align-self: flex-start;
+  font-size: 12px;
+  padding: 6px 10px;
+}
 .ssh-command-preview {
   display: flex;
   flex-direction: column;

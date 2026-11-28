@@ -15,7 +15,10 @@ import {
 } from './ssh-relay-client.js';
 import { relayBindHost, type SshRelayHop, type SshRelayServer } from './ssh-relay.js';
 import { isPrivateIpv4, type SshTargetPolicy } from './target-policy.js';
-import { assertHostOwner, assertRemotePath, assertSshHost, remoteBash, shellQuote, type DevHost, type RuntimeConfig } from './types.js';
+import {
+  assertHostOwner, assertRemotePath, assertSshHost, jumpKeyId, maxJumpHosts, parseJumpHosts,
+  remoteBash, shellQuote, type DevHost, type RuntimeConfig,
+} from './types.js';
 
 const pendingApprovalProbeMessage =
   '该内网开发机尚未获得管理员审批，已提交审批申请，请联系管理员在「网关 / 内网开发机审批」面板批准后再测试。';
@@ -55,8 +58,18 @@ function endpointConfig(alias: string, endpoint: DevHost, options: EndpointConfi
 export interface HostProbeKeys {
   privateKey?: string;
   jumpPrivateKey?: string;
+  jumpPrivateKeys?: (string | undefined)[];
+  jumpSourceIndices?: (number | null | undefined)[];
   /** A saved host whose stored keys stand in for keys the probe does not replace. */
   savedHostId?: string;
+}
+
+export interface AddHostOptions {
+  useRelay?: boolean;
+  /** Original 0-based jump indices when editing an existing host, so reordered or deleted jump keys stay accurate. */
+  jumpSourceIndices?: (number | null | undefined)[];
+  /** Previous jump count before an edit, so removed jump key files are cleaned up. */
+  previousJumpCount?: number;
 }
 
 export interface HostConnectionResult {
@@ -66,6 +79,7 @@ export interface HostConnectionResult {
   approval?: DevHostApproval;
   fingerprint?: string;
   jumpFingerprint?: string;
+  jumpFingerprints?: string[];
   viaRelay?: boolean;
   message?: string;
 }
@@ -110,17 +124,25 @@ export class SshManager {
   knownHostsPath(userId: string): string { return join(this.keys.directory(userId), 'known_hosts'); }
   alias(host: DevHost): string { return `devhost-${host.id}`; }
 
+  jumpHosts(host: DevHost): DevHost[] {
+    const jumps = parseJumpHosts(host);
+    return jumps.map((jump, index) => ({
+      id: jumpKeyId(host.id, index),
+      user_id: host.user_id,
+      name: jumps.length > 1 ? `${host.name} 第 ${index + 1} 级跳板机` : `${host.name} 跳板机`,
+      host: jump.host,
+      port: jump.port,
+      username: jump.username,
+    }));
+  }
+
   jumpHost(host: DevHost): DevHost | undefined {
-    if (!host.jump_host) return undefined;
-    return {
-      id: `${host.id}-jump`, user_id: host.user_id, name: `${host.name} 跳板机`,
-      host: host.jump_host, port: host.jump_port!, username: host.jump_username!,
-    };
+    return this.jumpHosts(host)[0];
   }
 
   private firstHop(host: DevHost): { hop: SshRelayHop; endpoint: DevHost } {
-    const jump = this.jumpHost(host);
-    return jump ? { hop: 'jump', endpoint: jump } : { hop: 'target', endpoint: host };
+    const firstJump = this.jumpHosts(host)[0];
+    return firstJump ? { hop: 'jump', endpoint: firstJump } : { hop: 'target', endpoint: host };
   }
 
   private shouldUseRelay(userId: string, hostId: string, hop: SshRelayHop, hostname: string, port: number): boolean {
@@ -133,20 +155,49 @@ export class SshManager {
     userId: string,
     host: DevHost,
     privateKey?: string,
-    jumpPrivateKey?: string,
-    options?: { useRelay?: boolean },
+    jumpPrivateKeys?: string | (string | undefined)[],
+    options?: AddHostOptions,
   ): Promise<void> {
     assertHostOwner(userId, host);
     assertSshHost(host);
-    const jump = this.jumpHost(host);
-    if (jumpPrivateKey && !jump) throw new Error('请先配置跳板机，再导入其私钥');
-    await Promise.all([privateKey, jumpPrivateKey].filter((key): key is string => !!key)
-      .map(key => this.keys.validatePrivateKey(userId, key)));
+    const jumps = this.jumpHosts(host);
+    const normalizedJumpKeys = Array.isArray(jumpPrivateKeys)
+      ? jumpPrivateKeys
+      : jumpPrivateKeys !== undefined
+        ? [jumpPrivateKeys]
+        : undefined;
+    if (normalizedJumpKeys?.some(Boolean) && !jumps.length) {
+      throw new Error('请先配置跳板机，再导入其私钥');
+    }
+    if (normalizedJumpKeys && normalizedJumpKeys.length > jumps.length) {
+      throw new Error('跳板机私钥数量超过已配置的跳板机数量');
+    }
+    const keysToValidate = [privateKey, ...(normalizedJumpKeys ?? [])].filter((key): key is string => !!key);
+    await Promise.all(keysToValidate.map(key => this.keys.validatePrivateKey(userId, key)));
     await this.ensureUserKey(userId);
-    const keyIds = [...(privateKey ? [host.id] : []), ...(jumpPrivateKey && jump ? [jump.id] : [])];
-    await this.keys.withHostKeyRollback(userId, keyIds, async () => {
+
+    const shouldSyncJumpKeys = normalizedJumpKeys !== undefined
+      || options?.jumpSourceIndices !== undefined
+      || options?.previousJumpCount !== undefined;
+    const staleCount = Math.max(jumps.length, options?.previousJumpCount ?? 0);
+    const staleJumpIds = Array.from({ length: staleCount }, (_, index) => jumpKeyId(host.id, index));
+    const rollbackIds = [
+      ...(privateKey ? [host.id] : []),
+      ...(shouldSyncJumpKeys ? staleJumpIds : []),
+    ];
+
+    await this.keys.withHostKeyRollback(userId, rollbackIds, async () => {
       if (privateKey) await this.keys.importHostKey(userId, host.id, privateKey);
-      if (jump && jumpPrivateKey) await this.keys.importHostKey(userId, jump.id, jumpPrivateKey);
+      if (shouldSyncJumpKeys) {
+        const plan = jumps.map((jump, index) => {
+          const sourceIndex = options?.jumpSourceIndices?.[index];
+          const sourceId = typeof sourceIndex === 'number' && Number.isInteger(sourceIndex) && sourceIndex >= 0
+            ? jumpKeyId(host.id, sourceIndex)
+            : undefined;
+          return { targetId: jump.id, privateKey: normalizedJumpKeys?.[index], sourceId };
+        });
+        await this.keys.syncMappedHostKeys(userId, plan, staleJumpIds);
+      }
       const directory = this.keys.directory(userId);
       const configDirectory = join(directory, 'config.d');
       const controlDirectory = join(this.config.dataDir, 'run', 'cm');
@@ -160,17 +211,24 @@ export class SshManager {
         ? buildConnectProxyCommand(await ensureSshRelayClient(directory, this.relayHost(), this.relayPort()), host.id, first.hop)
         : undefined;
 
-      const blocks = [];
-      for (const endpoint of [host, ...(jump ? [jump] : [])]) {
+      const blocks: string[] = [];
+      const allEndpoints = [host, ...jumps];
+      for (const endpoint of allEndpoints) {
         const controlPath = join(controlDirectory, createHash('sha256').update(`${userId}:${endpoint.id}`).digest('hex').slice(0, 24));
         if (Buffer.byteLength(controlPath) > 95) throw new Error('DATA_DIR 路径过长，无法创建 SSH 连接复用套接字');
+        const jumpIndex = jumps.findIndex(item => item.id === endpoint.id);
+        const proxyJump = endpoint.id === host.id && jumps.length
+          ? this.alias(jumps[jumps.length - 1]!)
+          : jumpIndex > 0
+            ? this.alias(jumps[jumpIndex - 1]!)
+            : undefined;
         blocks.push(endpointConfig(this.alias(endpoint), endpoint, {
           identity: await this.keys.identityPath(userId, endpoint.id),
           knownHosts: this.knownHostsPath(userId),
           hostKeyChecking: 'yes',
           controlPath,
           proxyCommand: endpoint.id === first.endpoint.id ? proxyCommand : undefined,
-          proxyJump: endpoint.id === host.id && jump ? this.alias(jump) : undefined,
+          proxyJump,
         }));
       }
       await atomicWrite(join(configDirectory, `${host.id}.conf`), blocks.join('\n'));
@@ -180,7 +238,7 @@ export class SshManager {
   async connect(userId: string, host: DevHost): Promise<HostConnectionResult> {
     assertHostOwner(userId, host);
     assertSshHost(host);
-    const jump = this.jumpHost(host);
+    const jumps = this.jumpHosts(host);
     const first = this.firstHop(host);
     const classified = this.policy ? await this.policy.classifyTarget(first.endpoint.host, first.endpoint.port) : undefined;
     if (classified?.kind === 'private' && this.approvals && !this.approvals.findApproved(userId, classified.pinnedIp, classified.port)) {
@@ -197,9 +255,9 @@ export class SshManager {
       ? temporaryContainerKnownHostsPath('connect')
       : join(tmpdir(), `clinavat-connect-${randomUUID()}.kh`);
     const bootstrapPath = join(this.keys.directory(userId), `connect-${randomUUID()}.conf`);
-    // ProxyJump starts a second ssh process, so both endpoints need this temporary first-use policy and known_hosts.
+    // ProxyJump starts nested ssh processes, so every hop in the chain needs this temporary first-use policy and known_hosts.
     await atomicWrite(bootstrapPath, [
-      `Host ${[host, ...(jump ? [jump] : [])].map(endpoint => this.alias(endpoint)).join(' ')}`,
+      `Host ${[host, ...jumps].map(endpoint => this.alias(endpoint)).join(' ')}`,
       '  StrictHostKeyChecking accept-new',
       `  UserKnownHostsFile ${configQuote(tempKnownHosts)}`,
       '  ControlMaster no',
@@ -212,7 +270,7 @@ export class SshManager {
     try {
       handshake = await runIsolatedHandshake({
         userId, configPath: bootstrapPath, existingKnownHostsPath: this.knownHostsPath(userId),
-        host, alias: this.alias(host), jump, jumpAlias: jump && this.alias(jump),
+        host, alias: this.alias(host), jumps, jumpAliases: jumps.map(jump => this.alias(jump)),
         sshBinary: this.config.sshBinary ?? 'ssh', sshKeygenBinary: this.config.sshKeygenBinary ?? 'ssh-keygen',
         execution: this.execution, containerKnownHostsPath: tempKnownHosts,
       });
@@ -227,6 +285,7 @@ export class SshManager {
     return {
       ok: true, status: 'CONNECTED', fingerprint: handshake.fingerprint,
       ...(handshake.jumpFingerprint ? { jumpFingerprint: handshake.jumpFingerprint } : {}),
+      ...(handshake.jumpFingerprints?.length ? { jumpFingerprints: handshake.jumpFingerprints } : {}),
       viaRelay,
     };
   }
@@ -235,7 +294,7 @@ export class SshManager {
   async probe(userId: string, host: DevHost, keys: HostProbeKeys): Promise<HostConnectionResult> {
     assertHostOwner(userId, host);
     assertSshHost(host);
-    const jump = this.jumpHost(host);
+    const jumps = this.jumpHosts(host);
     const first = this.firstHop(host);
     const classified = this.policy ? await this.policy.classifyTarget(first.endpoint.host, first.endpoint.port) : undefined;
     if (classified?.kind === 'private' && this.approvals && !this.approvals.findApproved(userId, classified.pinnedIp, classified.port)) {
@@ -249,14 +308,15 @@ export class SshManager {
     const viaRelay = this.isLxd && classified?.kind === 'private';
     const generated = await this.ensureUserKey(userId);
     const temporaryFiles: string[] = [];
-    const identity = async (privateKey: string | undefined, savedId: string | undefined) => {
-      if (!privateKey) return savedId ? this.keys.identityPath(userId, savedId) : generated.privateKeyPath;
+    const identity = async (privateKey: string | undefined, savedKeyId: string | undefined) => {
+      if (!privateKey) return savedKeyId ? this.keys.identityPath(userId, savedKeyId) : generated.privateKeyPath;
       const path = await this.keys.writeTemporaryIdentity(userId, privateKey);
       temporaryFiles.push(path);
       return path;
     };
 
     const alias = `probe-${randomUUID()}`;
+    const jumpAliases = jumps.map((_, index) => (index === 0 ? `${alias}-jump` : `${alias}-jump-${index}`));
     const directory = this.keys.directory(userId);
     const configPath = join(directory, `${alias}.conf`);
     temporaryFiles.push(configPath);
@@ -271,35 +331,45 @@ export class SshManager {
       const scriptPath = await ensureSshRelayClient(directory, this.relayHost(), this.relayPort());
       probeToken = randomBytes(24).toString('hex');
       this.relay.registerProbeToken(probeToken, {
-        userId, pinnedIp: classified.pinnedIp, port: classified.port, ttlMs: 60_000, maxUses: jump ? 2 : 1,
+        userId, pinnedIp: classified.pinnedIp, port: classified.port, ttlMs: 60_000, maxUses: jumps.length + 1,
       });
       probeProxyCommand = buildProbeProxyCommand(scriptPath, probeToken);
     }
 
+    const perJumpKeys = keys.jumpPrivateKeys ?? (keys.jumpPrivateKey ? [keys.jumpPrivateKey] : []);
     try {
       const shared = { knownHosts: tempKnownHosts, hostKeyChecking: 'accept-new' as const };
+      const jumpBlocks = await Promise.all(jumps.map(async (jump, index) => {
+        const sourceIndex = keys.jumpSourceIndices ? keys.jumpSourceIndices[index] : index;
+        const savedJumpKeyId = keys.savedHostId && typeof sourceIndex === 'number' && Number.isInteger(sourceIndex) && sourceIndex >= 0
+          ? jumpKeyId(keys.savedHostId, sourceIndex)
+          : undefined;
+        return endpointConfig(jumpAliases[index]!, jump, {
+          ...shared,
+          identity: await identity(perJumpKeys[index], savedJumpKeyId),
+          proxyCommand: index === 0 ? probeProxyCommand : undefined,
+          proxyJump: index > 0 ? jumpAliases[index - 1] : undefined,
+        });
+      }));
       await atomicWrite(configPath, [
         endpointConfig(alias, host, {
           ...shared,
           identity: await identity(keys.privateKey, keys.savedHostId),
-          proxyCommand: !jump ? probeProxyCommand : undefined,
-          proxyJump: jump && `${alias}-jump`,
+          proxyCommand: !jumps.length ? probeProxyCommand : undefined,
+          proxyJump: jumps.length ? jumpAliases[jumps.length - 1] : undefined,
         }),
-        ...(jump ? [endpointConfig(`${alias}-jump`, jump, {
-          ...shared,
-          identity: await identity(keys.jumpPrivateKey, keys.savedHostId && `${keys.savedHostId}-jump`),
-          proxyCommand: probeProxyCommand,
-        })] : []),
+        ...jumpBlocks,
       ].join('\n'));
       const handshake = await runIsolatedHandshake({
         userId, configPath, existingKnownHostsPath: this.knownHostsPath(userId),
-        host, alias, jump, jumpAlias: jump && `${alias}-jump`,
+        host, alias, jumps, jumpAliases,
         sshBinary: this.config.sshBinary ?? 'ssh', sshKeygenBinary: this.config.sshKeygenBinary ?? 'ssh-keygen',
         execution: this.execution, containerKnownHostsPath: tempKnownHosts,
       });
       return {
         ok: true, status: 'CONNECTED', fingerprint: handshake.fingerprint,
         ...(handshake.jumpFingerprint ? { jumpFingerprint: handshake.jumpFingerprint } : {}),
+        ...(handshake.jumpFingerprints?.length ? { jumpFingerprints: handshake.jumpFingerprints } : {}),
         viaRelay,
       };
     } finally {
@@ -321,11 +391,11 @@ export class SshManager {
     await this.addHost(userId, host, undefined, undefined, { useRelay: viaRelay });
     this.masters.set(`${userId}:${host.id}`, { userId, host });
     if (this.execution?.kind === 'vm') {
-      const jump = this.jumpHost(host);
+      const jumps = this.jumpHosts(host);
       const execConfigPath = join(this.keys.directory(userId), `exec-${randomUUID()}.conf`);
-      // ProxyJump spawns a child ssh that does not inherit target CLI -o flags, so disable ControlMaster in a temporary config.
+      // ProxyJump spawns child ssh processes that do not inherit target CLI -o flags, so disable ControlMaster in a temporary config.
       await atomicWrite(execConfigPath, [
-        `Host ${[host, ...(jump ? [jump] : [])].map(endpoint => this.alias(endpoint)).join(' ')}`,
+        `Host ${[host, ...jumps].map(endpoint => this.alias(endpoint)).join(' ')}`,
         '  ControlMaster no',
         '  ControlPath none',
         'Host *',
@@ -398,12 +468,13 @@ export class SshManager {
     await this.disconnectHost(userId, host);
     await rm(join(this.keys.directory(userId), 'config.d', `${host.id}.conf`), { force: true });
     await this.keys.deleteHost(userId, host.id);
-    await this.keys.deleteHost(userId, `${host.id}-jump`);
+    const jumpSlots = Math.max(this.jumpHosts(host).length, maxJumpHosts);
+    await Promise.all(Array.from({ length: jumpSlots }, (_, index) => this.keys.deleteHost(userId, jumpKeyId(host.id, index))));
   }
 
   async disconnectHost(userId: string, host: DevHost): Promise<void> {
     assertHostOwner(userId, host);
-    for (const endpoint of [host, ...(this.jumpHost(host) ? [this.jumpHost(host)!] : [])]) {
+    for (const endpoint of [host, ...this.jumpHosts(host)]) {
       await runCommand(this.config.sshBinary ?? 'ssh', ['-F', this.configPath(userId), '-O', 'exit', this.alias(endpoint)], { timeout: 5000 }).catch(() => undefined);
     }
     this.masters.delete(`${userId}:${host.id}`);

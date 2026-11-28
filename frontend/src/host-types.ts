@@ -11,6 +11,12 @@ export interface ClientDevice {
   online?: boolean;
 }
 
+export interface JumpHostEndpoint {
+  host: string;
+  port: number;
+  username: string;
+}
+
 export interface DevHost {
   id: string;
   kind?: "local" | "ssh" | "client";
@@ -23,7 +29,29 @@ export interface DevHost {
   jump_host?: string | null;
   jump_port?: number | null;
   jump_username?: string | null;
+  jump_hosts?: JumpHostEndpoint[];
   device?: ClientDevice | null;
+}
+
+export function hostJumpHosts(
+  host?: Pick<DevHost, "jump_host" | "jump_port" | "jump_username" | "jump_hosts"> | null,
+): JumpHostEndpoint[] {
+  if (!host) return [];
+  if (Array.isArray(host.jump_hosts) && host.jump_hosts.length > 0) return host.jump_hosts;
+  if (host.jump_host) {
+    return [{
+      host: host.jump_host,
+      port: host.jump_port || 22,
+      username: host.jump_username || "",
+    }];
+  }
+  return [];
+}
+
+export function formatJumpChain(jumps: JumpHostEndpoint[], fallbackUsername = ""): string {
+  return jumps
+    .map((jump) => `${jump.username || fallbackUsername}@${jump.host}:${jump.port || 22}`)
+    .join(" → ");
 }
 
 export type ClientProjectMode = "direct" | "mirrored";

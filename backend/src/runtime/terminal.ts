@@ -8,6 +8,7 @@ import type { DevHostApprovalStore } from './dev-host-approvals.js';
 import { attachLocalTerminal } from './local-terminal.js';
 import { remoteCommand } from './remote-paths.js';
 import { SshManager } from './ssh.js';
+import { endpointAddress } from './ssh-probe.js';
 import { dialAuthorizedTcp, type SshTargetPolicy } from './target-policy.js';
 import { assertHostOwner, assertSshHost, type DevHost, type WorkspaceProject } from './types.js';
 import { WorkspaceManager } from './workspace.js';
@@ -206,11 +207,11 @@ export async function attachTerminal(
   assertSshHost(host);
 
   const client = new Client();
-  const jumpHost = ssh.jumpHost(host);
-  const jumpClient = jumpHost ? new Client() : undefined;
+  const jumpHosts = ssh.jumpHosts(host);
+  const jumpClients: Client[] = [];
+  const tunnels: ClientChannel[] = [];
   const terminalId = randomUUID();
   let rawSocket: Socket | undefined;
-  let tunnel: ClientChannel | undefined;
   let channel: ClientChannel | undefined;
   let closed = false;
   let bytes = 0;
@@ -230,8 +231,8 @@ export async function attachTerminal(
     activeTerminals.delete(terminalId);
     channel?.close();
     client.end();
-    tunnel?.destroy();
-    jumpClient?.end();
+    for (let i = tunnels.length - 1; i >= 0; i--) tunnels[i]!.destroy();
+    for (let i = jumpClients.length - 1; i >= 0; i--) jumpClients[i]!.end();
     if (rawSocket && !rawSocket.destroyed) rawSocket.destroy();
   };
   socket.once('close', shutdown);
@@ -255,7 +256,7 @@ export async function attachTerminal(
   });
 
   try {
-    const firstHop = jumpHost ?? host;
+    const firstHop = jumpHosts[0] ?? host;
     const classified = await security.policy.classifyTarget(firstHop.host, firstHop.port);
     const assertStillAuthorized = () => {
       if (security.isUserActive && !security.isUserActive(userId)) {
@@ -269,13 +270,21 @@ export async function attachTerminal(
     assertStillAuthorized();
 
     await workspaces.flush(project);
-    const [privateKey, hostKeys, jumpPrivateKey, jumpHostKeys] = await Promise.all([
+    const [privateKey, hostKeys, jumpCredentials] = await Promise.all([
       ssh.terminalIdentity(userId, host), ssh.knownHostKeys(userId, host),
-      jumpHost ? ssh.terminalIdentity(userId, jumpHost) : undefined,
-      jumpHost ? ssh.knownHostKeys(userId, jumpHost) : [],
+      Promise.all(jumpHosts.map(async jump => ({
+        jump,
+        privateKey: await ssh.terminalIdentity(userId, jump),
+        hostKeys: await ssh.knownHostKeys(userId, jump),
+      }))),
     ]);
     if (!hostKeys.length) throw new Error('请先验证开发机 SSH 连接和主机密钥');
-    if (jumpHost && !jumpHostKeys.length) throw new Error('请先验证跳板机 SSH 连接和主机密钥');
+    for (let i = 0; i < jumpCredentials.length; i++) {
+      if (!jumpCredentials[i]!.hostKeys.length) {
+        const label = jumpCredentials.length > 1 ? `第 ${i + 1} 级跳板机` : '跳板机';
+        throw new Error(`请先验证${label} SSH 连接和主机密钥`);
+      }
+    }
     if (closed) return;
 
     await security.policy.assertNotDenied(classified.pinnedIp);
@@ -354,41 +363,53 @@ export async function attachTerminal(
       readyTimeout: 15_000, keepaliveInterval: 30_000, keepaliveCountMax: 3,
       hostVerifier: (key: Buffer) => hostKeys.some(known => key.length === known.length && timingSafeEqual(key, known)),
     });
-    if (jumpClient && jumpHost) {
-      jumpClient.on('error', error => {
-        send({ type: 'error', message: `跳板机连接失败：${error.message}` });
+    const connectJumpHop = (index: number, sock: ClientChannel | Socket) => {
+      if (closed) return;
+      if (index >= jumpCredentials.length) {
+        connectTarget(sock);
+        return;
+      }
+      const { jump, privateKey: jumpPrivateKey, hostKeys: jumpHostKeys } = jumpCredentials[index]!;
+      const label = jumpCredentials.length > 1 ? `第 ${index + 1} 级跳板机（${endpointAddress(jump)}）` : '跳板机';
+      const nextEndpoint = jumpCredentials[index + 1]?.jump ?? host;
+      const nextLabel = jumpCredentials[index + 1] ? `第 ${index + 2} 级跳板机（${endpointAddress(nextEndpoint)}）` : '开发机';
+      const hopClient = new Client();
+      jumpClients.push(hopClient);
+      hopClient.on('error', error => {
+        send({ type: 'error', message: `${label}连接失败：${error.message}` });
         socket.close(1011, '跳板机连接错误');
         shutdown();
       });
-      jumpClient.on('close', () => {
+      hopClient.on('close', () => {
         if (!closed) socket.close(1011, '跳板机已断开');
         shutdown();
       });
-      jumpClient.on('ready', () => {
-        if (closed) { jumpClient.end(); return; }
-        jumpClient.forwardOut('127.0.0.1', 0, host.host, host.port, (error, stream) => {
+      hopClient.on('ready', () => {
+        if (closed) { hopClient.end(); return; }
+        hopClient.forwardOut('127.0.0.1', 0, nextEndpoint.host, nextEndpoint.port, (error, stream) => {
           if (error) {
-            send({ type: 'error', message: `跳板机无法转发到开发机：${error.message}` });
+            send({ type: 'error', message: `${label}无法转发到${nextLabel}：${error.message}` });
             socket.close(1011, '跳板机转发失败');
             shutdown();
             return;
           }
           if (closed) { stream.destroy(); return; }
-          tunnel = stream;
-          tunnel.on('error', (error: Error) => {
-            send({ type: 'error', message: `跳板机转发中断：${error.message}` });
+          tunnels.push(stream);
+          stream.on('error', (streamError: Error) => {
+            send({ type: 'error', message: `${label}转发中断：${streamError.message}` });
             socket.close(1011, '跳板机转发中断');
             shutdown();
           });
-          connectTarget(tunnel);
+          connectJumpHop(index + 1, stream);
         });
       });
-      jumpClient.connect({
-        sock: dialed, username: jumpHost.username, privateKey: jumpPrivateKey,
+      hopClient.connect({
+        sock, username: jump.username, privateKey: jumpPrivateKey,
         readyTimeout: 15_000, keepaliveInterval: 30_000, keepaliveCountMax: 3,
         hostVerifier: (key: Buffer) => jumpHostKeys.some(known => key.length === known.length && timingSafeEqual(key, known)),
       });
-    } else connectTarget(dialed);
+    };
+    connectJumpHop(0, dialed);
   } catch (error) {
     send({ type: 'error', message: (error as Error).message });
     socket.close(1011, '无法连接开发机');
