@@ -2,8 +2,6 @@ name: Client Release
 
 on:
   push:
-    branches:
-      - "ci/client-build-test"
     tags:
       - "client-v*"
   workflow_dispatch:
@@ -404,10 +402,68 @@ jobs:
             Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($env:WINDOWS_IMPORTED_THUMBPRINT)" -Force -ErrorAction SilentlyContinue
           }
 
-      - uses: actions/upload-artifact@v6
+      - name: Upload macOS DMG artifact
+        if: matrix.platform_slug == 'macos'
+        uses: actions/upload-artifact@v6
         with:
-          name: client-artifact-desktop-${{ matrix.platform_slug }}-${{ matrix.arch }}
-          path: dist-artifacts/*
+          name: client-artifact-macos-${{ matrix.arch }}-dmg
+          path: dist-artifacts/*.dmg
+          if-no-files-found: error
+
+      - name: Upload macOS clinavat-agent artifact
+        if: matrix.platform_slug == 'macos'
+        uses: actions/upload-artifact@v6
+        with:
+          name: client-artifact-macos-${{ matrix.arch }}-agent
+          path: dist-artifacts/clinavat-agent_*.tar.gz
+          if-no-files-found: error
+
+      - name: Upload Windows MSI artifact
+        if: matrix.platform_slug == 'windows'
+        uses: actions/upload-artifact@v6
+        with:
+          name: client-artifact-windows-${{ matrix.arch }}-msi
+          path: dist-artifacts/*.msi
+          if-no-files-found: error
+
+      - name: Upload Windows NSIS EXE artifact
+        if: matrix.platform_slug == 'windows'
+        uses: actions/upload-artifact@v6
+        with:
+          name: client-artifact-windows-${{ matrix.arch }}-exe
+          path: dist-artifacts/*-setup.exe
+          if-no-files-found: error
+
+      - name: Upload Windows clinavat-agent artifact
+        if: matrix.platform_slug == 'windows'
+        uses: actions/upload-artifact@v6
+        with:
+          name: client-artifact-windows-${{ matrix.arch }}-agent
+          path: dist-artifacts/clinavat-agent_*.zip
+          if-no-files-found: error
+
+      - name: Upload Linux DEB artifact
+        if: matrix.platform_slug == 'linux'
+        uses: actions/upload-artifact@v6
+        with:
+          name: client-artifact-linux-${{ matrix.arch }}-deb
+          path: dist-artifacts/*.deb
+          if-no-files-found: error
+
+      - name: Upload Linux AppImage artifact
+        if: matrix.platform_slug == 'linux'
+        uses: actions/upload-artifact@v6
+        with:
+          name: client-artifact-linux-${{ matrix.arch }}-appimage
+          path: dist-artifacts/*.AppImage
+          if-no-files-found: error
+
+      - name: Upload Linux clinavat-agent artifact
+        if: matrix.platform_slug == 'linux'
+        uses: actions/upload-artifact@v6
+        with:
+          name: client-artifact-linux-${{ matrix.arch }}-agent
+          path: dist-artifacts/clinavat-agent_*.tar.gz
           if-no-files-found: error
 
   build-android:
@@ -517,6 +573,7 @@ jobs:
             chmod 600 "$KEYSTORE_FILE"
             ANDROID_KEYSTORE_PATH="$KEYSTORE_FILE" node client/mobile-release.mjs patch-android-signing
           fi
+          echo "ANDROID_FORMAL_SIGNING=$FORMAL_SIGNING" >> "$GITHUB_ENV"
 
           if [ "$FORMAL_SIGNING" = "true" ]; then
             ANDROID_CMD=(npx --no-install tauri android build --ci --apk --aab)
@@ -591,10 +648,19 @@ jobs:
                 "$RUNNER_TEMP/clinavat-selfsigned.p12" \
                 client/src-tauri/gen/android/keystore.properties
 
-      - uses: actions/upload-artifact@v6
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v6
         with:
-          name: client-artifact-android-universal
-          path: dist-artifacts/*
+          name: client-artifact-android-universal-apk
+          path: dist-artifacts/*.apk
+          if-no-files-found: error
+
+      - name: Upload Android AAB artifact
+        if: env.ANDROID_FORMAL_SIGNING == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: client-artifact-android-universal-aab
+          path: dist-artifacts/*.aab
           if-no-files-found: error
 
   build-ios:
@@ -757,10 +823,11 @@ jobs:
           (cd "$IPA_WORK" && zip -qry "$IPA_OUT" Payload)
           rm -rf "$IPA_WORK" "$ARCHIVE_PATH"
 
-      - uses: actions/upload-artifact@v6
+      - name: Upload iOS IPA artifact
+        uses: actions/upload-artifact@v6
         with:
-          name: client-artifact-ios-arm64
-          path: dist-artifacts/*
+          name: client-artifact-ios-arm64-ipa
+          path: dist-artifacts/*.ipa
           if-no-files-found: error
 
   release:
@@ -803,11 +870,11 @@ jobs:
           node client/release-tools.mjs write-release-notes release-assets "$RUNNER_TEMP/release-notes.md"
           cat "$RUNNER_TEMP/release-notes.md" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload consolidated release bundle artifact
+      - name: Upload release checksums artifact
         uses: actions/upload-artifact@v6
         with:
-          name: client-release-${{ needs.prepare.outputs.artifact_version }}
-          path: release-assets/*
+          name: client-release-checksums-${{ needs.prepare.outputs.artifact_version }}
+          path: release-assets/SHA256SUMS.txt
           if-no-files-found: error
 
       - name: Publish GitHub Release

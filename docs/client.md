@@ -196,7 +196,7 @@ iOS 工程不需要额外补丁。构建时会自动合并 `src-tauri/Info.plist
 
 #### 零证书默认构建与正式签名 Secrets
 
-所有平台在**不配置任何签名 Secret 时均可直接完成构建并产出可用包**；配置对应 Secrets 后会自动升级为正式签名/公证流程。最终 `release` Job 会汇总所有产物并生成 `SHA256SUMS.txt`：
+所有平台在**不配置任何签名 Secret 时均可直接完成构建并产出可用包**；配置对应 Secrets 后会自动升级为正式签名/公证流程。每个平台的不同包类型（如 Windows 的 `.msi` / `-setup.exe` / `clinavat-agent`，Linux 的 `.deb` / `.AppImage` / `clinavat-agent`，Android 的 `.apk` / `.aab` 等）会分别上传为独立的 Actions Artifact 方便按需下载，最终 `release` Job 会汇总所有产物生成 `SHA256SUMS.txt` 并按单文件发布到 GitHub Release：
 
 | 平台 | 未配置 Secrets（默认可用） | 配置 Secrets（自动升级正式签名） | 产物说明 |
 | --- | --- | --- | --- |
