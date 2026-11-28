@@ -66,8 +66,25 @@ interface Props {
   children: ReactNode;
 }
 
-function resizeInput(input: HTMLTextAreaElement) {
-  if (!input.clientWidth) return;
+const supportsFieldSizing =
+  typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("field-sizing", "content");
+
+function countNewlines(text: string) {
+  let count = 0;
+  for (let index = 0; index < text.length; index++) {
+    if (text.charCodeAt(index) === 10) count++;
+  }
+  return count;
+}
+
+function resizeInput(input: HTMLTextAreaElement, mayShrink: boolean) {
+  if (supportsFieldSizing || !input.clientWidth) return;
+  if (!mayShrink && input.style.height) {
+    if (input.scrollHeight > input.clientHeight) {
+      input.style.height = `${input.scrollHeight}px`;
+    }
+    return;
+  }
   input.style.height = "0px";
   input.style.height = `${input.scrollHeight}px`;
 }
@@ -125,15 +142,25 @@ export default function ChatComposer(props: Props) {
     }
   }, [minimized]);
 
+  const lastMeasuredDraft = useRef({ length: 0, newlines: 0, initialized: false });
+
   useLayoutEffect(() => {
-    if (!minimized && inputRef.current) resizeInput(inputRef.current);
+    if (supportsFieldSizing) return;
+    if (minimized || !inputRef.current) return;
+    const nextLength = props.draft.length;
+    const nextNewlines = countNewlines(props.draft);
+    const prev = lastMeasuredDraft.current;
+    const mayShrink = !prev.initialized || nextLength < prev.length || nextNewlines < prev.newlines;
+    lastMeasuredDraft.current = { length: nextLength, newlines: nextNewlines, initialized: true };
+    resizeInput(inputRef.current, mayShrink);
   }, [props.draft, minimized]);
 
   useLayoutEffect(() => {
+    if (supportsFieldSizing) return;
     const input = inputRef.current;
     if (!input) return;
     let width = input.clientWidth;
-    const resize = () => resizeInput(input);
+    const resize = () => resizeInput(input, true);
     const observer = new ResizeObserver(() => {
       if (input.clientWidth === width) return;
       width = input.clientWidth;

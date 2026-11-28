@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useMemo, type ReactNode } from "react";
 import type { Message, ToolEvent, Turn } from "../../types";
 import ExecutionGroup from "./ExecutionGroup";
 import MessageView, { AgentAvatar, Markdown } from "./MessageView";
@@ -21,33 +21,57 @@ interface Props {
 
 const finished = new Set<Turn["status"]>(["completed", "interrupted", "error"]);
 
-export default function ConversationTurns(props: Props) {
-  const engine = props.engine ?? "claude";
-  const agentName = engineLabel(engine);
-  const plan = planConversationTurns(props.messages, props.turns);
-  const liveTurn = props.turns.some((turn) => isActive(turn.status));
-  const forkable = new Map(props.turns.filter((turn) => turn.assistant_message_id && turn.native_ref && finished.has(turn.status))
-    .map((turn) => [turn.assistant_message_id!, turn]));
-  const { onFork } = props;
-  const renderMessage = (message: Message): ReactNode => (
+const ConversationHistory = memo(function ConversationHistory({
+  messages,
+  turns,
+  username,
+  engine,
+  agentName,
+  onFork,
+}: {
+  messages: Message[];
+  turns: Turn[];
+  username: string;
+  engine: AgentEngine;
+  agentName: string;
+  onFork?: (turn: Turn) => void;
+}) {
+  const plan = useMemo(() => planConversationTurns(messages, turns), [messages, turns]);
+  const blocks = useMemo(() => buildConversationBlocks(messages, plan.turnsByMessage), [messages, plan.turnsByMessage]);
+  const forkable = useMemo(
+    () => new Map(
+      turns
+        .filter((turn) => turn.assistant_message_id && turn.native_ref && finished.has(turn.status))
+        .map((turn) => [turn.assistant_message_id!, turn]),
+    ),
+    [turns],
+  );
+  const renderMessage = useCallback((message: Message): ReactNode => (
     <Fragment key={message.id}>
       {plan.beforeMessage.get(message.id)?.map((segment) => (
         <TurnProcess key={segment.key} turn={segment.turn} segment={segment} />
       ))}
-      <MessageView message={message} username={props.username} agentName={agentName} engine={engine}
+      <MessageView
+        message={message}
+        username={username}
+        agentName={agentName}
+        engine={engine}
         pendingSteer={plan.pendingSteerMessageIds.has(message.id)}
-        onFork={onFork && forkable.has(message.id) ? () => onFork(forkable.get(message.id)!) : undefined} />
+        forkTurn={onFork ? forkable.get(message.id) : undefined}
+        onFork={onFork}
+      />
       {plan.afterMessage.get(message.id)?.map((segment) => (
         <TurnProcess key={segment.key} turn={segment.turn} segment={segment} />
       ))}
     </Fragment>
-  );
+  ), [plan, username, agentName, engine, forkable, onFork]);
+
   return (
     <>
-      {buildConversationBlocks(props.messages, plan.turnsByMessage).map((block) => {
+      {blocks.map((block) => {
         const key = block.kind === "run" ? block.cycles[0].messages[0].id : block.messages[0].id;
         if (block.kind === "run") {
-          return <AutonomousRunGroup key={key} cycles={block.cycles}>{block.cycles.flatMap((cycle) => cycle.messages).map(renderMessage)}</AutonomousRunGroup>;
+          return <AutonomousRunGroup key={key} cycles={block.cycles} renderMessage={renderMessage} />;
         }
         return block.notice
           ? <CycleNoticeFrame key={key} notice={block.notice}>{block.messages.map(renderMessage)}</CycleNoticeFrame>
@@ -58,6 +82,24 @@ export default function ConversationTurns(props: Props) {
           <TurnProcess turn={turn} />
         </div>
       ))}
+    </>
+  );
+});
+
+const ConversationTurns = memo(function ConversationTurns(props: Props) {
+  const engine = props.engine ?? "claude";
+  const agentName = engineLabel(engine);
+  const liveTurn = useMemo(() => props.turns.some((turn) => isActive(turn.status)), [props.turns]);
+  return (
+    <>
+      <ConversationHistory
+        messages={props.messages}
+        turns={props.turns}
+        username={props.username}
+        engine={engine}
+        agentName={agentName}
+        onFork={props.onFork}
+      />
       {!liveTurn && props.streaming && (
         <article className="message message-assistant">
           <div className="message-author">
@@ -73,4 +115,6 @@ export default function ConversationTurns(props: Props) {
       )}
     </>
   );
-}
+});
+
+export default ConversationTurns;

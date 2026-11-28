@@ -1,3 +1,4 @@
+import { memo, useMemo, useState } from "react";
 import { engineProfiles, type AgentEngine } from "../../../engines";
 import { Markdown } from "../MessageView";
 import DiscussionRecord, { parseDiscussion } from "./DiscussionRecord";
@@ -17,29 +18,45 @@ export function parseReports(content: string): { reports: Report[]; rest: string
   return { reports, rest };
 }
 
-export default function AgentReports({ content }: { content: string }) {
-  const discussion = parseDiscussion(content);
-  if (discussion) return <DiscussionRecord discussion={discussion} />;
-  const { reports, rest } = parseReports(content);
-  if (!reports.length) return <div className="message-plain">{content}</div>;
+const AgentReportItem = memo(function AgentReportItem({ report }: { report: Report }) {
+  const [open, setOpen] = useState(false);
+  const engine = report.engine in engineProfiles ? report.engine as AgentEngine : undefined;
+  return (
+    <details className="agent-report" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>
+        {engine && <span className={`engine-logo engine-logo-${engine}`} aria-hidden="true" />}
+        <strong>{report.agent}</strong>
+        <span className={`agent-report-status agent-report-${report.status}`}>{statusNames[report.status] ?? report.status}</span>
+        <span className="agent-report-task" title={report.task}>{report.task}</span>
+      </summary>
+      {open && (
+        <>
+          <div className="agent-report-meta">{engine ? engineProfiles[engine].label : report.engine} · {report.model}</div>
+          <Markdown text={report.text} />
+        </>
+      )}
+    </details>
+  );
+});
+
+const AgentReports = memo(function AgentReports({ content }: { content: string }) {
+  const parsed = useMemo(() => {
+    const discussion = parseDiscussion(content);
+    if (discussion) return { discussion, reports: [] as Report[], rest: "" };
+    const { reports, rest } = parseReports(content);
+    return { discussion: undefined, reports, rest };
+  }, [content]);
+
+  if (parsed.discussion) return <DiscussionRecord discussion={parsed.discussion} />;
+  if (!parsed.reports.length) return <div className="message-plain">{content}</div>;
   return (
     <div className="agent-reports">
-      {reports.map((report, index) => {
-        const engine = report.engine in engineProfiles ? report.engine as AgentEngine : undefined;
-        return (
-          <details key={index} className="agent-report">
-            <summary>
-              {engine && <span className={`engine-logo engine-logo-${engine}`} aria-hidden="true" />}
-              <strong>{report.agent}</strong>
-              <span className={`agent-report-status agent-report-${report.status}`}>{statusNames[report.status] ?? report.status}</span>
-              <span className="agent-report-task" title={report.task}>{report.task}</span>
-            </summary>
-            <div className="agent-report-meta">{engine ? engineProfiles[engine].label : report.engine} · {report.model}</div>
-            <Markdown text={report.text} />
-          </details>
-        );
-      })}
-      {rest && <div className="message-plain">{rest}</div>}
+      {parsed.reports.map((report, index) => (
+        <AgentReportItem key={`${report.agent}:${index}`} report={report} />
+      ))}
+      {parsed.rest && <div className="message-plain">{parsed.rest}</div>}
     </div>
   );
-}
+});
+
+export default AgentReports;

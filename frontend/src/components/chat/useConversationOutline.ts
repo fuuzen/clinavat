@@ -11,15 +11,16 @@ export function useConversationOutline(
 ) {
   const entries = useMemo(() => buildOutlineEntries(messages, turns), [messages, turns]);
   const [currentId, setCurrentId] = useState("");
-  const anchorKey = JSON.stringify(entries.map((entry) => entry.id));
+  const anchorKey = useMemo(() => entries.map((entry) => entry.id).join("\n"), [entries]);
 
   useEffect(() => {
     const scroll = scrollRef.current;
     if (!scroll) return;
-    const ids = JSON.parse(anchorKey) as string[];
+    const ids = anchorKey ? anchorKey.split("\n") : [];
     let anchors: { id: string; top: number }[] = [];
     let needsMeasure = true;
     let frame = 0;
+    let lastScrollWidth = scroll.clientWidth;
 
     function update() {
       frame = 0;
@@ -58,12 +59,22 @@ export function useConversationOutline(
     const schedule = () => {
       if (!frame) frame = window.requestAnimationFrame(update);
     };
-    const observer = new ResizeObserver(() => {
-      needsMeasure = true;
+    const conversation = scroll.querySelector(".conversation");
+    const observer = new ResizeObserver((observed) => {
+      for (const entry of observed) {
+        if (entry.target === conversation) {
+          needsMeasure = true;
+        } else if (entry.target === scroll) {
+          const width = scroll.clientWidth;
+          if (width !== lastScrollWidth) {
+            lastScrollWidth = width;
+            needsMeasure = true;
+          }
+        }
+      }
       schedule();
     });
     observer.observe(scroll);
-    const conversation = scroll.querySelector(".conversation");
     if (conversation) observer.observe(conversation);
     scroll.addEventListener("scroll", schedule, { passive: true });
     schedule();

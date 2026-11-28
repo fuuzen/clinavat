@@ -100,6 +100,8 @@
 }
 .message {
   padding: 0 0 29px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 140px;
 }
 .message-author {
   display: flex;

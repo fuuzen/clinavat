@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { errorText, post, statusLabel } from "../../../api";
 import type { AgentBehavior, AgentSelection, PermissionMode, Session } from "../../../types";
@@ -60,12 +60,13 @@ export function useChatCommands(props: {
       return true;
     } catch (cause) { props.onNotice(errorText(cause)); return false; }
   };
-  const commands = [
+  const isChildSession = !!props.session?.parent_session_id;
+  const commands = useMemo(() => [
     ...commonCommands.filter((command) => command.name !== "compact" || profile.compact),
-    ...(profile.orchestration && !props.session?.parent_session_id ? [{ name: "super", description: "切换到 Super Agent 只读统筹编排模式" }] : []),
+    ...(profile.orchestration && !isChildSession ? [{ name: "super", description: "切换到 Super Agent 只读统筹编排模式" }] : []),
     ...(profile.rolePresets ? [{ name: "role", description: "切换 Codex 角色预设", argumentHint: "default | reviewer | architect" }] : []),
     ...(profile.goal ? [{ name: "goal", description: "查看、创建或管理原生 Goal", argumentHint: "pause | edit [目标内容] | resume | 目标内容" }] : []),
-  ];
+  ], [profile.compact, profile.orchestration, profile.rolePresets, profile.goal, isChildSession]);
 
   async function handleCommand(content: string): Promise<"message" | "handled" | "retained" | "blocked"> {
     if (content.trim() === "/") { setHelpOpen(true); return "handled"; }

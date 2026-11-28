@@ -1,3 +1,4 @@
+import { memo, useState } from "react";
 import { MessagesSquare } from "lucide-react";
 import { engineProfiles, type AgentEngine } from "../../../engines";
 import type { DiscussionFormat } from "../../../types";
@@ -30,8 +31,46 @@ export function parseDiscussion(content: string): Parsed | undefined {
 const roundName = (format: DiscussionFormat, round: number) =>
   format === "council" ? (round === 1 ? "独立作答" : "互评与排名") : format === "review" ? "审阅" : `第 ${round} 轮`;
 
+const DiscussionRoundItem = memo(function DiscussionRoundItem({
+  format,
+  round,
+  statements,
+  defaultOpen,
+}: {
+  format: DiscussionFormat;
+  round: number;
+  statements: Statement[];
+  defaultOpen: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <details className="discussion-round" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>{roundName(format, round)}</summary>
+      {open && (
+        <div className="discussion-statements">
+          {statements.map((statement) => {
+            const engine = statement.engine in engineProfiles ? statement.engine as AgentEngine : undefined;
+            return (
+              <article key={statement.participant} className={`discussion-statement statement-${statement.status}`}>
+                <header>
+                  {engine && <span className={`engine-logo engine-logo-${engine}`} aria-hidden="true" />}
+                  <strong>{statement.participant.replace(/^d\d+-/, "")}</strong>
+                  {statement.stance && <small>{statement.stance}</small>}
+                  <small>{statement.model}</small>
+                  {statement.status !== "completed" && <small className="discussion-statement-status">{statusNames[statement.status] ?? statement.status}</small>}
+                </header>
+                <Markdown text={statement.text} />
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </details>
+  );
+});
+
 /** A discussion's record in the host conversation: each round folded, the last one open. */
-export default function DiscussionRecord({ discussion }: { discussion: Parsed }) {
+const DiscussionRecord = memo(function DiscussionRecord({ discussion }: { discussion: Parsed }) {
   return (
     <div className="discussion-record">
       <div className="discussion-record-head">
@@ -42,27 +81,16 @@ export default function DiscussionRecord({ discussion }: { discussion: Parsed })
       </div>
       {discussion.ranking && <div className="discussion-ranking">综合排名（得分）：{discussion.ranking}</div>}
       {discussion.rounds.map(({ round, statements }, index) => (
-        <details key={round} className="discussion-round" open={index === discussion.rounds.length - 1}>
-          <summary>{roundName(discussion.format, round)}</summary>
-          <div className="discussion-statements">
-            {statements.map((statement) => {
-              const engine = statement.engine in engineProfiles ? statement.engine as AgentEngine : undefined;
-              return (
-                <article key={statement.participant} className={`discussion-statement statement-${statement.status}`}>
-                  <header>
-                    {engine && <span className={`engine-logo engine-logo-${engine}`} aria-hidden="true" />}
-                    <strong>{statement.participant.replace(/^d\d+-/, "")}</strong>
-                    {statement.stance && <small>{statement.stance}</small>}
-                    <small>{statement.model}</small>
-                    {statement.status !== "completed" && <small className="discussion-statement-status">{statusNames[statement.status] ?? statement.status}</small>}
-                  </header>
-                  <Markdown text={statement.text} />
-                </article>
-              );
-            })}
-          </div>
-        </details>
+        <DiscussionRoundItem
+          key={round}
+          format={discussion.format}
+          round={round}
+          statements={statements}
+          defaultOpen={index === discussion.rounds.length - 1}
+        />
       ))}
     </div>
   );
-}
+});
+
+export default DiscussionRecord;

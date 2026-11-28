@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import { Check, ChevronDown, ShieldCheck, Terminal, X } from "lucide-react";
 import type { Approval, ToolEvent } from "../types";
 import ApprovalPreview from "./ApprovalPreview";
@@ -8,7 +8,7 @@ type ApprovalHandler = (
   reason?: string,
 ) => Promise<void>;
 
-export function ToolCard({ tool }: { tool: ToolEvent }) {
+export const ToolCard = memo(function ToolCard({ tool }: { tool: ToolEvent }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="tool-card">
@@ -33,7 +33,7 @@ export function ToolCard({ tool }: { tool: ToolEvent }) {
       )}
     </div>
   );
-}
+});
 
 export function ApprovalCard({
   approval,

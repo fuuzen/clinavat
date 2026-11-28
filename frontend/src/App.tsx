@@ -220,21 +220,23 @@ export default function App() {
     notify("已删除", "success");
   }
 
-  async function fork(turn: Turn) {
+  const fork = useCallback((turn: Turn) => {
     if (!project || !session || forking.current) return;
     forking.current = true;
-    try {
-      const created = await post<Session>(`/sessions/${session.id}/fork`, { turnId: turn.id });
-      setOverview((current) => current
-        ? { ...current, sessions: [created, ...current.sessions.filter((item) => item.id !== created.id)] } : current);
-      select(project, created);
-      notify("已创建分支，发送消息后从这一轮继续", "success");
-    } catch (cause) {
-      notify(errorText(cause));
-    } finally {
-      forking.current = false;
-    }
-  }
+    void post<Session>(`/sessions/${session.id}/fork`, { turnId: turn.id })
+      .then((created) => {
+        setOverview((current) => current
+          ? { ...current, sessions: [created, ...current.sessions.filter((item) => item.id !== created.id)] } : current);
+        select(project, created);
+        notify("已创建分支，发送消息后从这一轮继续", "success");
+      })
+      .catch((cause) => {
+        notify(errorText(cause));
+      })
+      .finally(() => {
+        forking.current = false;
+      });
+  }, [project, session, select, notify]);
 
   async function logout() {
     try {
@@ -355,7 +357,7 @@ export default function App() {
           onPause={runControl.pause}
           onResume={runControl.resume}
           onRestore={(target) => archiveSession(target, false).then(() => undefined)}
-          onFork={(turn) => void fork(turn)}
+          onFork={fork}
           onOpenSession={openSession}
           controlPending={runControl.controlPending}
           stopPending={runControl.stopPending}

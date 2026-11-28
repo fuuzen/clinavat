@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { ArrowUpRight } from "lucide-react";
 import type { Message, Turn } from "../../types";
 import { useConversationOutline, type OutlineStatus } from "./useConversationOutline";
@@ -29,7 +29,7 @@ function displayDate(value: string) {
   });
 }
 
-export default function ConversationOutline({ messages, turns, scrollRef, onNavigate }: Props) {
+const ConversationOutline = memo(function ConversationOutline({ messages, turns, scrollRef, onNavigate }: Props) {
   const { entries, currentId, setCurrentId } = useConversationOutline(messages, turns, scrollRef);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [previewTop, setPreviewTop] = useState(0);
@@ -128,9 +128,11 @@ export default function ConversationOutline({ messages, turns, scrollRef, onNavi
     }
     // Stop following new output before scrolling; animation can re-enable following near the bottom.
     window.requestAnimationFrame(() => {
-      if (!target.isConnected) return;
-      scroll.scrollTo({ top: scroll.scrollTop + target.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 20, behavior: "instant" });
-      target.focus({ preventScroll: true });
+      // Expanding a lazy autonomous run replaces the stub anchor with the real message node.
+      const resolved = document.getElementById(id);
+      if (!resolved || !scroll.contains(resolved)) return;
+      scroll.scrollTo({ top: scroll.scrollTop + resolved.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 20, behavior: "instant" });
+      resolved.focus({ preventScroll: true });
       setCurrentId(id);
     });
   }
@@ -208,4 +210,6 @@ export default function ConversationOutline({ messages, turns, scrollRef, onNavi
       )}
     </aside>
   );
-}
+});
+
+export default ConversationOutline;

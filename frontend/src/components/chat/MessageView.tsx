@@ -1,15 +1,16 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Check, ChevronDown, ChevronUp, Copy, GitBranch, Workflow } from "lucide-react";
 import { formatTime } from "../../api";
-import type { Message } from "../../types";
+import type { Message, Turn } from "../../types";
 import DiagramBlock from "../diagrams/DiagramBlock";
 import { diagramFence } from "../diagrams/fence";
 import { messageImageIds } from "./composer/imageAttachments";
 import type { AgentEngine } from "../../engines";
 import AgentReports from "./agents/AgentReports";
 
+const markdownRemarkPlugins = [remarkGfm];
 const components: Components = {
   pre({ children }) {
     const diagram = diagramFence(children);
@@ -17,14 +18,23 @@ const components: Components = {
   },
 };
 
-export function Markdown({ text }: { text: string }) {
-  return <div className="markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>{text}</ReactMarkdown></div>;
-}
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
+  return <div className="markdown"><ReactMarkdown remarkPlugins={markdownRemarkPlugins} components={components}>{text}</ReactMarkdown></div>;
+});
 
 // A pasted log or spec would otherwise push the rest of the conversation off screen.
 const collapsedHeight = 220;
 // Folding away only a few lines saves little, so slightly taller messages stay whole.
 const collapseAbove = 320;
+
+function mayExceedCollapseHeight(text: string) {
+  if (text.length >= 100) return true;
+  let newlines = 0;
+  for (let index = 0; index < text.length; index++) {
+    if (text.charCodeAt(index) === 10 && ++newlines >= 4) return true;
+  }
+  return false;
+}
 
 function Collapsible({ children }: { children: ReactNode }) {
   const content = useRef<HTMLDivElement>(null);
@@ -102,12 +112,13 @@ export function AgentAvatar({ engine }: { engine: AgentEngine }) {
   return <span className="agent-avatar"><span className={`engine-logo engine-logo-${engine}`} aria-hidden="true" /></span>;
 }
 
-export default function MessageView({
+const MessageView = memo(function MessageView({
   message,
   username,
   agentName,
   engine,
   pendingSteer,
+  forkTurn,
   onFork,
 }: {
   message: Message;
@@ -116,8 +127,9 @@ export default function MessageView({
   engine: AgentEngine;
   /** True while this mid-turn steering message is waiting for the engine to finish its current step and consume it. */
   pendingSteer?: boolean;
-  /** Present on the answer of a turn that can be branched from. */
-  onFork?: () => void;
+  /** The finished turn that can be branched from this assistant message. */
+  forkTurn?: Turn;
+  onFork?: (turn: Turn) => void;
 }) {
   const user = message.role === "user";
   // A master's task to its child, or the children's reports to their master: written by agents, not by the user.
@@ -138,8 +150,8 @@ export default function MessageView({
         {message.role === "assistant" && (
           <span className="message-actions">
             <CopyMarkdown text={message.content} />
-            {onFork && (
-              <button type="button" className="icon-button message-action" onClick={onFork} title="从这一轮创建分支对话" aria-label="从这一轮创建分支对话">
+            {onFork && forkTurn && (
+              <button type="button" className="icon-button message-action" onClick={() => onFork(forkTurn)} title="从这一轮创建分支对话" aria-label="从这一轮创建分支对话">
                 <GitBranch size={13} aria-hidden="true" />
               </button>
             )}
@@ -153,9 +165,13 @@ export default function MessageView({
         <>
           <MessageImages message={message} />
           {message.content && (
-            <Collapsible>
+            mayExceedCollapseHeight(message.content) ? (
+              <Collapsible>
+                <div className="message-plain">{message.content}</div>
+              </Collapsible>
+            ) : (
               <div className="message-plain">{message.content}</div>
-            </Collapsible>
+            )
           )}
         </>
       ) : (
@@ -163,4 +179,6 @@ export default function MessageView({
       )}
     </article>
   );
-}
+});
+
+export default MessageView;

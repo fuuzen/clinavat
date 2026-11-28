@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { memo, useId, useState } from "react";
 import { ChevronDown, LoaderCircle, Terminal } from "lucide-react";
 import type { ToolEvent } from "../../types";
 import { ToolCard } from "../ToolCards";
@@ -34,7 +34,7 @@ function executionLabel(tools: ToolEvent[]) {
   }).join(" · ");
 }
 
-export default function ExecutionGroup({ tools, paused = false, sealed = false }: { tools: ToolEvent[]; paused?: boolean; sealed?: boolean }) {
+const ExecutionGroup = memo(function ExecutionGroup({ tools, paused = false, sealed = false }: { tools: ToolEvent[]; paused?: boolean; sealed?: boolean }) {
   const [open, setOpen] = useState(false);
   const detailsId = useId();
   const running = !paused && !sealed && tools.some((tool) => ["running", "waiting", "pending"].includes(tool.status || ""));
@@ -56,4 +56,6 @@ export default function ExecutionGroup({ tools, paused = false, sealed = false }
       </div>}
     </div>
   );
-}
+});
+
+export default ExecutionGroup;
