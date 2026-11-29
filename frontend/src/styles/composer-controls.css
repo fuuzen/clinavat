@@ -218,8 +218,175 @@
   border-radius: 4px;
   color: var(--text-secondary);
 }
-.runtime-item > button:hover {
+.runtime-item > button:hover:not(:disabled) {
   background: var(--hover);
+  color: var(--text);
+}
+.runtime-item > button.runtime-item-trigger {
+  justify-content: flex-start;
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  padding: 0 4px;
+  gap: 8px;
+  text-align: left;
+}
+.runtime-task-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--success);
+  animation: pulse 1.6s ease-in-out infinite;
+}
+.runtime-task-item.is-stopping .runtime-task-dot {
+  background: var(--warning);
+}
+.runtime-task-state {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--warning);
+}
+.runtime-task-modal {
+  display: flex;
+  flex-direction: column;
+  max-height: min(82dvh, 680px);
+  overflow: hidden;
+}
+.runtime-task-modal-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+.runtime-task-modal-title > svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+  color: var(--accent);
+}
+.runtime-task-modal-title h2 {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.runtime-task-modal-subtitle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 5px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.runtime-task-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+}
+.runtime-task-status-badge.status-running {
+  color: var(--success);
+  background: var(--success-bg);
+}
+.runtime-task-status-badge.status-stopping {
+  color: var(--warning);
+  background: var(--warning-bg);
+}
+.runtime-task-status-badge.status-ended {
+  color: var(--muted);
+  background: var(--hover);
+}
+.runtime-task-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 16px 24px;
+  overflow-y: auto;
+}
+.runtime-task-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 12px;
+}
+.runtime-task-meta > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.runtime-task-meta > div > span {
+  font-size: 11px;
+  color: var(--muted);
+}
+.runtime-task-meta code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.runtime-task-meta-full {
+  grid-column: 1 / -1;
+}
+.runtime-task-command {
+  margin: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 110px;
+  overflow-y: auto;
+}
+.runtime-task-output-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-height: 180px;
+}
+.runtime-task-output-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.runtime-task-output {
+  flex: 1 1 auto;
+  margin: 0;
+  min-height: 160px;
+  max-height: 320px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text-secondary);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow: auto;
+}
+.runtime-task-modal-actions {
+  padding: 12px 24px 16px;
+  border-top: 1px solid var(--line);
 }
 .send-mode-button {
   flex: 0 0 auto;

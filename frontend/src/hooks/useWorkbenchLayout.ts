@@ -61,8 +61,9 @@ function effectiveWidths(
   preferredInspector: number,
   sidebarCollapsed: boolean,
   inspectorInline: boolean,
+  hasSidebar: boolean,
 ) {
-  const sidebarInline = viewportWidth > 700 && !sidebarCollapsed;
+  const sidebarInline = hasSidebar && viewportWidth > 700 && !sidebarCollapsed;
   const inspectorDocked = viewportWidth > 960 && inspectorInline;
   let sidebarWidth = clamp(preferredSidebar, MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH);
   let inspectorWidth = clamp(preferredInspector, MIN_INSPECTOR_WIDTH, MAX_INSPECTOR_WIDTH);
@@ -86,7 +87,8 @@ function effectiveWidths(
 }
 
 /** Manages desktop resizable pane widths (with minimum bounds) and desktop sidebar collapse state. */
-export function useWorkbenchLayout(inspectorInline: boolean) {
+export function useWorkbenchLayout(inspectorInline: boolean, options?: { hasSidebar?: boolean }) {
+  const hasSidebar = options?.hasSidebar ?? true;
   const [stored, setStored] = useState<StoredLayout>(readStoredLayout);
   const [viewportWidth, setViewportWidth] = useState(() => (typeof window === "undefined" ? 1440 : window.innerWidth));
   const [resizing, setResizing] = useState<"sidebar" | "inspector" | null>(null);
@@ -107,6 +109,7 @@ export function useWorkbenchLayout(inspectorInline: boolean) {
     stored.inspectorWidth,
     stored.sidebarCollapsed,
     inspectorInline,
+    hasSidebar,
   );
 
   const toggleSidebarCollapsed = useCallback(() => {
@@ -140,7 +143,7 @@ export function useWorkbenchLayout(inspectorInline: boolean) {
         const nextWidth = clamp(moveEvent.clientX, MIN_SIDEBAR_WIDTH, maxWidth);
         setStored((current) => (current.sidebarWidth === nextWidth ? current : { ...current, sidebarWidth: nextWidth }));
       } else {
-        const reservedSidebar = vw > 700 && !stored.sidebarCollapsed ? sidebarWidth : 0;
+        const reservedSidebar = hasSidebar && vw > 700 && !stored.sidebarCollapsed ? sidebarWidth : 0;
         const maxWidth = Math.max(MIN_INSPECTOR_WIDTH, Math.min(MAX_INSPECTOR_WIDTH, vw - MIN_WORKBENCH_WIDTH - reservedSidebar));
         const nextWidth = clamp(vw - moveEvent.clientX, MIN_INSPECTOR_WIDTH, maxWidth);
         setStored((current) => (current.inspectorWidth === nextWidth ? current : { ...current, inspectorWidth: nextWidth }));
@@ -157,7 +160,7 @@ export function useWorkbenchLayout(inspectorInline: boolean) {
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", stop);
     window.addEventListener("pointercancel", stop);
-  }, [inspectorInline, inspectorWidth, sidebarWidth, stored.sidebarCollapsed]);
+  }, [hasSidebar, inspectorInline, inspectorWidth, sidebarWidth, stored.sidebarCollapsed]);
 
   return {
     sidebarWidth,

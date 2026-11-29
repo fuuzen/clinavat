@@ -36,7 +36,6 @@ import {
 } from "./hosts/client-device";
 import ClientHubSwitch from "./ClientHubSwitch";
 import SyncProgressBar from "./projects/SyncProgressBar";
-import { statusLabel } from "../api";
 import { hasMultiWindowSupport, useClientShell } from "../client";
 import { formatJumpChain, hostJumpHosts } from "../host-types";
 import type { DevHost, Overview, Project, Session, SyncProgress } from "../types";
@@ -141,20 +140,6 @@ export default function Sidebar(props: Props) {
             onChange={(event) => setSearch(event.target.value)}
           />
         </div>
-        <div className="sidebar-pinned-host">
-          <div className="host-row host-row-add">
-            <button
-              className="tree-row host-select host-add-button"
-              onClick={props.onNewHost}
-              disabled={maintenanceEnabled}
-              title={maintenanceEnabled ? maintenanceTip : "添加开发环境"}
-              aria-label="添加开发环境"
-            >
-              <Plus size={15} />
-              <span>添加开发环境</span>
-            </button>
-          </div>
-        </div>
         <nav className="workspace-tree" aria-label="开发机、项目和对话">
           <ClientDeviceCard
             hosts={overview.hosts}
@@ -164,6 +149,20 @@ export default function Sidebar(props: Props) {
             onRefresh={props.onRefresh}
             onNotice={props.onNotice}
           />
+          <div className="host-group host-group-add">
+            <div className="host-row host-row-add">
+              <button
+                className="tree-row host-select host-add-button"
+                onClick={props.onNewHost}
+                disabled={maintenanceEnabled}
+                title={maintenanceEnabled ? maintenanceTip : "添加开发环境"}
+                aria-label="添加开发环境"
+              >
+                <Plus size={15} />
+                <span>添加开发环境</span>
+              </button>
+            </div>
+          </div>
           {overview.hosts.length === 0 && (
             <div className="sidebar-empty">
               <Server size={23} />
@@ -221,10 +220,6 @@ export default function Sidebar(props: Props) {
                         <Network size={12} aria-label="通过跳板机连接" />
                       </span>
                     )}
-                    <span
-                      title={client ? (online ? "客户端已连接" : "客户端离线，请在桌面客户端确认连接") : statusLabel(host.status)}
-                      className={`status-dot ${online ? "online" : ""}`}
-                    />
                   </button>
                   <div className="row-menu-anchor">
                     <button

@@ -14,11 +14,11 @@ import type { ComposerHandle } from "./chat/ChatComposer";
 import ConversationComposer from "./chat/composer/ConversationComposer";
 import ControlHub from "./chat/composer/ControlHub";
 import RuntimeStrip from "./chat/RuntimeStrip";
+import RuntimeTaskDetail from "./chat/RuntimeTaskDetail";
 import { useSessionRuntime } from "./chat/useSessionRuntime";
 import { getComposerDraftKey, writeComposerDraft } from "./chat/composer/draftStorage";
 import type { ComposerImage } from "./chat/composer/imageAttachments";
 import ConversationOutline from "./chat/ConversationOutline";
-import BtwPanel from "./chat/native/BtwPanel";
 import { useSessionBtw } from "./chat/native/useSessionBtw";
 import GoalPanel from "./chat/native/GoalPanel";
 import ArchivedNotice from "./chat/ArchivedNotice";
@@ -41,6 +41,7 @@ import type {
   PermissionMode,
   Project,
   QuestionPreference,
+  RuntimeTask,
   Session,
   SyncProgress,
   ToolEvent,
@@ -98,6 +99,10 @@ export default function Chat(props: Props) {
     reasoningEffort: session?.reasoning_effort || null,
   });
   const [stickToBottom, setStickToBottom] = useState(true);
+  const [inspectedTask, setInspectedTask] = useState<RuntimeTask | null>(null);
+  const stickToBottomRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
+  const programmaticScrollRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<ComposerHandle>(null);
   const sessionRuntime = useSessionRuntime(session?.id, props.streamConnected, props.onNotice);
@@ -126,6 +131,31 @@ export default function Chat(props: Props) {
   });
   const { behavior, behaviorSaving, changeBehavior } = useAgentBehavior(session, project?.id, currentEngine, active, props.onBehaviorChange);
   const goal = useCodexGoal({ sessionId: session?.id, enabled: engineProfiles[currentEngine].goal && !session?.archived_at, connected: props.streamConnected, executing: active, onNotice: props.onNotice });
+  const scrollToBottomInstant = useCallback(() => {
+    const element = scrollRef.current;
+    if (!element) return;
+    const target = Math.max(0, element.scrollHeight - element.clientHeight);
+    if (Math.abs(element.scrollTop - target) <= 1) {
+      lastScrollTopRef.current = element.scrollTop;
+      return;
+    }
+    programmaticScrollRef.current = true;
+    element.scrollTo({ top: element.scrollHeight, behavior: "instant" });
+    lastScrollTopRef.current = element.scrollTop;
+    requestAnimationFrame(() => {
+      programmaticScrollRef.current = false;
+    });
+  }, []);
+  const unstickFromBottom = useCallback(() => {
+    programmaticScrollRef.current = false;
+    stickToBottomRef.current = false;
+    setStickToBottom(false);
+  }, []);
+  const stickBottom = useCallback(() => {
+    stickToBottomRef.current = true;
+    setStickToBottom(true);
+    scrollToBottomInstant();
+  }, [scrollToBottomInstant]);
   const commands = useChatCommands({
     engine: currentEngine, session, active, switching, settling, busy: behaviorSaving || permissionSaving || slotSaving,
     behavior, selection, permissionMode, onBehavior: changeBehavior,
@@ -140,7 +170,7 @@ export default function Chat(props: Props) {
     runStatus,
     onGoalCommand: async (arguments_) => {
       const handled = await goal.handleCommand(arguments_);
-      if (handled) setStickToBottom(true);
+      if (handled) stickBottom();
       return handled;
     },
   });
@@ -150,7 +180,9 @@ export default function Chat(props: Props) {
   const accountKey = `${slotKey}:${catalogSlot?.model_catalog_at ?? ""}`;
   const selectionAccountKey = accountSelection.slotMode === "auto" ? "auto" : slotKey;
   useEffect(() => {
+    stickToBottomRef.current = true;
     setStickToBottom(true);
+    setInspectedTask(null);
   }, [session?.id, project?.id]);
   useEffect(() => {
     setSelection({
@@ -159,25 +191,22 @@ export default function Chat(props: Props) {
     });
   }, [session?.id, project?.id, currentEngine, session?.model, session?.reasoning_effort, selectionAccountKey]);
   useLayoutEffect(() => {
-    if (stickToBottom && scrollRef.current)
-      scrollRef.current.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "instant" });
+    if (stickToBottomRef.current) scrollToBottomInstant();
   }, [
     props.messages, props.turns, props.streaming, props.tools, props.approvals,
-    goal.goal, goal.visible, goal.editing, btw.exchanges, stickToBottom,
+    goal.goal, goal.visible, goal.editing, btw.exchanges, scrollToBottomInstant,
   ]);
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
     if (!scroll) return;
     const observer = new ResizeObserver(() => {
-      if (stickToBottom) scroll.scrollTo({ top: scroll.scrollHeight, behavior: "instant" });
+      if (stickToBottomRef.current) scrollToBottomInstant();
     });
     observer.observe(scroll);
     const conversation = scroll.querySelector(".conversation");
     if (conversation) observer.observe(conversation);
     return () => observer.disconnect();
-  }, [stickToBottom, session?.id, project?.id, props.loading]);
-  const unstickFromBottom = useCallback(() => setStickToBottom(false), []);
-  const stickBottom = useCallback(() => setStickToBottom(true), []);
+  }, [session?.id, project?.id, props.loading, scrollToBottomInstant]);
   const composerWarning = getComposerWarning({
     maintenance, active, slotAvailable, accountSelection, occupied, slot, slotId, project, host, syncReady,
   });
@@ -204,10 +233,31 @@ export default function Chat(props: Props) {
         <div
           className="chat-scroll"
           ref={scrollRef}
+          onWheel={(event) => {
+            // Immediately release bottom-stick on upward wheel intent so content-visibility height recalculations never snap back down.
+            if (event.deltaY < 0 && stickToBottomRef.current) unstickFromBottom();
+          }}
           onScroll={() => {
             const element = scrollRef.current;
-            if (element)
-              setStickToBottom(element.scrollHeight - element.scrollTop - element.clientHeight < 100);
+            if (!element) return;
+            const top = element.scrollTop;
+            const distance = element.scrollHeight - top - element.clientHeight;
+            if (programmaticScrollRef.current && top >= lastScrollTopRef.current - 1) {
+              lastScrollTopRef.current = top;
+              if (distance <= 4) programmaticScrollRef.current = false;
+              return;
+            }
+            const movingUp = top < lastScrollTopRef.current - 1;
+            lastScrollTopRef.current = top;
+            if (movingUp) {
+              if (stickToBottomRef.current) unstickFromBottom();
+              return;
+            }
+            const atBottom = distance <= 24;
+            if (atBottom !== stickToBottomRef.current) {
+              stickToBottomRef.current = atBottom;
+              setStickToBottom(atBottom);
+            }
           }}
         >
           {!project ? (
@@ -226,7 +276,7 @@ export default function Chat(props: Props) {
                   <LoaderCircle className="spin" size={22} />
                   <span>正在加载对话…</span>
                 </div>
-              ) : props.messages.length === 0 && props.turns.length === 0 && !props.streaming ? (
+              ) : props.messages.length === 0 && props.turns.length === 0 && btw.exchanges.length === 0 && !props.streaming ? (
                 <ProjectWelcome
                   project={project}
                   host={host}
@@ -244,6 +294,10 @@ export default function Chat(props: Props) {
                   <ConversationTurns
                     messages={props.messages}
                     turns={props.turns}
+                    btwExchanges={btw.exchanges}
+                    btwReadOnly={maintenance || !!session?.archived_at}
+                    onCancelBtw={(id) => void btw.cancel(id)}
+                    onRemoveBtw={(id) => void btw.remove(id)}
                     streaming={props.streaming}
                     tools={props.tools}
                     username={overview.user.username}
@@ -253,7 +307,6 @@ export default function Chat(props: Props) {
                 </>
               )}
               <GoalPanel control={goal} />
-              <BtwPanel control={btw} readOnly={maintenance || !!session?.archived_at} />
               <ActionInbox
                 session={session}
                 sessions={overview.sessions}
@@ -322,8 +375,13 @@ export default function Chat(props: Props) {
           onScrollToBottom={stickBottom}
           onNotice={props.onNotice}
           status={<>
-            <RuntimeStrip runtime={sessionRuntime.runtime}
-              onCancelQueued={(id) => void sessionRuntime.cancelQueued(id)} onStopTask={(id) => void sessionRuntime.stopTask(id)} />
+            <RuntimeStrip
+              runtime={sessionRuntime.runtime}
+              stoppingTaskIds={sessionRuntime.stoppingTaskIds}
+              onCancelQueued={(id) => void sessionRuntime.cancelQueued(id)}
+              onStopTask={(id) => void sessionRuntime.stopTask(id)}
+              onInspectTask={setInspectedTask}
+            />
             <AgentPanel session={session} sessions={overview.sessions} approvals={props.approvals} connected={props.streamConnected}
               onOpen={props.onOpenSession} onNotice={props.onNotice} />
           </>}
@@ -383,6 +441,16 @@ export default function Chat(props: Props) {
           <span><ShieldCheck size={12} />私有工作空间，原生智能体</span>
           <span><Command size={12} /> BUILD WITH INTENTION</span>
         </footer>
+      )}
+      {inspectedTask && (
+        <RuntimeTaskDetail
+          task={sessionRuntime.runtime.tasks.find((item) => item.id === inspectedTask.id) ?? inspectedTask}
+          stillActive={sessionRuntime.runtime.tasks.some((item) => item.id === inspectedTask.id)}
+          stopping={sessionRuntime.stoppingTaskIds.has(inspectedTask.id)}
+          onFetchDetail={sessionRuntime.getTaskDetail}
+          onStop={(id) => void sessionRuntime.stopTask(id)}
+          onClose={() => setInspectedTask(null)}
+        />
       )}
       {pendingUnsafePermission && (
         <ClientPermissionDialog

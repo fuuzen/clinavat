@@ -10,6 +10,7 @@ import {
 import type { AgentContext } from '../types.js';
 import { toolShimProgram } from './tool-bridge.js';
 import { hookProgram } from './hook-program.js';
+import { taskRunnerProgram } from './task-runner.js';
 
 /**
  * Repository files agy loads at the start of every session, even in a folder it was never asked to trust. They run
@@ -35,6 +36,8 @@ export interface AntigravityHome {
   shell: string | null;
   /** The stdio MCP server that carries a master agent's calls to the Hub. */
   toolShim: string;
+  /** Per-run directory holding background command metadata, PIDs, logs and stop markers; null in direct mode. */
+  taskDir: string | null;
   hookEnvironment: NodeJS.ProcessEnv;
   resetReadBudget(): Promise<void>;
   close(): Promise<void>;
@@ -67,6 +70,8 @@ export async function prepareAntigravityHome(context: AgentContext, workspaceDir
   const cli = await privateSubdirectory(home, '.gemini/antigravity-cli');
   const config = await privateSubdirectory(home, '.gemini/config');
   const hook = path.join(config, 'clinavat-hook.py');
+  const taskRunner = path.join(config, 'clinavat-task-runner.py');
+  const taskDir = direct ? null : await privateSubdirectory(home, `.gemini/config/tasks-${randomUUID()}`);
   const stopLog = path.join(home, '.clinavat-agy-stop.jsonl');
   const toolShim = path.join(config, 'clinavat-mcp.py');
   const run = (...args: string[]) => ['python3', '-I', hook, ...args].map(quoteShell).join(' ');
@@ -83,6 +88,8 @@ export async function prepareAntigravityHome(context: AgentContext, workspaceDir
           preToolUse('^run_command$', 'command'),
           preToolUse('^(read_file|view_file|view_file_outline|grep_search|find_by_name|list_dir)$', 'read'),
           preToolUse('^(write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|run_workflow)$', 'write'),
+          // Orchestrator models hand control back to their planner mid-turn; for a Super Agent that only re-plans the dispatch.
+          preToolUse('^enter_plan_mode$', 'plan'),
           // A subagent's permission requests never reach an ACP client, so its commands would wait and fail.
           preToolUse('^(invoke_subagent|define_subagent|manage_subagents)$', 'deny', 'Subagents are disabled in this workspace; do the work yourself.'),
         ],
@@ -95,6 +102,7 @@ export async function prepareAntigravityHome(context: AgentContext, workspaceDir
     permissions: { deny: protectedTargets.flatMap(target => [`read_file(${target})`, `write_file(${target})`]) },
   };
   await atomicWrite(hook, hookProgram);
+  await atomicWrite(taskRunner, taskRunnerProgram);
   await atomicWrite(path.join(config, 'hooks.json'), JSON.stringify(hooks));
   // The swarm plugin lets the agent start coordinated workers that spend quota in parallel.
   await atomicWrite(path.join(config, 'config.json'), JSON.stringify({ plugins: { swarm: { enabled: false } } }));
@@ -122,8 +130,13 @@ export async function prepareAntigravityHome(context: AgentContext, workspaceDir
     CLINAVAT_AGY_CLIENT_ROOT: context.host?.kind === 'client' ? context.project.remote_path : '',
     CLINAVAT_AGY_VM_ROOT: vmRoot,
     CLINAVAT_AGY_AGENT_DIR: context.session.agent_directory ?? '',
+    CLINAVAT_AGY_TASK_DIR: taskDir ?? '',
+    CLINAVAT_AGY_TASK_RUNNER: taskDir ? taskRunner : '',
   };
-  return { stopLog, stopOffset, shell, toolShim, hookEnvironment,
+  return { stopLog, stopOffset, shell, toolShim, taskDir, hookEnvironment,
     resetReadBudget: async () => { if (counter) await atomicWrite(counter, '0'); },
-    close: async () => { if (counter) await rm(counter, { force: true }); } };
+    close: async () => {
+      if (counter) await rm(counter, { force: true });
+      if (taskDir) await rm(taskDir, { recursive: true, force: true });
+    } };
 }

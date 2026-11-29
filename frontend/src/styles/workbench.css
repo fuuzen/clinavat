@@ -381,6 +381,14 @@
 .detached-session-shell.with-inspector {
   grid-template-columns: minmax(0, 1fr) var(--inspector-width, 360px);
 }
+.detached-session-shell.is-resizing {
+  user-select: none;
+  cursor: col-resize;
+}
+.detached-session-shell.is-resizing iframe,
+.detached-session-shell.is-resizing .terminal-container {
+  pointer-events: none;
+}
 .detached-window-state {
   display: flex;
   flex-direction: column;

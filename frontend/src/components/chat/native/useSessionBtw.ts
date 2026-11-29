@@ -6,12 +6,9 @@ export interface SessionBtwControl {
   exchanges: BtwExchange[];
   loading: boolean;
   submitting: boolean;
-  collapsed: boolean;
-  setCollapsed: (collapsed: boolean) => void;
   ask: (question: string, options?: { model?: string | null; reasoningEffort?: string | null; slotId?: string | null }) => Promise<boolean>;
   cancel: (btwId: string) => Promise<void>;
   remove: (btwId: string) => Promise<void>;
-  clearFinished: () => Promise<void>;
 }
 
 export function useSessionBtw(
@@ -22,7 +19,6 @@ export function useSessionBtw(
   const [exchanges, setExchanges] = useState<BtwExchange[]>([]);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
 
   const load = useCallback(async (targetId: string, signal?: AbortSignal) => {
     setLoading(true);
@@ -38,7 +34,6 @@ export function useSessionBtw(
 
   useEffect(() => {
     setExchanges([]);
-    setCollapsed(false);
     if (!sessionId) return;
     const controller = new AbortController();
     void load(sessionId, controller.signal);
@@ -51,9 +46,6 @@ export function useSessionBtw(
     const receive = (event: Event) => {
       const detail = (event as CustomEvent<BtwEventDetail>).detail;
       if (!detail || detail.sessionId !== sessionId) return;
-      if (detail.action === "upsert" && detail.exchange?.status === "running") {
-        setCollapsed(false);
-      }
       setExchanges((previous) => applyBtwEvent(previous, detail));
     };
     window.addEventListener("clinavat:btw", receive);
@@ -79,7 +71,6 @@ export function useSessionBtw(
       if (options?.model !== undefined) body.model = options.model;
       if (options?.reasoningEffort !== undefined) body.reasoningEffort = options.reasoningEffort;
       const created = await post<BtwExchange>(`/sessions/${sessionId}/btw`, body);
-      setCollapsed(false);
       setExchanges((previous) => applyBtwEvent(previous, { sessionId, action: "upsert", exchange: created }));
       return true;
     } catch (cause) {
@@ -110,22 +101,5 @@ export function useSessionBtw(
     }
   }, [sessionId, onNotice]);
 
-  const clearFinished = useCallback(async () => {
-    if (!sessionId) return;
-    const finished = exchanges.filter((item) => item.status !== "running");
-    if (!finished.length) return;
-    const results = await Promise.allSettled(
-      finished.map((item) => api(`/sessions/${sessionId}/btw/${item.id}`, { method: "DELETE" })),
-    );
-    const removedIds = new Set(
-      finished.filter((_, index) => results[index].status === "fulfilled").map((item) => item.id),
-    );
-    if (removedIds.size) {
-      setExchanges((previous) => previous.filter((item) => !removedIds.has(item.id)));
-    }
-    const failed = results.find((result) => result.status === "rejected");
-    if (failed && failed.status === "rejected") onNotice(errorText(failed.reason));
-  }, [sessionId, exchanges, onNotice]);
-
-  return { exchanges, loading, submitting, collapsed, setCollapsed, ask, cancel, remove, clearFinished };
+  return { exchanges, loading, submitting, ask, cancel, remove };
 }

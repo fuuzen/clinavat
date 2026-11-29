@@ -369,8 +369,13 @@ export function sessionRoutes(app: FastifyInstance, context: Context) {
     agents.cancelQueued(id, inputId);
     return { ok: true };
   });
+  app.get('/api/sessions/:id/runtime/tasks/:taskId', async request => {
+    const { id, taskId } = z.object({ id: z.uuid(), taskId: z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/) }).parse(request.params);
+    sessionFor(context, id, request.user.id);
+    return agents.getTaskDetail(id, taskId);
+  });
   app.post('/api/sessions/:id/tasks/:taskId/stop', async request => {
-    const { id, taskId } = z.object({ id: z.uuid(), taskId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) }).parse(request.params);
+    const { id, taskId } = z.object({ id: z.uuid(), taskId: z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/) }).parse(request.params);
     sessionFor(context, id, request.user.id);
     await agents.stopTask(id, taskId);
     return { ok: true };

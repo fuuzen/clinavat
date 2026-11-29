@@ -323,8 +323,21 @@
   .message {
     padding-bottom: 27px;
   }
+  .row-menu-anchor {
+    position: relative;
+    right: auto;
+    top: auto;
+    transform: none;
+    pointer-events: auto;
+  }
   .hover-action {
     opacity: 0.65;
+    background: transparent;
+    box-shadow: none;
+  }
+  .session-row.selected .hover-action {
+    background: transparent;
+    box-shadow: none;
   }
   .sidebar-search input {
     font-size: 13px;

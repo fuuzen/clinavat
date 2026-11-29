@@ -166,11 +166,17 @@ export function isActive(status?: string): boolean {
   ].includes(status || "");
 }
 
-export function formatTime(timestamp: string): string {
+export function parseTimestamp(timestamp: string): number {
   const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:/.test(timestamp)
-    ? timestamp.replace(" ", "T") + "Z"
+    ? `${timestamp.replace(" ", "T")}Z`
     : timestamp;
-  return new Date(normalized).toLocaleTimeString("zh-CN", {
+  const parsed = Date.parse(normalized);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+export function formatTime(timestamp: string): string {
+  const ms = parseTimestamp(timestamp);
+  return new Date(ms || timestamp).toLocaleTimeString("zh-CN", {
     hour: "2-digit",
     minute: "2-digit",
   });

@@ -176,7 +176,13 @@ export async function startClaude(services: RunServices, prompt: AgentPrompt, si
     }
     if (event.type === 'system' && event.subtype === 'background_tasks_changed' && Array.isArray(event.tasks)) {
       tasks = event.tasks.map((task: Record<string, unknown>) => ({
-        id: String(task.task_id), description: String(task.description ?? ''), type: String(task.task_type ?? ''),
+        id: String(task.task_id),
+        description: String(task.description ?? ''),
+        type: String(task.task_type ?? ''),
+        status: typeof task.status === 'string' ? task.status : 'running',
+        ...(typeof task.command === 'string' ? { command: task.command } : {}),
+        ...(typeof task.output === 'string' ? { output: task.output } : {}),
+        canStop: true,
       }));
       services.activityChanged();
     }

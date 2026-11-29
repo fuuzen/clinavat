@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { RunServices } from '../types.js';
 import { unansweredNotice, type UserInputOutcome, type UserInputQuestion } from '../user-input.js';
+import { unwrapTaskRunnerCommand } from './task-runner.js';
 
 const TEXT_LIMIT = 8 * 1024 * 1024;
 
@@ -99,7 +100,10 @@ export interface AcpToolCall {
  */
 export function describeToolCall(call: AcpToolCall): { tool: string; input: Record<string, unknown> } {
   const args = call.rawInput ?? {};
-  if (call.name === 'run_command') return { tool: 'Bash', input: { command: args.CommandLine, description: args.toolSummary } };
+  if (call.name === 'run_command') {
+    const command = typeof args.CommandLine === 'string' ? unwrapTaskRunnerCommand(args.CommandLine) : args.CommandLine;
+    return { tool: 'Bash', input: { command, description: args.toolSummary } };
+  }
   const diff = call.content?.find(item => item.type === 'diff' && typeof item.path === 'string');
   if (diff) {
     return diff.oldText === null || diff.oldText === undefined

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { AlertCircle } from "lucide-react";
 import { api, ApiError, errorText, fetchSessionById, post } from "../api";
 import { useSiteSettings } from "../site/store";
@@ -9,6 +9,7 @@ import Inspector, { type InspectorTabRequest } from "../components/Inspector";
 import { usePendingSends } from "../components/chat/usePendingSends";
 import { createMessageSender } from "../components/chat/send-message";
 import { useSyncProgress } from "../components/projects/useSyncProgress";
+import { useWorkbenchLayout } from "../hooks/useWorkbenchLayout";
 import { useConversationHistory } from "../useConversationHistory";
 import { useSessionBehavior, useSessionPermissions, useSessionQuestions, useSessionSlot } from "../useSessionPermissions";
 import { useSessionRunControl } from "../useSessionRunControl";
@@ -39,6 +40,7 @@ export default function SessionWindow({ target, overview, setOverview, onRefresh
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [inspectorRefresh, setInspectorRefresh] = useState(0);
   const [inspectorRequest, setInspectorRequest] = useState<InspectorTabRequest>();
+  const layout = useWorkbenchLayout(inspectorOpen, { hasSidebar: false });
   const sendRequestRef = useRef(0);
   const forking = useRef(false);
   const selectedProjectRef = useRef(projectId);
@@ -236,8 +238,15 @@ export default function SessionWindow({ target, overview, setOverview, onRefresh
     );
   }
 
+  const shellStyle = {
+    "--inspector-width": `${layout.inspectorWidth}px`,
+  } as CSSProperties;
+
   return (
-    <div className={`detached-session-shell${inspectorOpen ? " with-inspector" : ""}`}>
+    <div
+      className={`detached-session-shell${inspectorOpen ? " with-inspector" : ""}${layout.resizing ? " is-resizing" : ""}`}
+      style={shellStyle}
+    >
       <Chat
         standalone
         overview={overview}
@@ -282,6 +291,9 @@ export default function SessionWindow({ target, overview, setOverview, onRefresh
           host={overview.hosts.find((item) => item.id === project?.dev_host_id)}
           refresh={inspectorRefresh}
           tabRequest={inspectorRequest}
+          resizing={layout.resizing === "inspector"}
+          onResizeStart={layout.startResizeInspector}
+          onResizeReset={layout.resetInspectorWidth}
           onClose={() => setInspectorOpen(false)}
         />
       )}

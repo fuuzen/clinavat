@@ -174,10 +174,21 @@ export class AgentManager {
     else this.publishRuntime(sessionId);
   }
 
+  async getTaskDetail(sessionId: string, taskId: string): Promise<import('./types.js').RunTask> {
+    const state = this.active.get(sessionId);
+    if (!state?.run) throw new HttpError(404, '后台任务已结束或不存在');
+    const detail = state.run.taskDetail
+      ? await state.run.taskDetail(taskId)
+      : state.run.tasks().find(task => task.id === taskId) ?? null;
+    if (!detail) throw new HttpError(404, '后台任务已结束或不存在');
+    return detail;
+  }
+
   async stopTask(sessionId: string, taskId: string): Promise<void> {
     const state = this.active.get(sessionId);
     if (!state?.run || !state.run.tasks().some(task => task.id === taskId)) throw new HttpError(404, '后台任务已结束或不存在');
     await state.run!.stopTask(taskId);
+    this.publish(state);
   }
 
   /** Ends the resident process if it has nothing left to do; a busy one stays and keeps its lease. */

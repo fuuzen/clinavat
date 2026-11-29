@@ -174,8 +174,8 @@
   background: transparent;
   pointer-events: none;
 }
-.chat-panel:has(.composer-area-minimized) > .chat-scroll {
-  padding-bottom: calc(56px + env(safe-area-inset-bottom));
+.chat-panel:has(.composer-area-minimized) .chat-scroll {
+  padding-bottom: calc(64px + env(safe-area-inset-bottom));
 }
 .composer-area-minimized > .composer-pane:not([hidden]) {
   position: absolute;
@@ -192,16 +192,18 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
-  min-height: 38px;
+  min-height: 48px;
   width: 100%;
 }
 .composer-floating-controls > * {
   pointer-events: auto;
 }
 .composer-floating-controls > .scroll-bottom {
-  grid-column: 1;
-  grid-row: 1;
-  justify-self: start;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 2;
 }
 .composer-dock {
   display: flex;
@@ -296,24 +298,31 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 44px;
-  height: 44px;
+  width: 42px;
+  height: 42px;
   padding: 0;
-  border: 1px solid var(--line-strong);
+  border: 1px solid color-mix(in srgb, var(--line-strong) 72%, transparent);
   border-radius: 50%;
-  background: color-mix(in srgb, var(--surface) 85%, transparent);
+  background: color-mix(in srgb, var(--surface) 58%, transparent);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   color: var(--text-secondary);
-  box-shadow: 0 5px 20px var(--shadow);
+  opacity: 0.68;
+  box-shadow: 0 5px 18px color-mix(in srgb, var(--shadow) 70%, transparent);
+  transition: opacity 0.16s, background 0.16s, border-color 0.16s, color 0.16s;
 }
-.scroll-bottom:hover {
+.scroll-bottom:hover,
+.scroll-bottom:focus-visible {
+  opacity: 1;
   color: var(--text);
+  border-color: var(--line-strong);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
 }
 .composer-pane > .scroll-bottom {
   position: absolute;
   bottom: calc(100% + 8px);
-  left: 0;
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 2;
 }
 .composer-images {

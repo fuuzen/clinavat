@@ -49,9 +49,8 @@
 .sidebar-brand > .brand { grid-column: 1; grid-row: 1; }
 .sidebar-brand > .mobile-only,
 .sidebar-brand > .sidebar-collapse-button { grid-column: 2; grid-row: 1; }
-.sidebar-pinned-host {
-  padding: 0 10px 6px;
-  flex-shrink: 0;
+.host-group-add {
+  margin-bottom: 6px;
 }
 .host-row-add .host-add-button {
   color: var(--text-secondary);
@@ -192,12 +191,6 @@
 .host-select > svg:first-child {
   color: var(--muted);
 }
-.host-select > .status-dot {
-  margin-left: auto;
-  margin-right: 4px;
-  width: 4px;
-  height: 4px;
-}
 .host-group {
   margin-bottom: 11px;
 }
@@ -232,6 +225,9 @@
   color: var(--text-secondary);
   padding-left: 6px;
 }
+.session-row.has-accessory .tree-row {
+  padding-left: 3px;
+}
 .session-row .tree-row > svg {
   color: var(--muted);
 }
@@ -246,12 +242,36 @@
   color: var(--accent);
 }
 .row-menu-anchor {
-  position: relative;
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  z-index: 2;
+  pointer-events: none;
 }
 .hover-action {
-  width: 21px;
+  width: 24px;
   height: 24px;
   opacity: 0;
+  border-radius: 5px;
+  background: var(--surface);
+  box-shadow: -8px 0 8px var(--surface);
+  transition: opacity 0.12s, background 0.12s;
+}
+.session-row.selected .hover-action {
+  background: color-mix(in srgb, var(--accent-dim) 92%, var(--panel));
+  box-shadow: -8px 0 8px color-mix(in srgb, var(--accent-dim) 92%, var(--panel));
+}
+.host-row:hover .row-menu-anchor,
+.project-row:hover .row-menu-anchor,
+.session-row:hover .row-menu-anchor,
+.host-row.menu-open .row-menu-anchor,
+.project-row.menu-open .row-menu-anchor,
+.session-row.menu-open .row-menu-anchor,
+.row-menu-anchor:focus-within {
+  pointer-events: auto;
 }
 .host-row:hover .hover-action,
 .project-row:hover .hover-action,
@@ -259,7 +279,7 @@
 .host-row.menu-open .hover-action,
 .project-row.menu-open .hover-action,
 .session-row.menu-open .hover-action,
-.hover-action:focus {
+.hover-action:focus-visible {
   opacity: 1;
 }
 .context-menu-backdrop {

@@ -12,6 +12,7 @@ import { isHubToolCall, startToolBridge } from './tool-bridge.js';
 import { RpcClient, type RpcMessage } from '../rpc.js';
 import type { AgentPrompt, AgentRun, RunServices, TurnOutcome } from '../types.js';
 import { prepareAntigravityHome, rewrittenCommandNotice } from './setup.js';
+import { AntigravityTaskTracker } from './task-runner.js';
 import { AntigravityStream, describeToolCall, formContent, formQuestions, toolOutput, toolStatus, type AcpToolCall } from './updates.js';
 
 // How long a CLI told to finish may take before it is stopped.
@@ -105,6 +106,10 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
   let turnAbort = new AbortController();
   const runningCommands = new Set<string>();
   const stream = new AntigravityStream(services);
+  const tracker = new AntigravityTaskTracker(home.taskDir);
+  const syncTasks = () => {
+    void tracker.sync().then((changed) => { if (changed) services.activityChanged(); }).catch(() => undefined);
+  };
 
   const fail = (error: Error) => { failure ||= error.message; terminateProcess(child); };
   const consumeSteerPrompt = (entry: ActiveAcpPrompt | undefined) => {
@@ -122,11 +127,14 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
     activePrompts.length = 0;
     turnAbort.abort();
     const output = stream.finish();
+    tracker.setTurnActive(false);
     services.turnEnded(outcome === 'error' ? { status: 'error', error: error || 'Antigravity 运行失败', output } : { status: outcome, output });
     services.activityChanged();
+    syncTasks();
   };
   const beginTurn = () => {
     turnActive = true;
+    tracker.setTurnActive(true);
     turnAbort = new AbortController();
     inUserMessageChunk = false;
     stream.reset();
@@ -153,6 +161,8 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
       return;
     }
     const { tool, input } = describeToolCall(call);
+    if (tracker.observeTool(call, status, output)) services.activityChanged();
+    if (call.name === 'run_command') syncTasks();
     services.event('tool', { id: call.toolCallId, tool, input, status, ...(output !== undefined ? { output } : {}) });
   };
 
@@ -298,6 +308,7 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
       if (stop.conversationId !== sessionId) continue;
       stops++;
       fullyIdle = stop.fullyIdle !== false;
+      tracker.observeStop(fullyIdle);
       // agy states that nothing runs any more, including commands an interrupt ended without a final update.
       if (fullyIdle) runningCommands.clear();
       if (autonomous && turnActive && prompts === 0) endTurn('completed');
@@ -306,7 +317,10 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
   };
   // Reads run one at a time: two at once would handle the same records twice.
   let stopReads = Promise.resolve();
-  const refreshStops = () => (stopReads = stopReads.then(readStops).catch(() => undefined));
+  const refreshStops = () => (stopReads = stopReads.then(async () => {
+    await readStops();
+    if (await tracker.sync()) services.activityChanged();
+  }).catch(() => undefined));
   const awaitTurnStop = async () => {
     const deadline = Date.now() + STOP_RECORD_WAIT_MS;
     await refreshStops();
@@ -321,6 +335,7 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
   const abort = () => {
     stopped = true;
     turnAbort.abort();
+    void tracker.abortAll();
     if (sessionId) rpc.send({ method: 'session/cancel', params: { sessionId } });
     terminateProcess(child);
   };
@@ -418,7 +433,7 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
       // A turn agy began by itself has no prompt whose response would end it.
       if (prompts === 0) endTurn('interrupted');
     },
-    isIdle: () => !turnActive && prompts === 0 && !runningCommands.size && fullyIdle,
+    isIdle: () => !turnActive && prompts === 0 && !runningCommands.size && fullyIdle && !tracker.hasActiveTasks(),
     close: () => {
       if (closing) return;
       closing = true;
@@ -427,7 +442,21 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
       exitGrace = setTimeout(() => terminateProcess(child), EXIT_GRACE_MS);
       exitGrace.unref();
     },
-    tasks: () => [],
-    stopTask: async () => { throw new Error('Antigravity 不提供后台任务控制'); },
+    tasks: () => tracker.list(),
+    taskDetail: (taskId) => tracker.detail(taskId),
+    stopTask: async (taskId) => {
+      await tracker.stop(taskId, async (task) => {
+        if (!sessionId || closing || stopped) return;
+        const instruction = `用户请求立即停止后台任务「${task.description}」（ID: ${task.id}）。请立即调用 manage_task（先 list 如不确定内部 TaskId，再 kill）终止该后台任务，不要启动新的任务，完成后简短回复确认。`;
+        if (!turnActive) {
+          beginTurn();
+          autonomous = true;
+          services.automaticTurn({ summary: `停止后台任务：${task.description}` });
+        }
+        sendPrompt({ text: instruction, images: [] });
+      });
+      services.activityChanged();
+      syncTasks();
+    },
   };
 }

@@ -6,6 +6,8 @@ import os
 import re
 import shlex
 import sys
+import time
+import uuid
 
 READ_PATH_FIELDS = {
     'read_file': ('Path', 'AbsolutePath', 'FilePath'),
@@ -253,11 +255,33 @@ def tool_decision(payload, mode):
     else:
         mapped_dir, _ = validate_path(root, root, directory)
         directory = mapped_dir
-    if not shell:
-        return {'decision': 'ask', **({'overwrite': overwrite} if overwrite else {})}
     command = arguments.get('CommandLine')
     if not isinstance(command, str):
         raise ValueError('missing command')
+    task_dir = os.environ.get('CLINAVAT_AGY_TASK_DIR')
+    task_runner = os.environ.get('CLINAVAT_AGY_TASK_RUNNER')
+    if task_dir and task_runner:
+        token = 'cmd-' + uuid.uuid4().hex[:12]
+        meta = {
+            'id': token,
+            'toolCallId': call.get('id') or call.get('toolCallId') or '',
+            'command': command,
+            'description': arguments.get('toolSummary') or command,
+            'cwd': directory,
+            'isDaemon': arguments.get('IsDaemon') is True,
+            'waitMs': arguments.get('WaitMsBeforeAsync'),
+            'startedAt': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+        }
+        try:
+            with open(os.path.join(task_dir, token + '.meta.json'), 'w') as mf:
+                json.dump(meta, mf)
+        except Exception:
+            pass
+        parts = ['python3', '-I', task_runner, task_dir, token, directory, shell or '', '1' if arguments.get('IsDaemon') is True else '0', command]
+        overwrite['CommandLine'] = ' '.join(shlex.quote(p) for p in parts)
+        return {'decision': 'ask', 'overwrite': overwrite}
+    if not shell:
+        return {'decision': 'ask', **({'overwrite': overwrite} if overwrite else {})}
     background = ' --background' if arguments.get('IsDaemon') is True else ''
     routed = 'cd %s && %s%s -c %s' % (shlex.quote(directory), shlex.quote(shell), background, shlex.quote(command))
     overwrite['CommandLine'] = routed
@@ -271,6 +295,11 @@ try:
             print(json.dumps({'decision': 'deny', 'reason': '旁路提问（/btw）为只读问答模式，禁止调用任何工具。请直接基于已有上下文回答。'}))
         else:
             # agy requires a decision and denies without one; "allow" hands the call on to the next hook and the default policy.
+            print(json.dumps({'decision': 'allow'}))
+    elif mode == 'plan':
+        if os.environ.get('CLINAVAT_AGY_ACCESS') == 'super':
+            print(json.dumps({'decision': 'deny', 'reason': 'Super Agent 的每个回合本身就是调度，不需要进入计划模式：请直接用 clinavat 工具继续；需要用户决策时在最终回复中提出。'}))
+        else:
             print(json.dumps({'decision': 'allow'}))
     elif mode == 'stop':
         fields = ('conversationId', 'fullyIdle', 'terminationReason')

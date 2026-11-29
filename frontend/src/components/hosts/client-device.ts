@@ -32,10 +32,9 @@ export function isWindowsPlatform(platform?: string | null): boolean {
 }
 
 export function clientProjectModeOf(project?: Project | null, host?: DevHost | null): ClientProjectMode | null {
-  if (!project) return null;
+  if (!project || !isClientHost(host)) return null;
   if (project.client_mode === "direct" || project.client_mode === "mirrored") return project.client_mode;
-  if (isClientHost(host)) return "direct";
-  return null;
+  return "direct";
 }
 
 export function isClientDirectProject(project?: Project | null, host?: DevHost | null): boolean {

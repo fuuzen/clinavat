@@ -44,37 +44,6 @@
   background: color-mix(in srgb, var(--accent) 12%, var(--surface));
   border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line));
 }
-.btw-panel {
-  margin: 18px 0;
-  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line));
-  border-radius: 12px;
-  background: var(--panel);
-  overflow: hidden;
-  min-width: 0;
-}
-.btw-panel-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 10px 14px;
-  background: color-mix(in srgb, var(--accent) 6%, var(--panel));
-  border-bottom: 1px solid var(--line);
-}
-.btw-panel-collapsed .btw-panel-header { border-bottom: 0; }
-.btw-panel-toggle {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-  padding: 0;
-  background: none;
-  border: 0;
-  color: var(--accent);
-  font-size: 12px;
-  cursor: pointer;
-}
-.btw-panel-toggle strong { color: var(--text); font-size: 13px; }
 .btw-panel-badge {
   font-size: 11px;
   padding: 1px 7px;
@@ -83,15 +52,28 @@
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
 }
-.btw-panel-count { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); }
-.btw-panel-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-.btw-list { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; max-height: 440px; overflow-y: auto; }
 .btw-item {
   border: 1px solid var(--line);
   border-radius: 10px;
-  padding: 10px 12px;
+  padding: 12px 14px;
   background: var(--surface);
   min-width: 0;
+}
+.btw-inline {
+  margin: 0 0 24px;
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--line));
+  border-left: 3px solid color-mix(in srgb, var(--accent) 72%, var(--line));
+  background: color-mix(in srgb, var(--accent) 4%, var(--panel));
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
+}
+.btw-inline-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
 }
 .btw-item-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 .btw-item-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11px; color: var(--muted); }

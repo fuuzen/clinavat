@@ -146,6 +146,7 @@ export interface AgentContext {
     /** A child agent's working directory relative to the project root; edits outside it are refused. */
     agent_directory?: string | null;
     agent_isolation?: 'shared' | 'worktree' | null;
+    review_peer?: number | null;
   };
 }
 
@@ -219,7 +220,17 @@ export interface PromptImage { mediaType: string; data: string }
 /** A user message as the CLI receives it: the text with project references expanded, and its images. */
 export interface AgentPrompt { text: string; images: PromptImage[] }
 /** A background task of the running CLI. */
-export interface RunTask { id: string; description: string; type: string }
+export interface RunTask {
+  id: string;
+  description: string;
+  type: string;
+  status?: string;
+  command?: string;
+  cwd?: string;
+  startedAt?: string;
+  output?: string;
+  canStop?: boolean;
+}
 export interface QuotaFailure { window: string; resetsAt: string | null }
 export type AgentErrorKind = 'quota_exceeded' | 'runtime_error';
 export interface AgentErrorDetail {
@@ -252,6 +263,7 @@ export interface AgentRun {
   /** Lets the process finish on its own; ends it after a short grace period. */
   close(): void;
   tasks(): RunTask[];
+  taskDetail?(taskId: string): Promise<RunTask | null>;
   stopTask(taskId: string): Promise<void>;
   goal?: {
     get(): Promise<CodexGoal | null>;
