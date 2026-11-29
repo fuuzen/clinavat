@@ -29,9 +29,6 @@ pub fn run() {
       {
         windows::close_all_children_now(window.app_handle());
       }
-      if matches!(event, tauri::WindowEvent::Destroyed) {
-        windows::clear_zoom(window.app_handle(), window.label());
-      }
     });
 
   let app = builder

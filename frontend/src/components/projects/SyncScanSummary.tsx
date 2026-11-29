@@ -29,11 +29,15 @@ export default function SyncScanSummary({
   excluded,
   disabled,
   onToggle,
+  headingPrefix = "首次同步约",
+  hint,
 }: {
   scan: SyncScan;
   excluded: Set<string>;
   disabled: boolean;
   onToggle: (path: string) => void;
+  headingPrefix?: string;
+  hint?: string;
 }) {
   const excludedBytes = scan.entries
     .filter((entry) => excluded.has(entry.path))
@@ -41,7 +45,7 @@ export default function SyncScanSummary({
   return (
     <div className="sync-scan">
       <div className="sync-scan-heading">
-        <span>首次同步约 {formatBytes(Math.max(0, scan.totalBytes - excludedBytes))}</span>
+        <span>{headingPrefix} {formatBytes(Math.max(0, scan.totalBytes - excludedBytes))}</span>
         <span>
           {excluded.size ? `已排除 ${formatBytes(excludedBytes)} · ` : ""}共 {scan.totalFiles} 个文件
         </span>
@@ -70,11 +74,11 @@ export default function SyncScanSummary({
           ))}
         </div>
       ) : (
-        <p>未发现超过 1 MB 的目录或文件，可直接创建。</p>
+        <p>未发现超过 1 MB 的目录或文件。</p>
       )}
       {scan.linkCount > 0 && <ScanLinks scan={scan} excluded={excluded} disabled={disabled} onToggle={onToggle} />}
       <p className="form-hint">
-        勾选的路径会加入本项目的同步排除规则，不再同步到号池机；之后可在工作区底部的「排除规则」中修改。
+        {hint ?? "勾选的路径会加入本项目的同步排除规则，不再同步到号池机；之后可在项目菜单的「镜像同步管理」中修改。"}
         {scan.truncated && "文件过多，统计只覆盖了部分文件。"}
       </p>
     </div>

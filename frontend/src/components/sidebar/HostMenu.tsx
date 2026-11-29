@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type RefObject } from "react";
 import {
   FolderPlus,
   LoaderCircle,
@@ -10,8 +10,10 @@ import {
 import { errorText, post } from "../../api";
 import type { DevHost } from "../../types";
 import { isClientHost, isClientHostOnline } from "../hosts/client-device";
+import SidebarContextMenu from "./SidebarContextMenu";
 
 interface Props {
+  anchorRef: RefObject<HTMLElement | null>;
   host: DevHost;
   maintenanceEnabled: boolean;
   maintenanceTip: string;
@@ -25,6 +27,7 @@ interface Props {
 }
 
 export default function HostMenu({
+  anchorRef,
   host,
   maintenanceEnabled,
   maintenanceTip,
@@ -56,10 +59,11 @@ export default function HostMenu({
   }
 
   return (
-    <div className="context-menu">
+    <SidebarContextMenu anchorRef={anchorRef} onClose={onClose}>
       {host.kind !== "local" && !client && (
         <>
           <button
+            role="menuitem"
             disabled={maintenanceEnabled}
             title={maintenanceEnabled ? maintenanceTip : undefined}
             onClick={() => {
@@ -71,6 +75,7 @@ export default function HostMenu({
             编辑连接
           </button>
           <button
+            role="menuitem"
             disabled={maintenanceEnabled}
             title={maintenanceEnabled ? maintenanceTip : undefined}
             onClick={() => {
@@ -86,6 +91,7 @@ export default function HostMenu({
       {client && (
         <>
           <button
+            role="menuitem"
             disabled={maintenanceEnabled}
             title={maintenanceEnabled ? maintenanceTip : undefined}
             onClick={() => {
@@ -98,6 +104,7 @@ export default function HostMenu({
           </button>
           {clientOnline && (
             <button
+              role="menuitem"
               disabled={maintenanceEnabled || disconnecting}
               title={maintenanceEnabled ? maintenanceTip : undefined}
               onClick={() => void disconnectClient()}
@@ -109,6 +116,7 @@ export default function HostMenu({
         </>
       )}
       <button
+        role="menuitem"
         disabled={maintenanceEnabled}
         title={maintenanceEnabled ? maintenanceTip : undefined}
         onClick={() => {
@@ -121,6 +129,7 @@ export default function HostMenu({
       </button>
       {host.kind !== "local" && (
         <button
+          role="menuitem"
           className="danger-text"
           disabled={maintenanceEnabled}
           title={maintenanceEnabled ? maintenanceTip : undefined}
@@ -133,6 +142,6 @@ export default function HostMenu({
           {client ? "移除设备" : "删除开发机"}
         </button>
       )}
-    </div>
+    </SidebarContextMenu>
   );
 }

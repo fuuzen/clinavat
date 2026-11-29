@@ -1,6 +1,7 @@
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{App, Runtime};
 
+use crate::windows::{ZoomAction, ZoomSource};
 use crate::{hub, windows};
 
 const SWITCH_HUB: &str = "switch-hub";
@@ -9,15 +10,15 @@ const ZOOM_IN: &str = "zoom-in";
 const ZOOM_OUT: &str = "zoom-out";
 const ZOOM_RESET: &str = "zoom-reset";
 
-/// Desktop menu actions apply to whichever window currently has focus (falling back to the main window).
+/// Desktop menu actions apply to the focused window (zoom applies globally across all open windows).
 pub fn install<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
   let switch_hub = MenuItem::with_id(app, SWITCH_HUB, "切换 Hub…", true, None::<&str>)?;
-  // Only macOS gets shortcuts: elsewhere Ctrl+R / Ctrl+= may conflict with web terminal shortcuts.
+  // Reload stays macOS-only so Ctrl+R continues working inside web terminals on Linux/Windows.
   let reload = MenuItem::with_id(app, RELOAD, "重新加载", true, cfg!(target_os = "macos").then_some("Cmd+R"))?;
   let separator = PredefinedMenuItem::separator(app)?;
-  let zoom_in = MenuItem::with_id(app, ZOOM_IN, "放大", true, cfg!(target_os = "macos").then_some("Cmd+Equal"))?;
-  let zoom_out = MenuItem::with_id(app, ZOOM_OUT, "缩小", true, cfg!(target_os = "macos").then_some("Cmd+Minus"))?;
-  let zoom_reset = MenuItem::with_id(app, ZOOM_RESET, "实际大小", true, cfg!(target_os = "macos").then_some("Cmd+0"))?;
+  let zoom_in = MenuItem::with_id(app, ZOOM_IN, "放大", true, Some("CmdOrCtrl+Equal"))?;
+  let zoom_out = MenuItem::with_id(app, ZOOM_OUT, "缩小", true, Some("CmdOrCtrl+Minus"))?;
+  let zoom_reset = MenuItem::with_id(app, ZOOM_RESET, "实际大小", true, Some("CmdOrCtrl+0"))?;
   let hub_menu = Submenu::with_items(app, "Hub", true, &[&switch_hub, &reload, &separator, &zoom_in, &zoom_out, &zoom_reset])?;
   #[cfg(target_os = "macos")]
   let menu = {
@@ -36,9 +37,9 @@ pub fn install<R: Runtime>(app: &App<R>) -> tauri::Result<()> {
         let _ = window.reload();
       }
     }
-    ZOOM_IN => windows::adjust_zoom(app, Some(0.1)),
-    ZOOM_OUT => windows::adjust_zoom(app, Some(-0.1)),
-    ZOOM_RESET => windows::adjust_zoom(app, None),
+    ZOOM_IN => windows::adjust_zoom(app, ZoomAction::In, ZoomSource::Menu),
+    ZOOM_OUT => windows::adjust_zoom(app, ZoomAction::Out, ZoomSource::Menu),
+    ZOOM_RESET => windows::adjust_zoom(app, ZoomAction::Reset, ZoomSource::Menu),
     _ => {}
   });
   Ok(())

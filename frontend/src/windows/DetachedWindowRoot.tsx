@@ -10,6 +10,8 @@ import { detachedWindowKey, type DetachedWindowTarget } from "./types";
 import PreviewWindow from "./PreviewWindow";
 import SettingsWindow from "./SettingsWindow";
 import MemoryWindow from "./MemoryWindow";
+import InspectorWindow from "./InspectorWindow";
+import SessionWindow from "./SessionWindow";
 
 interface Props {
   target: DetachedWindowTarget;
@@ -156,6 +158,22 @@ export default function DetachedWindowRoot({ target }: Props) {
         <MemoryWindow
           target={target}
           overview={overview}
+          onNotice={notify}
+        />
+      )}
+      {target.kind === "inspector" && (
+        <InspectorWindow
+          target={target}
+          overview={overview}
+          onRefresh={refreshOverview}
+        />
+      )}
+      {target.kind === "session" && (
+        <SessionWindow
+          target={target}
+          overview={overview}
+          setOverview={setOverview}
+          onRefresh={refreshOverview}
           onNotice={notify}
         />
       )}

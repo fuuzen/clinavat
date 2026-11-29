@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { AlertCircle, LoaderCircle } from "lucide-react";
 import { api, ApiError, errorText, post } from "./api";
 import { loadSiteSettings, useSiteSettings } from "./site/store";
@@ -6,6 +6,7 @@ import type { Approval, DevHost, MaintenanceState, Overview, Project, Session, T
 import { useWorkspaceEvents } from "./useWorkspaceEvents";
 import { useConversationHistory } from "./useConversationHistory";
 import { useSelectedSession } from "./hooks/useSelectedSession";
+import { useWorkbenchLayout } from "./hooks/useWorkbenchLayout";
 import { useSessionBehavior, useSessionPermissions, useSessionQuestions, useSessionSlot } from "./useSessionPermissions";
 import { useSessionRunControl } from "./useSessionRunControl";
 import { usePendingSends } from "./components/chat/usePendingSends";
@@ -50,6 +51,8 @@ export default function App() {
   const forking = useRef(false);
   const overviewRef = useRef<Overview | null>(null);
   overviewRef.current = overview;
+  const showAdmin = adminOpen && overview?.user.role === "admin";
+  const layout = useWorkbenchLayout(inspectorOpen && !showAdmin);
 
   const notify = useCallback((content: string, kind: Notice["kind"] = "error") => {
     const id = Date.now() + Math.random();
@@ -294,15 +297,25 @@ export default function App() {
       />
     );
 
-  const showAdmin = adminOpen && overview.user.role === "admin";
+  const shellStyle = {
+    "--sidebar-width": `${layout.sidebarWidth}px`,
+    "--inspector-width": `${layout.inspectorWidth}px`,
+  } as CSSProperties;
   return (
-    <div className={`app-shell ${inspectorOpen && !showAdmin ? "with-inspector" : ""}`}>
+    <div
+      className={`app-shell${inspectorOpen && !showAdmin ? " with-inspector" : ""}${layout.sidebarCollapsed ? " sidebar-collapsed" : ""}${layout.resizing ? " is-resizing" : ""}`}
+      style={shellStyle}
+    >
       <Sidebar
         overview={overview}
         selectedProject={project}
         selectedSession={session}
         open={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
+        onCollapseDesktop={layout.toggleSidebarCollapsed}
+        resizing={layout.resizing === "sidebar"}
+        onResizeStart={layout.startResizeSidebar}
+        onResizeReset={layout.resetSidebarWidth}
         onSelect={select}
         syncProgress={syncProgress}
         onNewHost={() => setDialog({ type: "host" })}
@@ -316,6 +329,8 @@ export default function App() {
         onArchive={(selected, archived) => void archiveSession(selected, archived)}
         onDiscuss={(target) => setDialog({ type: "discussion", project: target })}
         onMemory={openMemory}
+        onWorktree={(target) => setDialog({ type: "worktree", project: target })}
+        onSyncManage={(target, host) => setDialog({ type: "sync", project: target, host })}
         onSettings={() => openSettings()}
         adminOpen={showAdmin}
         onAdmin={() => {
@@ -339,9 +354,11 @@ export default function App() {
           approvals={approvals}
           loading={loadingMessages}
           sending={sending}
+          sidebarCollapsed={layout.sidebarCollapsed}
           inspectorOpen={inspectorOpen}
           streamConnected={streamConnected}
           onSidebar={() => setSidebarOpen(true)}
+          onExpandSidebar={layout.expandSidebar}
           onInspector={() => setInspectorOpen(!inspectorOpen)}
           onNewHost={() => setDialog({ type: "host" })}
           onNewProject={() => createProject()}
@@ -370,8 +387,10 @@ export default function App() {
             host={overview.hosts.find((item) => item.id === project?.dev_host_id)}
             refresh={inspectorRefresh}
             tabRequest={inspectorRequest}
+            resizing={layout.resizing === "inspector"}
+            onResizeStart={layout.startResizeInspector}
+            onResizeReset={layout.resetInspectorWidth}
             onClose={() => setInspectorOpen(false)}
-            onRefresh={() => void refresh().catch((cause) => notify(errorText(cause)))}
           />
         )}
       </div>
@@ -380,8 +399,10 @@ export default function App() {
           <Suspense fallback={<div className="loading-state">正在打开管理面板…</div>}>
             <AdminPanel
               overview={overview}
+              sidebarCollapsed={layout.sidebarCollapsed}
               onRefresh={refresh}
               onSidebar={() => setSidebarOpen(true)}
+              onExpandSidebar={layout.expandSidebar}
               onOpenProject={select}
               onNewProject={() => createProject()}
               onNewHost={() => setDialog({ type: "host" })}

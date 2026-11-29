@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { BarChart3, Boxes, Globe2, LayoutDashboard, Menu, MessageCircleQuestion, Network, Server, ShieldCheck, Users, Waypoints } from "lucide-react";
+import { BarChart3, Boxes, Globe2, LayoutDashboard, Menu, MessageCircleQuestion, Network, PanelLeftOpen, Server, ShieldCheck, Users, Waypoints } from "lucide-react";
 import { api, errorText } from "../../api";
 import { useSiteSettings } from "../../site/store";
 import type { DevHost, Overview, Project, Slot, User } from "../../types";
@@ -17,8 +17,10 @@ import type { AdminHealth, AdminTab } from "./types";
 
 interface Props {
   overview: Overview;
+  sidebarCollapsed?: boolean;
   onRefresh: () => Promise<void>;
   onSidebar: () => void;
+  onExpandSidebar?: () => void;
   onOpenProject: (project: Project) => void;
   onNewProject: () => void;
   onNewHost: () => void;
@@ -100,6 +102,16 @@ export default function AdminPanel(props: Props) {
     <main className="admin-panel" aria-label="管理面板">
       <div className="admin-navigation">
         <button className="icon-button mobile-only" onClick={props.onSidebar} aria-label="打开侧栏"><Menu size={18} /></button>
+        {props.sidebarCollapsed && props.onExpandSidebar && (
+          <button
+            className="icon-button desktop-only admin-sidebar-expand"
+            onClick={props.onExpandSidebar}
+            title="展开侧边栏"
+            aria-label="展开侧边栏"
+          >
+            <PanelLeftOpen size={17} />
+          </button>
+        )}
         <div className="admin-tabs" role="tablist" aria-label="管理模块" ref={tabListRef}>
           {tabs.map(({ id, label, icon: Icon }, index) => (
             <button key={id} id={`admin-tab-${id}`} role="tab" aria-selected={tab === id} aria-controls={`admin-page-${id}`} tabIndex={tab === id ? 0 : -1} onKeyDown={(event) => moveTab(event, index)} onClick={() => selectTab(id)} className={tab === id ? "active" : ""}>

@@ -158,3 +158,28 @@ export function focusMainWindow(shell: ClientShell | null = readClientShell()): 
   window.opener?.focus?.();
   return false;
 }
+
+/**
+ * Opens a standalone workspace view: uses a native detached window on the desktop client,
+ * or opens a new browser tab on the web.
+ */
+export function openWorkspaceWindow(
+  target: DetachedWindowTarget,
+  options: LaunchOptions = {},
+): boolean {
+  const shell = options.shell !== undefined ? options.shell : readClientShell();
+  if (canUseMultiWindow(shell)) {
+    return openDetachedWindow(target, { ...options, shell });
+  }
+  if (typeof window === "undefined" || typeof window.open !== "function") {
+    options.onFallback?.();
+    return false;
+  }
+  const url = buildDetachedWindowUrl(target, options.baseHref);
+  const opened = window.open(url, "_blank", "noopener");
+  if (!opened) {
+    options.onFallback?.();
+    return false;
+  }
+  return true;
+}

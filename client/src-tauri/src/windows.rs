@@ -1,5 +1,6 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Manager, Runtime, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
@@ -19,11 +20,40 @@ const SETTINGS_TABS: &[&str] = &[
   "system",
 ];
 
-#[derive(Default)]
+const INSPECTOR_TABS: &[&str] = &["files", "changes", "terminal"];
+
+/// Deduplication window when both a native menu accelerator and webview keydown fire for one physical keypress.
+const ZOOM_DEDUP_WINDOW: Duration = Duration::from_millis(80);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ZoomSource {
+  Menu,
+  Script,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ZoomAction {
+  In,
+  Out,
+  Reset,
+}
+
 struct ManagerState {
   in_flight: HashSet<String>,
   hub_epoch: u64,
-  zoom: HashMap<String, f64>,
+  zoom: f64,
+  last_zoom: Option<(ZoomSource, ZoomAction, Instant)>,
+}
+
+impl Default for ManagerState {
+  fn default() -> Self {
+    Self {
+      in_flight: HashSet::new(),
+      hub_epoch: 0,
+      zoom: 1.0,
+      last_zoom: None,
+    }
+  }
 }
 
 #[derive(Default)]
@@ -61,35 +91,33 @@ impl WindowManager {
     0
   }
 
-  fn bump_epoch_and_clear_child_zooms(&self) {
+  fn bump_epoch(&self) {
     if let Ok(mut guard) = self.state.lock() {
       guard.hub_epoch = guard.hub_epoch.wrapping_add(1);
-      guard.zoom.retain(|label, _| label == MAIN_WINDOW);
     }
   }
 
-  fn next_zoom(&self, label: &str, delta: Option<f64>) -> f64 {
-    let Ok(mut guard) = self.state.lock() else { return 1.0 };
-    let next = match delta {
-      Some(step) => {
-        let current = guard.zoom.get(label).copied().unwrap_or(1.0);
-        ((current + step) * 100.0).round() / 100.0
+  fn current_zoom(&self) -> f64 {
+    self.state.lock().map(|guard| guard.zoom).unwrap_or(1.0)
+  }
+
+  fn next_zoom(&self, action: ZoomAction, source: ZoomSource) -> Option<f64> {
+    let Ok(mut guard) = self.state.lock() else { return None };
+    let now = Instant::now();
+    if let Some((prev_source, prev_action, prev_at)) = guard.last_zoom {
+      if prev_source != source && prev_action == action && now.duration_since(prev_at) < ZOOM_DEDUP_WINDOW {
+        return None;
       }
-      None => 1.0,
+    }
+    let next = match action {
+      ZoomAction::In => ((guard.zoom + 0.1) * 100.0).round() / 100.0,
+      ZoomAction::Out => ((guard.zoom - 0.1) * 100.0).round() / 100.0,
+      ZoomAction::Reset => 1.0,
     };
     let clamped = next.clamp(0.5, 2.0);
-    if (clamped - 1.0).abs() < f64::EPSILON {
-      guard.zoom.remove(label);
-    } else {
-      guard.zoom.insert(label.to_string(), clamped);
-    }
-    clamped
-  }
-
-  fn remove_zoom(&self, label: &str) {
-    if let Ok(mut guard) = self.state.lock() {
-      guard.zoom.remove(label);
-    }
+    guard.zoom = clamped;
+    guard.last_zoom = Some((source, action, now));
+    Some(clamped)
   }
 }
 
@@ -137,6 +165,8 @@ pub fn parse_window_request(url: &Url) -> Option<WindowSpec> {
   let mut kind_param: Option<String> = None;
   let mut project_id: Option<String> = None;
   let mut project_name: Option<String> = None;
+  let mut session_id: Option<String> = None;
+  let mut title_param: Option<String> = None;
   let mut file_path: Option<String> = None;
   let mut tab: Option<String> = None;
 
@@ -145,6 +175,8 @@ pub fn parse_window_request(url: &Url) -> Option<WindowSpec> {
       "window" => kind_param = Some(v.into_owned()),
       "projectId" => project_id = Some(v.into_owned()),
       "projectName" => project_name = Some(v.into_owned()),
+      "sessionId" => session_id = Some(v.into_owned()),
+      "title" => title_param = Some(v.into_owned()),
       "path" => file_path = Some(v.into_owned()),
       "tab" => tab = Some(v.into_owned()),
       _ => {}
@@ -200,6 +232,49 @@ pub fn parse_window_request(url: &Url) -> Option<WindowSpec> {
         min_height: 440.0,
       })
     }
+    "session" => {
+      let sid = clean_param(session_id.as_deref(), 128)?;
+      if let Some(ref raw_pid) = project_id {
+        if !raw_pid.trim().is_empty() {
+          clean_param(Some(raw_pid.as_str()), 128)?;
+        }
+      }
+      let key = format!("session:{sid}");
+      let title = clean_param(title_param.as_deref(), 160)
+        .map(|name| format!("{name} — Clinavat"))
+        .unwrap_or_else(|| "对话 — Clinavat".into());
+      Some(WindowSpec {
+        label: format!("win-ses-{:016x}", fnv1a_64(&key)),
+        key,
+        title,
+        width: 1120.0,
+        height: 780.0,
+        min_width: 520.0,
+        min_height: 480.0,
+      })
+    }
+    "inspector" => {
+      let pid = clean_param(project_id.as_deref(), 128)?;
+      if let Some(ref value) = tab {
+        let trimmed = value.trim();
+        if !trimmed.is_empty() && !INSPECTOR_TABS.contains(&trimmed) {
+          return None;
+        }
+      }
+      let key = format!("inspector:{pid}");
+      let title = clean_param(project_name.as_deref(), 120)
+        .map(|name| format!("工作区 · {name}"))
+        .unwrap_or_else(|| "工作区 — Clinavat".into());
+      Some(WindowSpec {
+        label: format!("win-ins-{:016x}", fnv1a_64(&key)),
+        key,
+        title,
+        width: 920.0,
+        height: 720.0,
+        min_width: 420.0,
+        min_height: 440.0,
+      })
+    }
     _ => None,
   }
 }
@@ -208,11 +283,13 @@ pub fn parse_window_request(url: &Url) -> Option<WindowSpec> {
 fn rejection_key(url: &Url) -> String {
   let mut kind = String::new();
   let mut pid = String::new();
+  let mut sid = String::new();
   let mut path = String::new();
   for (k, v) in url.query_pairs() {
     match k.as_ref() {
       "window" => kind = v.trim().to_string(),
       "projectId" => pid = v.trim().to_string(),
+      "sessionId" => sid = v.trim().to_string(),
       "path" => path = v.trim().to_string(),
       _ => {}
     }
@@ -221,6 +298,8 @@ fn rejection_key(url: &Url) -> String {
     "settings" => "settings".into(),
     "memory" => format!("memory:{pid}"),
     "preview" => format!("preview:{pid}:{path}"),
+    "session" => format!("session:{sid}"),
+    "inspector" => format!("inspector:{pid}"),
     _ => kind,
   }
 }
@@ -327,6 +406,10 @@ pub fn open_if_allowed<R: Runtime>(app: &AppHandle<R>, source_label: &str, url: 
         if current_epoch != reserved_epoch || !hub_unchanged || !main_alive {
           let _ = window.destroy();
         } else {
+          let level = app.try_state::<WindowManager>().map(|m| m.current_zoom()).unwrap_or(1.0);
+          if (level - 1.0).abs() >= f64::EPSILON {
+            let _ = window.set_zoom(level);
+          }
           let _ = window.set_focus();
         }
       }
@@ -377,7 +460,7 @@ pub fn focus_main<R: Runtime>(app: &AppHandle<R>) {
 /// Bumps the Hub epoch before releasing locks, then destroys all non-main child windows outside any mutex.
 pub fn close_all_children_now<R: Runtime>(app: &AppHandle<R>) {
   if let Some(manager) = app.try_state::<WindowManager>() {
-    manager.bump_epoch_and_clear_child_zooms();
+    manager.bump_epoch();
   }
   let children: Vec<WebviewWindow<R>> = app
     .webview_windows()
@@ -398,16 +481,15 @@ pub fn focused_or_main<R: Runtime>(app: &AppHandle<R>) -> Option<WebviewWindow<R
   windows.get(MAIN_WINDOW).cloned()
 }
 
-/// Adjusts zoom on the currently focused window (`None` resets to 100%).
-pub fn adjust_zoom<R: Runtime>(app: &AppHandle<R>, delta: Option<f64>) {
-  let Some(window) = focused_or_main(app) else { return };
+/// Adjusts global zoom across all open desktop windows (`ZoomAction::Reset` restores 100%).
+pub fn adjust_zoom<R: Runtime>(app: &AppHandle<R>, action: ZoomAction, source: ZoomSource) {
   let Some(manager) = app.try_state::<WindowManager>() else { return };
-  let level = manager.next_zoom(window.label(), delta);
-  let _ = window.set_zoom(level);
-}
-
-pub fn clear_zoom<R: Runtime>(app: &AppHandle<R>, label: &str) {
-  if let Some(manager) = app.try_state::<WindowManager>() {
-    manager.remove_zoom(label);
-  }
+  let Some(level) = manager.next_zoom(action, source) else { return };
+  let app = app.clone();
+  // Callers include the webview's navigation hook, so set_zoom runs after the hook returns.
+  tauri::async_runtime::spawn(async move {
+    for window in app.webview_windows().values() {
+      let _ = window.set_zoom(level);
+    }
+  });
 }

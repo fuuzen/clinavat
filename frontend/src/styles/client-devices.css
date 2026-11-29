@@ -287,14 +287,6 @@
   background: var(--warning-bg);
   border-color: var(--warning-line);
 }
-.sidebar-project-mode {
-  margin: 0 8px 4px 24px;
-  font-size: 10px;
-  color: var(--muted);
-}
-.sidebar-project-mode.offline {
-  color: var(--warning);
-}
 .permission-client-warning {
   margin: 4px 8px 8px;
   padding: 7px 9px;

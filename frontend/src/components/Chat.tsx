@@ -61,9 +61,12 @@ interface Props {
   approvals: Approval[];
   loading: boolean;
   sending: boolean;
+  standalone?: boolean;
+  sidebarCollapsed?: boolean;
   inspectorOpen: boolean;
   streamConnected: boolean;
   onSidebar: () => void;
+  onExpandSidebar?: () => void;
   onInspector: () => void;
   onNewHost: () => void;
   onNewProject: () => void;
@@ -186,9 +189,12 @@ export default function Chat(props: Props) {
         project={project}
         session={session}
         active={active}
+        standalone={props.standalone}
+        sidebarCollapsed={props.sidebarCollapsed}
         inspectorOpen={props.inspectorOpen}
         streamConnected={props.streamConnected}
         onSidebar={props.onSidebar}
+        onExpandSidebar={props.onExpandSidebar}
         onInspector={props.onInspector}
         onProjectRefresh={props.onProjectRefresh}
         onNotice={props.onNotice}

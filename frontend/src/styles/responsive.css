@@ -1,10 +1,9 @@
+@media (min-width: 701px) {
+  .app-shell.sidebar-collapsed > .sidebar {
+    display: none;
+  }
+}
 @media (min-width: 1600px) {
-  .app-shell {
-    grid-template-columns: 270px minmax(0, 1fr);
-  }
-  .app-shell.with-inspector {
-    grid-template-columns: 270px minmax(0, 1fr) 360px;
-  }
   .welcome {
     padding-top: 95px;
   }
@@ -22,18 +21,12 @@
   }
 }
 @media (max-width: 1200px) {
-  .app-shell {
-    grid-template-columns: 224px minmax(0, 1fr);
-  }
-  .app-shell.with-inspector {
-    grid-template-columns: 224px minmax(0, 1fr) 275px;
-  }
   .sidebar-brand {
-    padding: 0 16px;
+    padding: 0 14px 0 16px;
     gap: 8px;
   }
   .conversation {
-    padding: 25px 23px;
+    padding: 25px 40px 25px 23px;
   }
   .composer-area {
     padding: 10px 18px 16px;
@@ -94,9 +87,17 @@
 }
 @media (max-width: 960px) {
   .app-shell.with-inspector {
-    grid-template-columns: 224px minmax(0, 1fr);
+    grid-template-columns: var(--sidebar-width, 224px) minmax(0, 1fr);
   }
-  .inspector {
+  .app-shell.sidebar-collapsed,
+  .app-shell.sidebar-collapsed.with-inspector,
+  .detached-session-shell.with-inspector {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pane-resizer-inspector {
+    display: none;
+  }
+  .inspector:not(.inspector-standalone) {
     position: fixed;
     width: 320px;
     right: 0;
@@ -133,17 +134,19 @@
   }
   .breadcrumb-project > svg,
   .breadcrumb-divider,
-  .breadcrumb strong,
-  .connection-label {
+  .breadcrumb strong {
     display: none;
-  }
-  .connection-status {
-    max-width: 45%;
   }
 }
 @media (max-width: 700px) {
+  .desktop-only,
+  .pane-resizer {
+    display: none !important;
+  }
   .app-shell,
-  .app-shell.with-inspector {
+  .app-shell.with-inspector,
+  .app-shell.sidebar-collapsed,
+  .app-shell.sidebar-collapsed.with-inspector {
     grid-template-columns: minmax(0, 1fr);
   }
   .sidebar {
@@ -192,8 +195,7 @@
   .header-actions {
     gap: 4px;
   }
-  .breadcrumb,
-  .connection-status {
+  .breadcrumb {
     font-size: 11px;
     line-height: 1.4;
   }
@@ -209,7 +211,7 @@
     width: 15px;
     height: 15px;
   }
-  .inspector {
+  .inspector:not(.inspector-standalone) {
     width: min(340px, 100vw);
     z-index: 40;
   }

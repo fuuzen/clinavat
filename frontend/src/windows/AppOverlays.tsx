@@ -5,6 +5,8 @@ import { ConfirmDialog, RenameDialog } from "../components/Dialogs";
 import HostDialog from "../components/hosts/HostDialog";
 import ProjectDialog from "../components/projects/ProjectDialog";
 import ProjectMemoryDialog from "../components/projects/ProjectMemoryDialog";
+import SyncRulesDialog from "../components/projects/SyncRulesDialog";
+import WorktreeSetupDialog from "../components/projects/WorktreeSetupDialog";
 import DiscussionDialog from "../components/chat/agents/DiscussionDialog";
 import Settings from "../components/Settings";
 import { broadcastWindowEvent } from "./channel";
@@ -22,6 +24,8 @@ export type AppDialog =
   | { type: "rename"; session: Session }
   | { type: "discussion"; project: Project }
   | { type: "memory"; project: Project }
+  | { type: "worktree"; project: Project }
+  | { type: "sync"; project: Project; host?: DevHost }
   | { type: "settings"; tab?: SettingsTab }
   | null;
 
@@ -160,6 +164,27 @@ export default function AppOverlays({
           onClose={onCloseDialog}
           onNotice={onNotice}
           onChanged={() => broadcastWindowEvent({ type: "memory-changed", projectId: dialog.project.id })}
+        />
+      )}
+      {dialog?.type === "worktree" && (
+        <WorktreeSetupDialog
+          project={dialog.project}
+          onClose={onCloseDialog}
+          onSaved={() => {
+            void onRefresh().catch((cause) => onNotice(errorText(cause)));
+            broadcastWindowEvent({ type: "overview-changed", reason: "hosts" });
+          }}
+        />
+      )}
+      {dialog?.type === "sync" && (
+        <SyncRulesDialog
+          project={dialog.project}
+          host={dialog.host}
+          onClose={onCloseDialog}
+          onSaved={() => {
+            void onRefresh().catch((cause) => onNotice(errorText(cause)));
+            broadcastWindowEvent({ type: "overview-changed", reason: "hosts" });
+          }}
         />
       )}
       <AppNotices notices={notices} onDismiss={onDismissNotice} />

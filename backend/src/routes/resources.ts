@@ -8,7 +8,7 @@ import { type Context, assertProjectIdle, hostFor, projectFor, withResourceLocks
 import { HttpError, type ClientDevice, type Host, type Project } from '../models.js';
 import { DEFAULT_IGNORES, literalIgnore } from '../runtime/sync-policy.js';
 import { SYNC_RULES_LIMIT, assertSyncRules, readLegacyRules, removeLegacyRules } from '../runtime/sync-rules.js';
-import { assertIgnorePath } from '../runtime/sync-scan.js';
+import { assertIgnorePath, scanSyncCandidates } from '../runtime/sync-scan.js';
 import { attachTerminal } from '../runtime/terminal.js';
 import { shellQuote } from '../runtime/types.js';
 import { hostRoutes } from './hosts.js';
@@ -272,6 +272,23 @@ export function resourceRoutes(app: FastifyInstance, context: Context) {
     const updated = projectFor(context, id, request.user.id);
     events.emit(request.user.id, { type: 'project', payload: updated });
     return updated;
+  });
+
+  app.post('/api/projects/:id/sync-scan', async request => {
+    const { id } = identifier.parse(request.params);
+    return withResourceLocks(context, [`project:${id}`], async () => {
+      const project = projectFor(context, id, request.user.id);
+      if (project.execution_mode === 'local') throw new HttpError(400, '本机项目直接使用实际目录，无需同步扫描');
+      if (workspaces.isClientDirect(project)) throw new HttpError(400, '客户端直连模式无需同步扫描');
+      const host = hostFor(context, project.dev_host_id, request.user.id);
+      if (host.kind === 'client') throw new HttpError(400, '客户端设备暂不支持 SSH 同步扫描');
+      try {
+        const rules = project.sync_rules ?? await readLegacyRules(ssh, request.user.id, host, project.remote_path) ?? '';
+        return await scanSyncCandidates(context.config, ssh, request.user.id, host, project.remote_path, rules);
+      } catch (error) {
+        throw new HttpError(502, error instanceof Error ? error.message : String(error));
+      }
+    });
   });
 
   app.get('/api/projects/:id/sync-rules', async request => {

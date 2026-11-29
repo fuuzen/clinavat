@@ -1,6 +1,6 @@
 import type { ThemePreferences } from "../theme";
 
-export type DetachedWindowKind = "preview" | "settings" | "memory";
+export type DetachedWindowKind = "preview" | "settings" | "memory" | "session" | "inspector";
 
 export const SETTINGS_TABS = [
   "account",
@@ -13,6 +13,10 @@ export const SETTINGS_TABS = [
 ] as const;
 
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
+
+export const INSPECTOR_TABS = ["files", "changes", "terminal"] as const;
+
+export type InspectorTab = (typeof INSPECTOR_TABS)[number];
 
 export interface PreviewWindowTarget {
   kind: "preview";
@@ -32,10 +36,26 @@ export interface MemoryWindowTarget {
   projectName?: string;
 }
 
+export interface SessionWindowTarget {
+  kind: "session";
+  sessionId: string;
+  projectId?: string;
+  title?: string;
+}
+
+export interface InspectorWindowTarget {
+  kind: "inspector";
+  projectId: string;
+  projectName?: string;
+  tab?: InspectorTab;
+}
+
 export type DetachedWindowTarget =
   | PreviewWindowTarget
   | SettingsWindowTarget
-  | MemoryWindowTarget;
+  | MemoryWindowTarget
+  | SessionWindowTarget
+  | InspectorWindowTarget;
 
 export type WindowSyncMessage =
   | { type: "theme-changed"; preferences: ThemePreferences; sender: string }
@@ -74,6 +94,7 @@ const CONTROL_CHAR_RE = /\p{Cc}/u;
 
 export const MAX_PROJECT_ID_BYTES = 128;
 export const MAX_PROJECT_NAME_BYTES = 120;
+export const MAX_SESSION_TITLE_BYTES = 160;
 export const MAX_PREVIEW_PATH_BYTES = 1024;
 
 export function utf8ByteLength(value: string): number {
@@ -83,6 +104,11 @@ export function utf8ByteLength(value: string): number {
 export function isValidSettingsTab(value: string | null | undefined): value is SettingsTab {
   if (typeof value !== "string") return false;
   return (SETTINGS_TABS as readonly string[]).includes(value.trim());
+}
+
+export function isValidInspectorTab(value: string | null | undefined): value is InspectorTab {
+  if (typeof value !== "string") return false;
+  return (INSPECTOR_TABS as readonly string[]).includes(value.trim());
 }
 
 function cleanParam(value: string | null | undefined, maxBytes: number): string | null {
@@ -131,6 +157,31 @@ export function parseDetachedWindowFromSearch(search: string): DetachedWindowTar
       ? { kind: "preview", projectId, path, projectName }
       : { kind: "preview", projectId, path };
   }
+  if (kind === "session") {
+    const sessionId = cleanParam(params.get("sessionId"), MAX_PROJECT_ID_BYTES);
+    if (!sessionId) return null;
+    const projectId = cleanParam(params.get("projectId"), MAX_PROJECT_ID_BYTES) ?? undefined;
+    const title = cleanParam(params.get("title"), MAX_SESSION_TITLE_BYTES) ?? undefined;
+    return {
+      kind: "session",
+      sessionId,
+      ...(projectId ? { projectId } : {}),
+      ...(title ? { title } : {}),
+    };
+  }
+  if (kind === "inspector") {
+    const projectId = cleanParam(params.get("projectId"), MAX_PROJECT_ID_BYTES);
+    if (!projectId) return null;
+    const rawTab = params.get("tab")?.trim() ?? "";
+    if (rawTab && !isValidInspectorTab(rawTab)) return null;
+    const projectName = cleanParam(params.get("projectName"), MAX_PROJECT_NAME_BYTES) ?? undefined;
+    return {
+      kind: "inspector",
+      projectId,
+      ...(projectName ? { projectName } : {}),
+      ...(rawTab && isValidInspectorTab(rawTab) ? { tab: rawTab } : {}),
+    };
+  }
   return null;
 }
 
@@ -155,6 +206,28 @@ export function buildDetachedWindowUrl(
         url.searchParams.set("projectName", safeName);
       }
     }
+  } else if (target.kind === "session") {
+    url.searchParams.set("sessionId", target.sessionId.trim());
+    if (target.projectId?.trim()) {
+      url.searchParams.set("projectId", target.projectId.trim());
+    }
+    if (target.title) {
+      const safeTitle = truncateUtf8(target.title, MAX_SESSION_TITLE_BYTES);
+      if (safeTitle && !CONTROL_CHAR_RE.test(safeTitle)) {
+        url.searchParams.set("title", safeTitle);
+      }
+    }
+  } else if (target.kind === "inspector") {
+    url.searchParams.set("projectId", target.projectId.trim());
+    if (target.projectName) {
+      const safeName = truncateUtf8(target.projectName, MAX_PROJECT_NAME_BYTES);
+      if (safeName && !CONTROL_CHAR_RE.test(safeName)) {
+        url.searchParams.set("projectName", safeName);
+      }
+    }
+    if (target.tab && isValidInspectorTab(target.tab)) {
+      url.searchParams.set("tab", target.tab);
+    }
   } else {
     url.searchParams.set("projectId", target.projectId.trim());
     url.searchParams.set("path", target.path.trim());
@@ -172,6 +245,8 @@ export function buildDetachedWindowUrl(
 export function detachedWindowKey(target: DetachedWindowTarget): string {
   if (target.kind === "settings") return "settings";
   if (target.kind === "memory") return `memory:${target.projectId.trim()}`;
+  if (target.kind === "session") return `session:${target.sessionId.trim()}`;
+  if (target.kind === "inspector") return `inspector:${target.projectId.trim()}`;
   return `preview:${target.projectId.trim()}:${target.path.trim()}`;
 }
 

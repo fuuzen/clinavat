@@ -1,10 +1,10 @@
 .conversation {
-  max-width: 860px;
   width: 100%;
-  padding: 28px 28px;
-  margin: 0 auto;
+  padding: 28px 44px 28px 28px;
 }
 .project-welcome {
+  max-width: 960px;
+  margin: 0 auto;
   padding: 60px 0 15px;
   text-align: center;
 }

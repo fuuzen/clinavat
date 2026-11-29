@@ -1,9 +1,7 @@
 .composer-area {
   flex-shrink: 0;
   padding: 10px 28px 18px;
-  max-width: 860px;
   width: 100%;
-  margin: 0 auto;
   position: relative;
 }
 .composer {
@@ -183,8 +181,7 @@
   position: absolute;
   bottom: max(12px, env(safe-area-inset-bottom));
   left: 50%;
-  width: calc(100% - 70px);
-  max-width: 770px;
+  width: calc(100% - 56px);
   pointer-events: none;
   animation: composer-collapse 0.2s cubic-bezier(0.4, 0, 1, 1) both;
   opacity: 0;

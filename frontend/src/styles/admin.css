@@ -1,7 +1,7 @@
 .workbench-view { display: contents; }
 .workbench-view[hidden], .admin-view[hidden], .admin-panel [hidden] { display: none; }
 .admin-view { display: flex; min-width: 0; min-height: 0; }
-.user-profile > .sidebar-admin-entry { margin-right: -6px; }
+.admin-sidebar-expand { margin-left: 12px; flex-shrink: 0; }
 .sidebar-admin-entry:hover:not(:disabled), .sidebar-admin-entry.active { color: var(--accent); }
 .sidebar-admin-entry.active { background: var(--accent-dim); }
 .admin-panel { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; container: admin / inline-size; }

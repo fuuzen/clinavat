@@ -15,6 +15,35 @@ const CLOSE_WINDOW_HOST: &str = "close-window.clinavat.invalid";
 /// Detached child windows navigate here to bring the main workbench window to the front.
 #[cfg(desktop)]
 const FOCUS_MAIN_HOST: &str = "focus-main.clinavat.invalid";
+/// Desktop windows navigate here from keyboard shortcut listeners to adjust global zoom without IPC.
+#[cfg(desktop)]
+const ZOOM_IN_HOST: &str = "zoom-in.clinavat.invalid";
+#[cfg(desktop)]
+const ZOOM_OUT_HOST: &str = "zoom-out.clinavat.invalid";
+#[cfg(desktop)]
+const ZOOM_RESET_HOST: &str = "zoom-reset.clinavat.invalid";
+
+/// Desktop shortcut bridge covering Ctrl/Cmd + (=, +, -, 0, Numpad +/-/0) across all webviews.
+#[cfg(desktop)]
+const DESKTOP_ZOOM_SHORTCUTS: &str = r#"
+(() => {
+  if (window.__CLINAVAT_ZOOM_SHORTCUTS__) return;
+  Object.defineProperty(window, "__CLINAVAT_ZOOM_SHORTCUTS__", { value: true });
+  window.addEventListener("keydown", (event) => {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+    let host = "";
+    if (event.key === "+" || event.key === "=" || event.code === "Equal" || event.code === "NumpadAdd") {
+      host = "zoom-in.clinavat.invalid";
+    } else if (event.key === "-" || event.key === "_" || event.code === "Minus" || event.code === "NumpadSubtract") {
+      host = "zoom-out.clinavat.invalid";
+    } else if (event.key === "0" || event.code === "Digit0" || event.code === "Numpad0") {
+      host = "zoom-reset.clinavat.invalid";
+    }
+    if (!host) return;
+    event.preventDefault();
+    window.location.assign("https://" + host + "/");
+  }, true);
+})();"#;
 
 /// WKWebView on iOS ignores target=_blank links, so they go through the navigation policy instead.
 const IOS_BLANK_TARGETS: &str = r#"
@@ -32,6 +61,8 @@ enum Route {
   CloseChild,
   #[cfg(desktop)]
   FocusMain,
+  #[cfg(desktop)]
+  Zoom(windows::ZoomAction),
   External,
   Blocked,
 }
@@ -72,6 +103,8 @@ fn wrap_client_script(client: serde_json::Value) -> String {
      Object.defineProperty(window, '__CLINAVAT_CLIENT__', {{ value: Object.freeze({client}) }}); \
      window.dispatchEvent(new Event('clinavat:client')); }})();"
   );
+  #[cfg(desktop)]
+  script.push_str(DESKTOP_ZOOM_SHORTCUTS);
   if cfg!(target_os = "ios") {
     script.push_str(IOS_BLANK_TARGETS);
   }
@@ -124,6 +157,11 @@ pub fn policy<R: Runtime>(app: AppHandle<R>) -> impl Fn(&Url) -> bool + Send + '
         windows::focus_main(&app);
         false
       }
+      #[cfg(desktop)]
+      Route::Zoom(action) => {
+        windows::adjust_zoom(&app, action, windows::ZoomSource::Script);
+        false
+      }
       Route::External => {
         open_externally(&app, url);
         false
@@ -147,6 +185,10 @@ pub fn child_policy<R: Runtime>(app: AppHandle<R>, label: String) -> impl Fn(&Ur
       }
       Route::FocusMain => {
         windows::focus_main(&app);
+        false
+      }
+      Route::Zoom(action) => {
+        windows::adjust_zoom(&app, action, windows::ZoomSource::Script);
         false
       }
       Route::External => {
@@ -190,6 +232,15 @@ fn route(url: &Url, home: Option<&Url>, hub: Option<&Url>, is_child: bool) -> Ro
     }
     if url.host_str() == Some(FOCUS_MAIN_HOST) {
       return Route::FocusMain;
+    }
+    if url.host_str() == Some(ZOOM_IN_HOST) {
+      return Route::Zoom(windows::ZoomAction::In);
+    }
+    if url.host_str() == Some(ZOOM_OUT_HOST) {
+      return Route::Zoom(windows::ZoomAction::Out);
+    }
+    if url.host_str() == Some(ZOOM_RESET_HOST) {
+      return Route::Zoom(windows::ZoomAction::Reset);
     }
   }
   if url.host_str() == Some(SWITCH_HUB_HOST) {

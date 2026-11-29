@@ -1,16 +1,19 @@
-import { useState } from "react";
+import { useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
   BookMarked,
   ChevronDown,
   ChevronRight,
-  CircleHelp,
+  ExternalLink,
   Folder,
+  FolderSync,
+  GitBranch,
   Laptop,
   LogOut,
   MessagesSquare,
   Monitor,
   MoreHorizontal,
   Network,
+  PanelLeftClose,
   Plus,
   Search,
   Server,
@@ -23,6 +26,7 @@ import Brand from "./Brand";
 import HostMenu from "./sidebar/HostMenu";
 import SessionRow from "./sidebar/SessionRow";
 import SessionGroup, { groupSessions } from "./sidebar/SessionGroup";
+import SidebarContextMenu from "./sidebar/SidebarContextMenu";
 import ClientDeviceCard from "./hosts/ClientDeviceCard";
 import {
   clientPlatformLabel,
@@ -33,8 +37,10 @@ import {
 import ClientHubSwitch from "./ClientHubSwitch";
 import SyncProgressBar from "./projects/SyncProgressBar";
 import { statusLabel } from "../api";
+import { hasMultiWindowSupport, useClientShell } from "../client";
 import { formatJumpChain, hostJumpHosts } from "../host-types";
 import type { DevHost, Overview, Project, Session, SyncProgress } from "../types";
+import { openWorkspaceWindow } from "../windows/launcher";
 
 interface Props {
   overview: Overview;
@@ -42,6 +48,10 @@ interface Props {
   selectedSession?: Session;
   open: boolean;
   onClose: () => void;
+  onCollapseDesktop?: () => void;
+  resizing?: boolean;
+  onResizeStart?: (event: ReactPointerEvent<HTMLDivElement>) => void;
+  onResizeReset?: () => void;
   onSelect: (project: Project, session?: Session) => void;
   syncProgress: Record<string, SyncProgress>;
   onNewHost: () => void;
@@ -57,6 +67,10 @@ interface Props {
   onDiscuss: (project: Project) => void;
   /** Opens persistent project memories in a browsable modal. */
   onMemory: (project: Project) => void;
+  /** Opens worktree initialization setup for a project. */
+  onWorktree: (project: Project) => void;
+  /** Opens Mutagen mirror sync & exclude rules management for a mirrored project. */
+  onSyncManage: (project: Project, host?: DevHost) => void;
   onSettings: () => void;
   adminOpen: boolean;
   onAdmin: () => void;
@@ -68,6 +82,11 @@ export default function Sidebar(props: Props) {
   const [search, setSearch] = useState("");
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [menu, setMenu] = useState("");
+  const menuAnchorRef = useRef<HTMLElement | null>(null);
+  const clientShell = useClientShell();
+  const multiWindow = hasMultiWindowSupport(clientShell);
+  const openSessionLabel = multiWindow ? "在新窗口打开" : "在新标签页打开";
+  const openInspectorLabel = multiWindow ? "在新窗口打开工作区" : "在新标签页打开工作区";
   const maintenanceEnabled = !!overview.maintenance?.enabled;
   const maintenanceTip = "系统维护中，当前为只读模式，暂不支持新建对话或变更资源";
   const waiting = new Set(overview.deferredQuestions.map((item) => item.session_id));
@@ -83,6 +102,14 @@ export default function Sidebar(props: Props) {
       return next;
     });
   }
+  function toggleAnchoredMenu(id: string, target: HTMLElement) {
+    if (menu === id) {
+      setMenu("");
+      return;
+    }
+    menuAnchorRef.current = target;
+    setMenu(id);
+  }
   const matches = (value: string) => value.toLowerCase().includes(search.toLowerCase());
 
   return (
@@ -91,6 +118,16 @@ export default function Sidebar(props: Props) {
       <aside className={`sidebar ${props.open ? "sidebar-open" : ""}`}>
         <div className="sidebar-brand">
           <Brand compact />
+          {props.onCollapseDesktop && (
+            <button
+              className="icon-button desktop-only sidebar-collapse-button"
+              onClick={props.onCollapseDesktop}
+              title="折叠侧边栏"
+              aria-label="折叠侧边栏"
+            >
+              <PanelLeftClose size={17} />
+            </button>
+          )}
           <button className="icon-button mobile-only" onClick={props.onClose} aria-label="关闭导航">
             <X size={18} />
           </button>
@@ -104,17 +141,19 @@ export default function Sidebar(props: Props) {
             onChange={(event) => setSearch(event.target.value)}
           />
         </div>
-        <div className="section-label">
-          <span>开发环境</span>
-          <button
-            className="icon-button"
-            onClick={props.onNewHost}
-            disabled={maintenanceEnabled}
-            title={maintenanceEnabled ? maintenanceTip : "添加开发机"}
-            aria-label="添加开发机"
-          >
-            <Plus size={15} />
-          </button>
+        <div className="sidebar-pinned-host">
+          <div className="host-row host-row-add">
+            <button
+              className="tree-row host-select host-add-button"
+              onClick={props.onNewHost}
+              disabled={maintenanceEnabled}
+              title={maintenanceEnabled ? maintenanceTip : "添加开发环境"}
+              aria-label="添加开发环境"
+            >
+              <Plus size={15} />
+              <span>添加开发环境</span>
+            </button>
+          </div>
         </div>
         <nav className="workspace-tree" aria-label="开发机、项目和对话">
           <ClientDeviceCard
@@ -172,7 +211,7 @@ export default function Sidebar(props: Props) {
             const jumps = client ? [] : hostJumpHosts(host);
             return (
               <div className="host-group" key={host.id}>
-                <div className="host-row">
+                <div className={`host-row${menu === host.id ? " menu-open" : ""}`}>
                   <button className="tree-row host-select" onClick={() => toggle(host.id)}>
                     {collapsed.has(host.id) ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
                     {host.kind === "local" ? <Monitor size={15} /> : client ? <Laptop size={15} /> : <Server size={15} />}
@@ -191,12 +230,15 @@ export default function Sidebar(props: Props) {
                     <button
                       className="icon-button hover-action"
                       aria-label={`${host.name} 操作`}
-                      onClick={() => setMenu(menu === host.id ? "" : host.id)}
+                      aria-expanded={menu === host.id}
+                      aria-haspopup="menu"
+                      onClick={(event) => toggleAnchoredMenu(host.id, event.currentTarget)}
                     >
                       <MoreHorizontal size={15} />
                     </button>
                     {menu === host.id && (
                       <HostMenu
+                        anchorRef={menuAnchorRef}
                         host={host}
                         maintenanceEnabled={maintenanceEnabled}
                         maintenanceTip={maintenanceTip}
@@ -226,9 +268,10 @@ export default function Sidebar(props: Props) {
                       )
                         return null;
                       const clientDirect = isClientDirectProject(project, host);
+                      const usesMirror = project.execution_mode !== "local" && !clientDirect;
                       return (
                         <div key={project.id} className="project-group">
-                          <div className={`project-row ${selectedProject?.id === project.id ? "project-current" : ""}`}>
+                          <div className={`project-row ${selectedProject?.id === project.id ? "project-current" : ""}${menu === project.id ? " menu-open" : ""}`}>
                             <button
                               className="tree-row"
                               title={
@@ -256,13 +299,29 @@ export default function Sidebar(props: Props) {
                               <button
                                 className="icon-button hover-action"
                                 aria-label={`${project.name} 操作`}
-                                onClick={() => setMenu(menu === project.id ? "" : project.id)}
+                                aria-expanded={menu === project.id}
+                                aria-haspopup="menu"
+                                onClick={(event) => toggleAnchoredMenu(project.id, event.currentTarget)}
                               >
                                 <MoreHorizontal size={14} />
                               </button>
                               {menu === project.id && (
-                                <div className="context-menu">
+                                <SidebarContextMenu anchorRef={menuAnchorRef} onClose={() => setMenu("")}>
                                   <button
+                                    role="menuitem"
+                                    onClick={() => {
+                                      openWorkspaceWindow(
+                                        { kind: "inspector", projectId: project.id, projectName: project.name },
+                                        { shell: clientShell },
+                                      );
+                                      setMenu("");
+                                    }}
+                                  >
+                                    <ExternalLink size={14} />
+                                    {openInspectorLabel}
+                                  </button>
+                                  <button
+                                    role="menuitem"
                                     disabled={maintenanceEnabled}
                                     title={maintenanceEnabled ? maintenanceTip : undefined}
                                     onClick={() => { props.onDiscuss(project); setMenu(""); }}
@@ -270,11 +329,34 @@ export default function Sidebar(props: Props) {
                                     <MessagesSquare size={14} />
                                     发起讨论
                                   </button>
-                                  <button onClick={() => { props.onMemory(project); setMenu(""); }}>
+                                  <button role="menuitem" onClick={() => { props.onMemory(project); setMenu(""); }}>
                                     <BookMarked size={14} />
                                     项目记忆
                                   </button>
+                                  {usesMirror && (
+                                    <button
+                                      role="menuitem"
+                                      disabled={maintenanceEnabled || project.sync_status === "CREATING"}
+                                      title={maintenanceEnabled ? maintenanceTip : project.sync_status === "CREATING" ? "同步完成后可用" : "查看镜像体积并管理同步排除规则"}
+                                      onClick={() => { props.onSyncManage(project, host); setMenu(""); }}
+                                    >
+                                      <FolderSync size={14} />
+                                      镜像同步管理
+                                    </button>
+                                  )}
+                                  {!project.parent_project_id && (
+                                    <button
+                                      role="menuitem"
+                                      disabled={maintenanceEnabled}
+                                      title={maintenanceEnabled ? maintenanceTip : "子智能体 worktree 的初始化命令"}
+                                      onClick={() => { props.onWorktree(project); setMenu(""); }}
+                                    >
+                                      <GitBranch size={14} />
+                                      Worktree 设置
+                                    </button>
+                                  )}
                                   <button
+                                    role="menuitem"
                                     className="danger-text"
                                     disabled={maintenanceEnabled}
                                     title={maintenanceEnabled ? maintenanceTip : undefined}
@@ -286,15 +368,11 @@ export default function Sidebar(props: Props) {
                                     <Trash2 size={14} />
                                     删除项目
                                   </button>
-                                </div>
+                                </SidebarContextMenu>
                               )}
                             </div>
                           </div>
-                          {client && !online ? (
-                            <div className="sidebar-project-mode offline">客户端离线</div>
-                          ) : clientDirect ? (
-                            <div className="sidebar-project-mode">本机直执（实时）</div>
-                          ) : project.sync_status === "CREATING" && (
+                          {project.sync_status === "CREATING" && (
                             <SyncProgressBar compact progress={props.syncProgress[project.id]} />
                           )}
                           {!collapsed.has(project.id) && (
@@ -316,10 +394,19 @@ export default function Sidebar(props: Props) {
                                     waiting={waiting.has(session.id) || (session.id === entry.session.id && entry.children.some((child) => waiting.has(child.id)))}
                                     readOnly={maintenanceEnabled}
                                     menuOpen={menu === session.id}
+                                    openStandaloneLabel={openSessionLabel}
                                     onToggleMenu={() => setMenu(menu === session.id ? "" : session.id)}
+                                    onCloseMenu={() => setMenu("")}
                                     onSelect={() => {
                                       props.onSelect(overview.projects.find((item) => item.id === session.project_id) ?? project, session);
                                       props.onClose();
+                                    }}
+                                    onOpenStandalone={() => {
+                                      openWorkspaceWindow(
+                                        { kind: "session", sessionId: session.id, projectId: session.project_id, title: session.title },
+                                        { shell: clientShell },
+                                      );
+                                      setMenu("");
                                     }}
                                     onRename={() => { props.onRename(session); setMenu(""); }}
                                     onArchive={() => { props.onArchive(session, true); setMenu(""); }}
@@ -349,34 +436,50 @@ export default function Sidebar(props: Props) {
           })}
         </nav>
         <div className="sidebar-bottom">
-          <button className="sidebar-settings" onClick={props.onSettings}>
-            <Settings2 size={16} />
-            <span>工作台设置</span>
-            <CircleHelp size={14} />
-          </button>
           <div className="user-profile">
             <span className="avatar">{overview.user.username.slice(0, 1).toUpperCase()}</span>
             <div>
               <strong>{overview.user.username}</strong>
               <small>{overview.user.role === "admin" ? "管理员" : "个人工作空间"}</small>
             </div>
-            {overview.user.role === "admin" && (
+            <div className="user-profile-actions">
               <button
-                className={`icon-button sidebar-admin-entry ${props.adminOpen ? "active" : ""}`}
-                onClick={() => { props.onAdmin(); props.onClose(); }}
-                aria-pressed={props.adminOpen}
-                title={props.adminOpen ? "返回工作台" : "打开管理面板"}
-                aria-label={props.adminOpen ? "返回工作台" : "打开管理面板"}
+                className="icon-button"
+                onClick={props.onSettings}
+                title="工作台设置"
+                aria-label="工作台设置"
               >
-                <ShieldCheck size={16} />
+                <Settings2 size={16} />
               </button>
-            )}
-            <ClientHubSwitch compact />
-            <button className="icon-button" onClick={props.onLogout} title="退出登录" aria-label="退出登录">
-              <LogOut size={16} />
-            </button>
+              {overview.user.role === "admin" && (
+                <button
+                  className={`icon-button sidebar-admin-entry ${props.adminOpen ? "active" : ""}`}
+                  onClick={() => { props.onAdmin(); props.onClose(); }}
+                  aria-pressed={props.adminOpen}
+                  title={props.adminOpen ? "返回工作台" : "打开管理面板"}
+                  aria-label={props.adminOpen ? "返回工作台" : "打开管理面板"}
+                >
+                  <ShieldCheck size={16} />
+                </button>
+              )}
+              <ClientHubSwitch compact />
+              <button className="icon-button" onClick={props.onLogout} title="退出登录" aria-label="退出登录">
+                <LogOut size={16} />
+              </button>
+            </div>
           </div>
         </div>
+        {props.onResizeStart && (
+          <div
+            className={`pane-resizer pane-resizer-sidebar${props.resizing ? " is-active" : ""}`}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="调整侧边栏宽度"
+            title="拖动调整侧边栏宽度，双击重置"
+            onPointerDown={props.onResizeStart}
+            onDoubleClick={props.onResizeReset}
+          />
+        )}
       </aside>
     </>
   );

@@ -79,38 +79,6 @@
   gap: 17px;
   flex-shrink: 0;
 }
-.connection-status {
-  display: flex;
-  align-items: center;
-  flex: 0 1 auto;
-  gap: 5px;
-  color: var(--muted);
-  font-size: 11px;
-  white-space: nowrap;
-  min-width: 0;
-  max-width: 50%;
-}
-.connection-host {
-  flex: 0 1 auto;
-  color: var(--text-secondary);
-}
-.connection-label {
-  flex-shrink: 0;
-}
-.connection-status .status-dot {
-  width: 6px;
-  height: 6px;
-}
-.connection-status.connected .status-dot {
-  background: var(--success);
-}
-.connection-status.reconnecting .status-dot,
-.connection-status.warning .status-dot {
-  background: var(--warning);
-}
-.connection-status.error .status-dot {
-  background: var(--danger);
-}
 .header-actions > .icon-button {
   height: 28px;
   width: 28px;
@@ -395,6 +363,23 @@
   flex-direction: column;
   flex: 1;
   min-height: 0;
+}
+.detached-inspector-container {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.detached-session-shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.detached-session-shell.with-inspector {
+  grid-template-columns: minmax(0, 1fr) var(--inspector-width, 360px);
 }
 .detached-window-state {
   display: flex;
