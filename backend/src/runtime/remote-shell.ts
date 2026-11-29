@@ -106,6 +106,12 @@ if [[ "$command_mode" == true ]]; then
     printf -v quoted_argument '%q' "$argument"
     remote_command+=" $quoted_argument"
   done
+  # CLIs run commands on a terminal, which ssh -T would turn into a pipe that never closes: programs that read a
+  # non-terminal stdin, such as rg without a path, would wait forever. The command gets no input instead.
+  if [[ -t 0 ]]; then
+    remote_command+=' </dev/null'
+    exec </dev/null
+  fi
 fi
 encoded_remote="$(printf '%s' "$remote_command" | base64 | tr -d '\\n')"
 remote_entry="bash -c 'eval "
