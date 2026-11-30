@@ -15,6 +15,8 @@ import time
 
 LOG_MAX_BYTES = 128 * 1024
 LOG_TRIM_BYTES = 96 * 1024
+# The Hub treats a pid file that stops being refreshed as a runner killed before it could write its exit record.
+HEARTBEAT_SECONDS = 5
 
 def write_file(file_path, text):
     tmp = file_path + '.tmp.' + str(os.getpid())
@@ -133,6 +135,7 @@ def main():
     signal.signal(signal.SIGINT, on_signal)
 
     exit_code = 0
+    last_heartbeat = time.monotonic()
     try:
         while True:
             code = proc.poll()
@@ -145,6 +148,12 @@ def main():
                 code = proc.poll()
                 exit_code = 143 if code is None else code
                 break
+            if time.monotonic() - last_heartbeat >= HEARTBEAT_SECONDS:
+                last_heartbeat = time.monotonic()
+                try:
+                    os.utime(pid_file, None)
+                except Exception:
+                    pass
             time.sleep(0.2)
     finally:
         if proc.poll() is None:

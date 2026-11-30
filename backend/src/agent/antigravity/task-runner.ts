@@ -11,6 +11,8 @@ const DETAIL_LOG_BYTES = 32 * 1024;
 const FALLBACK_TASK_ID = 'agy-background';
 const SYNC_GRACE_MS = 1_500;
 const DEFAULT_WAIT_MS = 10_000;
+// A runner refreshes its pid file every few seconds; a kill it cannot catch leaves the file without an exit record.
+const RUNNER_HEARTBEAT_STALE_MS = 30_000;
 
 interface ProcessTaskMeta {
   id: string;
@@ -167,7 +169,7 @@ export class AntigravityTaskTracker {
       const token = name.slice(0, -'.meta.json'.length);
       const hasPid = fileSet.has(`${token}.pid`);
       const hasExit = fileSet.has(`${token}.exit`);
-      if (!hasPid || hasExit) {
+      if (!hasPid || hasExit || !await this.runnerAlive(token)) {
         this.processTasks.delete(token);
         continue;
       }
@@ -202,6 +204,11 @@ export class AntigravityTaskTracker {
       if (!activeIds.has(id)) this.processTasks.delete(id);
     }
     return this.snapshotChanged();
+  }
+
+  private async runnerAlive(token: string): Promise<boolean> {
+    const entry = await lstat(path.join(this.taskDir!, `${token}.pid`)).catch(() => undefined);
+    return !!entry?.isFile() && Date.now() - entry.mtimeMs < RUNNER_HEARTBEAT_STALE_MS;
   }
 
   hasActiveTasks(): boolean {
