@@ -79,14 +79,19 @@ export function hasClientDirectTools(context: Pick<AgentContext, 'host' | 'proje
   return isClientDirect(context) && !isSuperAgent(context);
 }
 
+/** A child that has worked in a Hub-run review loop, which may ask the other side through ask_peer. */
+export function isReviewPeer(context: Pick<AgentContext, 'session'>): boolean {
+  return !!context.session.parent_session_id && !!context.session.review_peer;
+}
+
 export function hasHubMcp(context: Pick<AgentContext, 'host' | 'project' | 'session'>): boolean {
-  return orchestrates(context) || hasClientDirectTools(context);
+  return orchestrates(context) || hasClientDirectTools(context) || isReviewPeer(context);
 }
 
 /** Returns the merged Hub toolset for this session (orchestration + client-direct tools, deduplicated). */
 export function hubToolsFor(config: Pick<AgentConfig, 'orchestration'>, context: AgentContext): HubTool[] {
   const tools: HubTool[] = [];
-  if (orchestrates(context) && config.orchestration) {
+  if ((orchestrates(context) || isReviewPeer(context)) && config.orchestration) {
     tools.push(...config.orchestration.toolsFor(context));
   }
   if (hasClientDirectTools(context)) {
@@ -137,7 +142,7 @@ export async function callHubTool(services: RunServices, tool: string, args: unk
     }
   }
   const host = services.config.orchestration;
-  if (!host || !orchestrates(services.context)) return { text: '当前对话未开启编排', isError: true };
+  if (!host || (!orchestrates(services.context) && !isReviewPeer(services.context))) return { text: '当前对话未开启编排', isError: true };
   if (!host.toolsFor(services.context).some(item => item.name === tool)) return { text: `当前对话未启用编排工具 ${tool}`, isError: true };
   try {
     await services.control.waitUntilRunning(signal);

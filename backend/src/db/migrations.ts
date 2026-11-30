@@ -217,6 +217,28 @@ export function runMigrations(db: DatabaseSync, store: MigrationStore): void {
   }
   // Run once in each new worktree of the project, such as installing dependencies; set by the user, never read from the repository.
   addColumn(db, store, 'projects', 'worktree_setup', 'TEXT');
+  // Run after each coding round of a Hub-run review loop, such as a build; set by the user, never read from the repository.
+  addColumn(db, store, 'projects', 'review_checks', 'TEXT');
+  // A child that has worked in a review loop gets the tool to ask its peer; Codex keeps a thread's tools for good.
+  addColumn(db, store, 'sessions', 'review_peer', 'INTEGER NOT NULL DEFAULT 0 CHECK(review_peer IN (0,1))');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS review_loops (
+      id TEXT PRIMARY KEY,
+      master_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      coder_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      verifier_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+      work_item_id TEXT REFERENCES work_items(id) ON DELETE SET NULL,
+      level TEXT NOT NULL CHECK(level IN ('gate','single','loop')),
+      max_rounds INTEGER NOT NULL, round INTEGER NOT NULL DEFAULT 0, check_failures INTEGER NOT NULL DEFAULT 0,
+      checks TEXT, focus TEXT, verifier_spec TEXT,
+      phase TEXT NOT NULL DEFAULT 'coding' CHECK(phase IN ('coding','checking','reviewing','finished')),
+      status TEXT NOT NULL DEFAULT 'running' CHECK(status IN ('running','passed','escalated','stopped')),
+      detail TEXT, events TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')), finished_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS review_loops_coder ON review_loops(coder_session_id,status);
+    CREATE INDEX IF NOT EXISTS review_loops_master ON review_loops(master_session_id,created_at);
+  `);
   // Question settings left NULL follow the next level: conversation, then its user, then the site.
   for (const table of ['users', 'sessions']) {
     addColumn(db, store, table, 'question_mode', "TEXT CHECK(question_mode IN ('skip','defer'))");

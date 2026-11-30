@@ -12,7 +12,6 @@ import { reportBlock, type ReportSource } from './instructions.js';
 import { orchestrationConstants } from './limits.js';
 import type { WorkBoard } from './board.js';
 import type { AgentTask, AgentTasks } from './tasks.js';
-import type { CommitContext } from './worktrees/index.js';
 
 const finishedStatuses = new Set(['completed', 'interrupted', 'error']);
 const fallbackReports: Record<string, string> = {
@@ -66,6 +65,10 @@ export class ReportDelivery {
   private paused = new Set<string>();
   private quotaAnchor = new Map<string, string>();
   private deferred = new Map<string, DeferredReport>();
+  /** How long each master's current turn has spent in wait_agents. */
+  private waitSpent = new Map<string, { turnId: string; spentMs: number }>();
+  /** Takes a finished turn of a child that works in a review loop; true when the loop handles it. */
+  loopTurnEnded?: (child: Session, status: 'completed' | 'interrupted' | 'error', report: string, turnId?: string) => boolean;
 
   constructor(
     private readonly context: Context,
@@ -164,7 +167,7 @@ export class ReportDelivery {
     const parts = [answer?.trim() || fallbackReports[status]];
     if (status === 'error') parts.push(this.formatErrorSuffix(child, error));
     if (note.trim()) parts.push(note.trim());
-    void this.complete(child, status, parts.join('\n\n'));
+    void this.complete(child, status, parts.join('\n\n'), turnId);
   }
 
   private defer(childId: string, turnId?: string): void {
@@ -204,23 +207,32 @@ export class ReportDelivery {
     else this.finishChild(child, 'interrupted', entry.turnId, '\n\n[子智能体的进程在后台工作结束前退出]');
   }
 
-  private settleCommitContext(child: Session, running: AgentTask[], report: string): CommitContext {
-    const workItemId = [...running].reverse().find(task => task.work_item_id)?.work_item_id ?? this.tasks.latestWorkItem(child.id);
+  /** Commits a worktree child's changes to its branch and says where they are; empty for a child in the shared directory. */
+  async settle(child: Session, report: string, workItemId?: string | null): Promise<string> {
+    if (child.agent_isolation !== 'worktree' || !this.context.worktrees) return '';
     const task = child.parent_session_id ? this.board.commitTask(child.parent_session_id, workItemId, child.agent_name) : undefined;
-    return { agentName: child.agent_name, task, report };
+    return this.context.worktrees.settle(child, { agentName: child.agent_name, task, report })
+      .catch((error: unknown) => `[worktree] 无法检查子智能体的修改：${error instanceof Error ? error.message : String(error)}`);
   }
 
   /** Ends the child's tasks; a child in its own worktree first gets its work committed, and the report says where it is. */
-  async complete(child: Session, status: 'completed' | 'interrupted' | 'error', report: string): Promise<void> {
+  async complete(child: Session, status: 'completed' | 'interrupted' | 'error', report: string, turnId?: string): Promise<void> {
     this.clearDeferred(child.id);
+    // A child in a review loop reports to the loop, which ends the master's task when the loop ends.
+    if (this.loopTurnEnded?.(child, status, report, turnId)) return;
     const running = this.tasks.running(child.id);
-    const ending = running.map(task => task.id);
-    if (!ending.length) return;
-    const worktree = child.agent_isolation === 'worktree' && this.context.worktrees
-      ? await this.context.worktrees.settle(child, this.settleCommitContext(child, running, report))
-        .catch((error: unknown) => `[worktree] 无法检查子智能体的修改：${error instanceof Error ? error.message : String(error)}`)
-      : '';
-    const finished = this.tasks.finish(child.id, status, worktree ? `${report}\n\n${worktree}` : report, ending);
+    if (!running.length) return;
+    const workItemId = [...running].reverse().find(task => task.work_item_id)?.work_item_id ?? this.tasks.latestWorkItem(child.id);
+    const notes = [await this.settle(child, report, workItemId)];
+    const ready = status === 'completed' && child.agent_access === 'write' && child.parent_session_id
+      ? this.board.markReady(child.parent_session_id, workItemId) : undefined;
+    if (ready) notes.push(`[task board] ${ready.code} → verifying`);
+    this.finishTasks(child, running.map(task => task.id), status, [report, ...notes.filter(Boolean)].join('\n\n'));
+  }
+
+  /** Ends the given tasks with a finished report and hands it to whoever waits for it: a wait_agents call or the master's queue. */
+  finishTasks(child: Session, ids: string[], status: 'completed' | 'interrupted' | 'error', report: string): void {
+    const finished = this.tasks.finish(child.id, status, report, ids);
     if (!finished.length || !child.parent_session_id) return;
     for (const task of finished) if (task.notify) this.deliverable.add(task.id);
     for (const wake of this.waiters.get(child.id) ?? []) wake();
@@ -253,6 +265,17 @@ export class ReportDelivery {
         if (count) this.awaited.set(id, count); else this.awaited.delete(id);
       }
     }
+  }
+
+  /** What is left of the turn's wait_agents budget; a new turn starts with the whole budget. */
+  waitRemaining(masterId: string, turnId: string): number {
+    const spent = this.waitSpent.get(masterId);
+    return orchestrationConstants.waitBudgetPerTurnMs - (spent?.turnId === turnId ? spent.spentMs : 0);
+  }
+
+  spendWait(masterId: string, turnId: string, milliseconds: number): void {
+    const spent = this.waitSpent.get(masterId);
+    this.waitSpent.set(masterId, { turnId, spentMs: (spent?.turnId === turnId ? spent.spentMs : 0) + milliseconds });
   }
 
   /** Marks reports as received by the master through a tool call, so they do not also arrive as a message. */
@@ -297,6 +320,7 @@ export class ReportDelivery {
     this.errors.delete(id);
     this.paused.delete(id);
     this.quotaAnchor.delete(id);
+    this.waitSpent.delete(id);
     if (masterId) {
       // The foreign-key cascade may have removed the last running task in a wave.
       for (const wake of this.waiters.get(id) ?? []) wake();

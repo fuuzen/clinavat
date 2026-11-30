@@ -320,6 +320,34 @@ export class WorkBoard {
     return this.serialize(this.store.get<WorkItemRow>('SELECT * FROM work_items WHERE id=?', current.id)!);
   }
 
+  /** A writing child finished its task, so the work waits for review; other statuses were set on purpose and stay. */
+  markReady(masterId: string, workItemId: string | null | undefined): WorkItemView | undefined {
+    return this.advance(masterId, workItemId, 'verifying', "status='in_progress'");
+  }
+
+  /**
+   * Merged work is done once it was reviewed; work merged before any review keeps waiting for it. review_rounds starts over
+   * with each user message, so a finished task of a verifier on the item also counts.
+   */
+  markMerged(masterId: string, workItemId: string | null | undefined, reviewed: boolean): WorkItemView | undefined {
+    return this.advance(masterId, workItemId, 'completed', `status IN ('in_progress','verifying') AND (review_rounds>0 OR ${reviewed ? 1 : 0}
+      OR EXISTS(SELECT 1 FROM agent_tasks JOIN sessions ON sessions.id=agent_tasks.child_session_id WHERE agent_tasks.work_item_id=work_items.id
+        AND agent_tasks.status='completed' AND sessions.agent_access='read' AND (sessions.agent_profile='verifier' OR sessions.review_peer=1)))`);
+  }
+
+  private advance(masterId: string, workItemId: string | null | undefined, status: WorkItemStatus, condition: string): WorkItemView | undefined {
+    if (!workItemId) return undefined;
+    const changed = this.store.run(`UPDATE work_items SET status=?,updated_at=datetime('now')
+      WHERE id=? AND master_session_id=? AND archived_at IS NULL AND ${condition}`, status, workItemId, masterId).changes;
+    const row = changed ? this.store.get<WorkItemRow>('SELECT * FROM work_items WHERE id=?', workItemId) : undefined;
+    return row ? this.serialize(row) : undefined;
+  }
+
+  /** Counts one Hub-run review round on the task, as a manual review would. */
+  countReview(workItemId: string | null): void {
+    if (workItemId) this.store.run("UPDATE work_items SET review_rounds=review_rounds+1,updated_at=datetime('now') WHERE id=?", workItemId);
+  }
+
   resolve(masterId: string, reference: string): WorkItemRow {
     const item = this.find(masterId, reference);
     if (!item) throw new HttpError(404, `任务看板中没有活跃任务 ${reference}`);

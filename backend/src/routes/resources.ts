@@ -274,6 +274,17 @@ export function resourceRoutes(app: FastifyInstance, context: Context) {
     return updated;
   });
 
+  app.put('/api/projects/:id/review-checks', async request => {
+    const { id } = identifier.parse(request.params);
+    const { command } = z.object({ command: z.string().max(2000).nullable() }).strict().parse(request.body);
+    const project = projectFor(context, id, request.user.id);
+    if (project.parent_project_id) throw new HttpError(400, '子智能体的 worktree 使用主项目的交付检查命令');
+    store.run('UPDATE projects SET review_checks=? WHERE id=?', command?.trim() || null, id);
+    const updated = projectFor(context, id, request.user.id);
+    events.emit(request.user.id, { type: 'project', payload: updated });
+    return updated;
+  });
+
   app.post('/api/projects/:id/sync-scan', async request => {
     const { id } = identifier.parse(request.params);
     return withResourceLocks(context, [`project:${id}`], async () => {

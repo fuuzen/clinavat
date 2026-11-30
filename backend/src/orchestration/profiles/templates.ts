@@ -1,4 +1,4 @@
-import type { AgentEngine } from '../agent/engines.js';
+import type { AgentEngine } from '../../agent/engines.js';
 
 export interface BuiltInProfile {
   name: string;

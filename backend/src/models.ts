@@ -64,6 +64,8 @@ export interface Project {
   worktree_state?: 'changes' | 'conflict' | 'resolving' | null;
   worktree_conflicts?: string | null;
   worktree_setup?: string | null;
+  /** Delivery checks a Hub-run review loop runs after each coding round. */
+  review_checks?: string | null;
 }
 export interface Session {
   id: string; project_id: string; user_id: string; engine: AgentEngine; slot_id: string | null;
@@ -107,6 +109,8 @@ export interface Session {
   agent_profiles: string | null;
   /** The role a child took from its roster profile. */
   agent_instructions: string | null;
+  /** 1 for a child that has worked in a Hub-run review loop and may ask its peer through ask_peer. */
+  review_peer?: 0 | 1;
 }
 export interface AgentProfile {
   id: string; user_id: string; name: string; engine: AgentEngine; slot_id: string | null; model: string | null;

@@ -6,7 +6,7 @@ import type { Orchestrator } from '../orchestration/service.js';
 import { toolInputs } from '../orchestration/tools.js';
 import { createSessionWithSlotFallback } from '../orchestration/children.js';
 import { agentEngines } from '../agent/engines.js';
-import { profileInput } from '../orchestration/roster.js';
+import { profileInput } from '../orchestration/profiles/roster.js';
 import { memoryKeySchema } from '../orchestration/memory.js';
 
 const discussionInput = toolInputs.start_discussion.extend({

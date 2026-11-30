@@ -36,10 +36,20 @@ export const orchestrationConstants = {
   /** Compact report budget injected into a Super Agent's prompt; full text stays available via read_agent. */
   superReportCharacters: 6 * 1024,
   maxSuperReviewRounds: 2,
+  /** Review rounds of all Hub-run loops on one coder since the user's last message. */
+  maxLoopReviewRounds: 3,
+  /** Automatic returns to the coder for failed delivery checks within one loop before it comes back to the master. */
+  maxCheckRetries: 2,
+  /** How long a loop waits for one review round. */
+  reviewRoundTimeoutMs: 45 * 60_000,
+  /** ask_peer calls each side of a review loop may make in one round. */
+  peerQuestionsPerRound: 3,
   /** Compact per-statement budget injected into a Super Agent's discussion digest; full text stays via read_discussion. */
   superStatementCharacters: 2 * 1024,
   /** wait_agents returns after this at the latest; both CLIs keep a tool call open at least this long. */
   waitSeconds: 600,
+  /** All wait_agents calls of one master turn together; past it the master should end the turn and take reports as messages. */
+  waitBudgetPerTurnMs: 15 * 60_000,
   /** Reports finishing within this window reach the master as one message. */
   deliveryDelayMs: 2000,
   /**

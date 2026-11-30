@@ -1,7 +1,21 @@
 import { useMemo, useState } from "react";
-import { Archive, GitBranch, Search, Square, X } from "lucide-react";
+import { Archive, GitBranch, Search, ShieldCheck, Square, X } from "lucide-react";
 import { isActive } from "../../../api";
-import type { ChildAgent } from "../../../types";
+import type { ChildAgent, ReviewLoopView } from "../../../types";
+
+const reviewLevels = { gate: "交付检查", single: "单轮审查", loop: "审查闭环" } as const;
+const reviewPhases = { coding: "编码中", checking: "交付检查中", reviewing: "审查中", finished: "已结束" } as const;
+const reviewOutcomes = { running: "", passed: "已通过", escalated: "待主智能体决策", stopped: "已停止" } as const;
+
+/** One line for the Hub-run review loop around a child's work. */
+function reviewLine(review: ReviewLoopView): string {
+  return [
+    reviewLevels[review.level],
+    review.status === "running" ? reviewPhases[review.phase] : reviewOutcomes[review.status],
+    review.rounds ? `第 ${review.round}/${review.rounds} 轮` : null,
+    review.reviewer ? `审查员 ${review.reviewer}` : null,
+  ].filter(Boolean).join(" · ");
+}
 
 type AgentFilter = "all" | "active" | "attention";
 
@@ -147,6 +161,12 @@ export default function AgentListPanel(props: Props) {
                     </button>
                   )}
                 </div>
+                {agent.review && !agent.archived && (
+                  <div className="agent-card-branch">
+                    <ShieldCheck size={12} aria-hidden="true" />
+                    <span className="agent-card-branch-name">{reviewLine(agent.review)}</span>
+                  </div>
+                )}
                 {branch && !agent.running && (
                   <div className="agent-card-branch">
                     <GitBranch size={12} aria-hidden="true" />

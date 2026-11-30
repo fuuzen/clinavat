@@ -74,6 +74,8 @@ export interface Project {
   worktree_branch?: string | null;
   /** Run once in each new worktree of a child agent, such as installing dependencies. */
   worktree_setup?: string | null;
+  /** Run by a Hub review loop after each coding round of a child agent, such as a build. */
+  review_checks?: string | null;
 }
 
 export interface SkippedLink {

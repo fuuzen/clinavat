@@ -95,6 +95,24 @@ export class BtwService {
     return created;
   }
 
+  /** Asks for a caller that needs the answer in the same call; the exchange still shows in the session's panel. */
+  async askAndWait(user: User, sessionId: string, question: string, signal: AbortSignal, timeoutMs: number): Promise<BtwExchange> {
+    const exchange = await this.ask(user, sessionId, question);
+    const active = this.active.get(exchange.id);
+    if (active) {
+      const stop = () => active.abort.abort();
+      const timer = setTimeout(stop, timeoutMs);
+      timer.unref();
+      signal.addEventListener('abort', stop, { once: true });
+      try { await active.done; }
+      finally {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', stop);
+      }
+    }
+    return this.store.get(sessionId, exchange.id) ?? exchange;
+  }
+
   cancel(userId: string, sessionId: string, btwId: string): BtwExchange {
     const existing = this.store.get(sessionId, btwId);
     if (!existing) throw new HttpError(404, '旁路提问记录不存在');

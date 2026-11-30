@@ -20,6 +20,16 @@ export interface ChildAgent {
   worktree: { branch: string | null; state: "working" | "changes" | "conflict" | "resolving" | "clean"; conflicts: string[] } | null;
   lastTask: { status: "running" | "completed" | "interrupted" | "error"; finishedAt: string | null } | null;
   pendingReports: number;
+  /** The latest Hub-run review loop around the child's work. */
+  review?: ReviewLoopView | null;
+}
+export interface ReviewLoopView {
+  status: "running" | "passed" | "escalated" | "stopped";
+  phase: "coding" | "checking" | "reviewing" | "finished";
+  level: "gate" | "single" | "loop";
+  round: number;
+  rounds: number;
+  reviewer: string | null;
 }
 /** Site-wide limits on master agents and their children. */
 export interface OrchestrationSettings {

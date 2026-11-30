@@ -17,7 +17,8 @@ import type { WorkBoard } from './board.js';
 import { orchestrationConstants } from './limits.js';
 import type { ProjectMemory } from './memory.js';
 import type { ReportDelivery } from './reports.js';
-import type { AgentRoster } from './roster.js';
+import type { AgentRoster } from './profiles/roster.js';
+import type { LoopView } from './review/loops.js';
 import { buildEngineSlotSummaries, type SlotUsageRefreshResult } from './slot-usage.js';
 import type { toolInputs } from './tools.js';
 import type { AgentTasks } from './tasks.js';
@@ -367,11 +368,13 @@ export interface OrchestratorViewDeps<TDiscussions> {
   memory: ProjectMemory;
   reports: ReportDelivery;
   discussions: { view(masterId: string): TDiscussions };
+  loops: { view(masterId: string): Map<string, LoopView> };
 }
 
 export function buildOrchestratorView<TDiscussions>(deps: OrchestratorViewDeps<TDiscussions>, masterId: string) {
   const master = deps.context.store.get<Pick<Session, 'project_id'>>('SELECT project_id FROM sessions WHERE id=?', masterId);
   const pending = deps.tasks.pending(masterId);
+  const loops = deps.loops.view(masterId);
   return {
     // Participants of discussions show in their discussion's card.
     agents: deps.tasks.children(masterId).filter(child => !child.discussion_id).map(child => {
@@ -383,6 +386,7 @@ export function buildOrchestratorView<TDiscussions>(deps: OrchestratorViewDeps<T
         worktree: child.agent_isolation === 'worktree' ? worktreeView(deps.context, child) : null,
         lastTask: latest ? { status: latest.status, finishedAt: latest.finished_at } : null,
         pendingReports: pending.filter(task => task.child_session_id === child.id).length,
+        review: loops.get(child.id) ?? null,
       };
     }),
     ...deps.board.list(masterId),
@@ -406,9 +410,10 @@ export function buildAgentListResult<TDiscussions>(
     // Start one with start_agent's profile; the master may still override any field.
     roster: deps.roster.effective(master, availableEngines(deps.context, user.id)),
     children: view.agents.filter(child => !child.archived)
-      .map(({ name, engine, slotId, model, access, status, running, ephemeral, worktree }) => ({
+      .map(({ name, engine, slotId, model, access, status, running, ephemeral, worktree, review }) => ({
         name, engine, slotId, model, access, status, running, ...(ephemeral ? { ephemeral: true } : {}),
         ...(worktree && worktree.state !== 'clean' ? { worktree: worktree.state } : {}),
+        ...(review?.status === 'running' ? { review: `${review.level}: ${review.phase}${review.rounds ? `, round ${review.round}/${review.rounds}` : ''}` } : {}),
       })),
     archivedChildren: view.agents.filter(child => child.archived).length,
     ...deps.board.list(master.id),

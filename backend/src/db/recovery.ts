@@ -18,9 +18,15 @@ export function runStartupRecovery(store: Store): void {
     WHERE status IN ('running','pausing','paused')`, interruptedAt, interruptedAt);
   store.run("UPDATE sessions SET status='interrupted' WHERE status IN ('running','waiting','pausing','paused')");
   // Their reports wait for the user in the master's agent panel; a restart never replays them by itself.
+  // A review loop's task says so, and its reviewer's rounds, which only the loop reads, are settled with it.
+  store.run(`UPDATE agent_tasks SET report='[review loop] 服务重新启动，审查闭环被中断；分支上的修改尚未通过审查，可用 message_agent 带 review 重新发起'
+    WHERE status='running' AND child_session_id IN (SELECT coder_session_id FROM review_loops WHERE status='running')`);
+  store.run(`UPDATE agent_tasks SET delivered_at=? WHERE delivered_at IS NULL AND notify=0
+    AND child_session_id IN (SELECT verifier_session_id FROM review_loops WHERE status='running')`, interruptedAt);
   store.run(`UPDATE agent_tasks SET status='interrupted',finished_at=?,report=COALESCE(report,'服务重新启动，子智能体的执行被中断')
     WHERE status='running'`, interruptedAt);
   store.run(`UPDATE discussions SET status='stopped',finished_at=?,detail='服务重新启动，讨论被中断' WHERE status='running'`, interruptedAt);
+  store.run(`UPDATE review_loops SET status='stopped',phase='finished',finished_at=?,detail='服务重新启动，审查闭环被中断' WHERE status='running'`, interruptedAt);
   store.run(`UPDATE session_btw_exchanges SET status='error',error=COALESCE(error,'服务重启，旁路提问已中断'),completed_at=?
     WHERE status='running'`, interruptedAt);
   store.run("UPDATE dev_hosts SET status='DISCONNECTED' WHERE status='CONNECTED' AND kind IN ('ssh','client')");

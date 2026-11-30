@@ -12,7 +12,7 @@ import {
 } from './prompts.js';
 import { orchestrationConstants } from '../limits.js';
 import type { ReportDelivery } from '../reports.js';
-import type { AgentRoster } from '../roster.js';
+import type { AgentRoster } from '../profiles/roster.js';
 import type { AgentTask, AgentTasks } from '../tasks.js';
 import { toolInputs } from '../tools.js';
 

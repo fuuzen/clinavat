@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import type { Store } from '../database.js';
-import { HttpError, type AgentProfile, type Session } from '../models.js';
-import { agentEngines, type AgentEngine } from '../agent/engines.js';
-import { slotForUser } from '../accounts/access.js';
+import type { Store } from '../../database.js';
+import { HttpError, type AgentProfile, type Session } from '../../models.js';
+import { agentEngines, type AgentEngine } from '../../agent/engines.js';
+import { slotForUser } from '../../accounts/access.js';
 import { builtInProfiles, pickBuiltInEngine, resolveBuiltInProfile } from './templates.js';
 
 export const profileInput = z.object({

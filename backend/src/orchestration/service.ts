@@ -12,13 +12,15 @@ import {
 } from './children.js';
 import { ProjectInspector } from './inspect.js';
 import { conflictHandoffPrompt, delegationPrompt, formatOrchestrationBriefing, reportBlock } from './instructions.js';
+import { orchestrationConstants } from './limits.js';
 import { ProjectMemory } from './memory.js';
 import { ReportDelivery, reportSource } from './reports.js';
 import { Discussions, type DiscussionInput } from './discussions/service.js';
-import { AgentRoster } from './roster.js';
+import { AgentRoster } from './profiles/roster.js';
 import { refreshSlotUsage } from './slot-usage.js';
+import { planNote, ReviewLoops } from './review/loops.js';
 import { AgentTasks } from './tasks.js';
-import { hubTools, isToolName, toolInputs, type ToolName } from './tools.js';
+import { hubTools, isToolName, peerTools, toolInputs, type ToolName } from './tools.js';
 
 const json = (value: unknown): HubToolResult => ({ text: JSON.stringify(value, null, 1) });
 const isActive = (status: string) => ['running', 'waiting', 'pausing', 'paused'].includes(status);
@@ -29,6 +31,7 @@ export class Orchestrator implements OrchestrationHost {
   private readonly tasks: AgentTasks;
   private readonly reports: ReportDelivery;
   private readonly discussions: Discussions;
+  private readonly loops: ReviewLoops;
   readonly board: WorkBoard;
   readonly memory: ProjectMemory;
   readonly roster: AgentRoster;
@@ -45,6 +48,8 @@ export class Orchestrator implements OrchestrationHost {
     });
     this.roster = new AgentRoster(context.store);
     this.discussions = new Discussions(context, this.tasks, this.reports, this, this.roster);
+    this.loops = new ReviewLoops(context, this.tasks, this.reports, this.board, this.roster, this);
+    this.reports.loopTurnEnded = (child, status, report, turnId) => this.loops.turnEnded(child, status, report, turnId);
   }
 
   /** A discussion the user starts from the web, hosted by the moderator conversation created for it. */
@@ -54,7 +59,7 @@ export class Orchestrator implements OrchestrationHost {
   directs(tool: string): boolean { return ['start_agent', 'message_agent', 'merge_agent', 'discard_agent', 'start_discussion'].includes(tool); }
 
   toolsFor(agent: AgentContext) {
-    if (!orchestrates(agent)) return [];
+    if (!orchestrates(agent)) return agent.session.review_peer ? peerTools : [];
     return canInspectProject(agent.session) ? hubTools : hubTools.filter(tool => tool.name !== 'inspect');
   }
 
@@ -77,9 +82,13 @@ export class Orchestrator implements OrchestrationHost {
   sessionDeleted(id: string, masterId: string | null): void {
     this.clearInspectCache(id);
     this.reports.sessionDeleted(id, masterId);
+    this.loops.sessionDeleted(id);
   }
 
   async call(agent: AgentContext, tool: string, args: unknown, signal: AbortSignal): Promise<HubToolResult> {
+    if (tool === 'ask_peer') {
+      return this.loops.askPeer(agent, args, signal).catch((error: unknown) => ({ text: error instanceof Error ? error.message : String(error), isError: true }));
+    }
     if (!isToolName(tool)) return { text: `未知的编排工具：${tool}`, isError: true };
     const user = this.context.store.get<User>('SELECT * FROM users WHERE id=?', agent.user.id);
     if (!user) return { text: '用户不存在', isError: true };
@@ -90,7 +99,7 @@ export class Orchestrator implements OrchestrationHost {
         if (!canInspectProject(master)) throw new HttpError(403, '当前对话未启用 inspect，请委派 explorer 子智能体检视项目。');
         return await this.inspector.inspect(agent, projectFor(this.context, master.project_id, user.id), args, signal);
       }
-      return await this.run(tool, user, master, args, signal, agent.session.agent_mode === 'plan');
+      return await this.run(tool, user, master, args, signal, agent.session.agent_mode === 'plan', agent.session.turn_id ?? '');
     } catch (error) {
       return { text: error instanceof Error ? error.message : String(error), isError: true };
     }
@@ -105,12 +114,12 @@ export class Orchestrator implements OrchestrationHost {
   private viewDeps() {
     return {
       context: this.context, tasks: this.tasks, board: this.board, memory: this.memory,
-      reports: this.reports, discussions: this.discussions, roster: this.roster,
+      reports: this.reports, discussions: this.discussions, roster: this.roster, loops: this.loops,
     };
   }
 
   private async run(tool: Exclude<ToolName, 'inspect'>, user: User, master: Session, args: unknown, signal: AbortSignal,
-    planning: boolean): Promise<HubToolResult> {
+    planning: boolean, turnId: string): Promise<HubToolResult> {
     const superAgent = orchestrationModeOf(master) === 'super';
     switch (tool) {
       case 'list_agents': {
@@ -128,6 +137,7 @@ export class Orchestrator implements OrchestrationHost {
         const item = input.task ? this.board.resolve(master.id, input.task)
           : superAgent && input.access === 'read' && input.profile === 'verifier' ? this.board.reviewTask(master.id, null) : undefined;
         const main = projectFor(this.context, master.project_id, user.id);
+        const plan = input.review ? this.loops.prepare(master, main, input.access, input.review) : undefined;
         const directory = await childDirectory(main, input.directory, this.context.workspaces);
         const requested = input.access === 'write' ? input.isolation ?? 'worktree' : 'shared';
         assertChildRoom(this.context, this.tasks, user, master, { access: input.access, isolation: requested, directory });
@@ -154,7 +164,12 @@ export class Orchestrator implements OrchestrationHost {
             const linked = this.board.assign(master.id, item.id, input.name);
             notes.push(`Linked to task ${linked.code} (${linked.title}).`);
           }
-          return this.send(user, master, child, input.prompt, 'queue', input.notify, notes, item, input.wave);
+          // Only a child that starts in a loop with a reviewer gets ask_peer: CLIs fix their tools when they start.
+          if (plan?.rounds) this.loops.markPeer(child.id);
+          if (plan) notes.push(planNote(plan));
+          const sent = await this.send(user, master, child, input.prompt, 'queue', input.notify, notes, item, input.wave);
+          if (plan) this.loops.start(user, master, child, plan, item);
+          return sent;
         });
       }
       case 'message_agent': {
@@ -162,6 +177,11 @@ export class Orchestrator implements OrchestrationHost {
         const input = toolInputs.message_agent.parse(args);
         const child = this.child(master, input.agent);
         if (planning && child.agent_access === 'write') throw new HttpError(409, 'Plan 模式下不能指挥可写子智能体');
+        if (this.loops.activeFor(child.id)) throw new HttpError(409, `子智能体 ${child.agent_name} 正在 Hub 托管的审查闭环中，闭环结束时会汇报；需要干预请先 stop_agent`);
+        // A steered or interrupting message joins a turn the loop did not start, so its reply would never reach the loop.
+        if (input.review && input.mode !== 'queue') throw new HttpError(400, '带 review 的 message_agent 只能使用 mode "queue"');
+        const plan = input.review
+          ? this.loops.prepare(master, projectFor(this.context, master.project_id, user.id), child.agent_access ?? 'write', input.review, child) : undefined;
         if (!this.tasks.running(child.id).length) {
           assertChildRoom(this.context, this.tasks, user, master, { access: child.agent_access ?? 'write',
             isolation: child.agent_isolation ?? 'shared', directory: child.agent_directory });
@@ -172,7 +192,10 @@ export class Orchestrator implements OrchestrationHost {
               ?? (child.agent_profile === 'verifier' ? this.board.reviewTask(master.id, null) : undefined) : undefined);
         return this.withReview(superAgent, child.agent_access, child.agent_profile, item, async () => {
           const { child: active, notes } = await reconfigureChild(this.context, user, this.tasks, child, input);
-          return this.send(user, master, active, input.message, input.mode, true, notes, item, input.wave);
+          if (plan) notes.push(planNote(plan));
+          const sent = await this.send(user, master, active, input.message, input.mode, true, notes, item, input.wave);
+          if (plan) this.loops.start(user, master, active, plan, item);
+          return sent;
         });
       }
       case 'merge_agent': {
@@ -242,7 +265,11 @@ export class Orchestrator implements OrchestrationHost {
       case 'wait_agents': {
         const input = toolInputs.wait_agents.parse(args);
         const children = input.agents.map(reference => this.child(master, reference));
-        const finished = await this.reports.wait(children.map(child => child.id), input.timeoutSeconds * 1000, signal);
+        const budget = this.reports.waitRemaining(master.id, turnId);
+        const started = Date.now();
+        const finished = budget > 0
+          && await this.reports.wait(children.map(child => child.id), Math.min(input.timeoutSeconds * 1000, budget), signal);
+        this.reports.spendWait(master.id, turnId, Date.now() - started);
         const reports = this.tasks.pending(master.id, children.map(child => child.id));
         this.reports.received(reports);
         for (const childId of new Set(reports.map(task => task.child_session_id))) {
@@ -252,6 +279,9 @@ export class Orchestrator implements OrchestrationHost {
           finished,
           reports: reports.map(task => reportBlock(reportSource(children.find(child => child.id === task.child_session_id)!, task), { superAgent })),
           stillRunning: children.filter(child => this.tasks.running(child.id).length).map(child => child.agent_name),
+          ...(!finished && this.reports.waitRemaining(master.id, turnId) <= 0 ? {
+            note: `This turn has spent its ${orchestrationConstants.waitBudgetPerTurnMs / 60_000}-minute wait budget. Give a short progress update and end the turn; the remaining reports arrive as new messages.`,
+          } : {}),
         });
       }
       case 'read_agent': {
@@ -322,8 +352,9 @@ export class Orchestrator implements OrchestrationHost {
       report,
       commitMessage,
     });
+    const done = outcome.status === 'merged' ? this.board.markMerged(target.parent_session_id!, workItemId, this.loops.passed(workItemId)) : undefined;
     this.publish(target.parent_session_id!);
-    return { agent: target.agent_name, ...outcome };
+    return { agent: target.agent_name, ...outcome, ...(done ? { taskBoard: `${done.code} → completed` } : {}) };
   }
 
   /** The user hands a merge conflict to the master agent, which receives it as a message and takes a turn. */
@@ -389,6 +420,7 @@ export class Orchestrator implements OrchestrationHost {
   }
 
   async stopChild(user: User, child: Session): Promise<void> {
+    await this.loops.stop(child.id);
     await stopSession(this.context, user.id, child.id);
     // A child stopped before its process started reports no turn end.
     await this.reports.complete(sessionFor(this.context, child.id, user.id), 'interrupted', '子智能体已被停止。');
