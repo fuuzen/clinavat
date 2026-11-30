@@ -1,7 +1,7 @@
 import { shellQuote } from './types.js';
 
 /**
- * Background and detached processes belong to the workspace: a CLI's own background option, or a project job.
+ * Background and detached processes belong to the workspace: a CLI's own background option, or a project job (clinavat-job).
  * A process a command detaches by itself escapes both, and the wrappers that route commands over SSH refuse it.
  *
  * The check reads Bash syntax and looks for an `&` control operator, or a command that detaches its arguments, in
@@ -90,7 +90,7 @@ if found:
 export const detachGuard = (name: string) => `if [[ "$command_mode" == true ]] && command -v python3 >/dev/null 2>&1; then
   detached_by="$(python3 -I -c ${shellQuote(detachGuardProgram)} "$command_text" 2>/dev/null)" || detached_by=''
   if [[ -n "$detached_by" ]]; then
-    printf '%s\\n' "${name}: '$detached_by' is not allowed: the workspace starts and tracks background processes. Run the command in the foreground, or use your tool's own background option." >&2
+    printf '%s\\n' "${name}: '$detached_by' is not allowed: the workspace starts and tracks background processes. Run the command in the foreground, use your tool's own background option, or clinavat-job start <name> -- <command> for a process that must outlive this conversation." >&2
     exit 64
   fi
 fi`;

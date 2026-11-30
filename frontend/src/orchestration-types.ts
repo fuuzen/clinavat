@@ -129,3 +129,14 @@ export interface AgentProfile {
   access: "read" | "write";
   instructions: string | null;
 }
+export type ProjectJobStatus = "running" | "exited" | "stopped" | "lost";
+export interface ProjectJobView {
+  name: string;
+  command: string;
+  cwd: string | null;
+  sessionId: string | null;
+  status: ProjectJobStatus;
+  exitCode: number | null;
+  startedAt: string;
+  finishedAt: string | null;
+}

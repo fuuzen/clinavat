@@ -127,9 +127,12 @@ export function buildRunServices(hooks: RunServiceHooks): RunServices {
   const sessionId = context.session.id;
   return {
     config, context, control: state.control,
-    event: (type, payload) => callbacks.event({
-      type, sessionId, payload: payload && typeof payload === 'object' ? { ...payload, turnId: context.session.turn_id } : payload,
-    }),
+    event: (type, payload) => {
+      if (type === 'tool') config.jobs?.observe(context, payload);
+      callbacks.event({
+        type, sessionId, payload: payload && typeof payload === 'object' ? { ...payload, turnId: context.session.turn_id } : payload,
+      });
+    },
     update: async (fields) => { await callbacks.updateSession(sessionId, fields); Object.assign(context.session, fields); },
     approve: async (tool, input, requestSignal) => {
       const signal = requestSignal ? AbortSignal.any([state.abort.signal, requestSignal]) : state.abort.signal;

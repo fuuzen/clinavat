@@ -79,6 +79,8 @@ export interface AgentConfig {
   hostShell?(context: AgentContext): Promise<string | null>;
   /** The tools a master agent uses to start and direct child agents. */
   orchestration?: OrchestrationHost;
+  /** Follows the project jobs a conversation's commands start; sees every tool event. */
+  jobs?: { observe(context: AgentContext, payload: unknown): void };
   /** Client workspace RPC bridge for Mode 1 (direct) tools and remote instruction file loading. */
   workspaces?: AgentWorkspaceBridge;
 }

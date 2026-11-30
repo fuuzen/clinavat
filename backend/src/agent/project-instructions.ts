@@ -34,6 +34,9 @@ const instructions: Record<AgentEngine, EngineInstructions> = {
   },
 };
 
+/** Where commands run through a routing wrapper, which provides project jobs. */
+const projectJobs = 'For a process that must keep running after this conversation, run `clinavat-job start <name> -- <command>`; `clinavat-job list|logs|stop` manage it, and this conversation gets a message when it ends.';
+
 const MAX_INSTRUCTION_FILE_BYTES = 32 * 1024;
 const INSTRUCTION_READ_TIMEOUT_MS = 4_000;
 const CLIENT_INSTRUCTION_FILES = ['AGENTS.md', 'CLAUDE.md'] as const;
@@ -178,11 +181,11 @@ export async function projectInstructions(
   }
   const { background, hostShell, split } = instructions[engine];
   if (project.execution_mode === 'local' && project.host_shell) {
-    return `The project directory ${JSON.stringify(project.local_path)} is shared with the host machine at the same path, so file changes are visible there immediately.\n\n${hostShell(project.host_shell)}\n\nDo not edit Git internals or files outside this project. ${background}`;
+    return `The project directory ${JSON.stringify(project.local_path)} is shared with the host machine at the same path, so file changes are visible there immediately.\n\n${hostShell(project.host_shell)}\n\nDo not edit Git internals or files outside this project. ${background} ${projectJobs}`;
   }
   if (project.execution_mode === 'local') {
     return `Work directly in the current project directory using native file and shell tools. Do not edit Git internals or files outside this project. ${background}`;
   }
   const paths = `The project root is ${JSON.stringify(project.local_path)}. File tools and project shell commands use this same project path.`;
-  return `This project uses a split execution environment. ${paths}\n\n${split(path.join(project.local_path, '.bin', 'remote-shell'))}\n\nLocal source edits are synchronized to the development host. Do not edit .bin, .git, .claude, .codex or files outside this project. ${background}`;
+  return `This project uses a split execution environment. ${paths}\n\n${split(path.join(project.local_path, '.bin', 'remote-shell'))}\n\nLocal source edits are synchronized to the development host. Do not edit .bin, .git, .claude, .codex or files outside this project. ${background} ${projectJobs}`;
 }

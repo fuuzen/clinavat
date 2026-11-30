@@ -1,0 +1,28 @@
+.project-jobs-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.project-job-status {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.project-job-running {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+}
+.project-job-stopped,
+.project-job-lost {
+  color: var(--warning);
+  background: var(--warning-bg);
+  border-color: var(--warning-line);
+}
+.project-job-log {
+  max-height: 320px;
+  overflow: auto;
+  margin-top: 8px;
+}

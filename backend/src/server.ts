@@ -34,6 +34,8 @@ import { sessionRoutes } from './routes/sessions.js';
 import { agentModelRoutes } from './routes/agent-models.js';
 import { SlotModelCatalogs } from './agent/model-catalog.js';
 import { completionRoutes } from './routes/completions.js';
+import { projectJobRoutes } from './routes/project-jobs.js';
+import { ProjectJobs } from './jobs/service.js';
 import { adminRoutes } from './routes/admin.js';
 import { siteAccessRoutes } from './routes/site-access.js';
 import { siteSettingsRoutes } from './routes/site-settings.js';
@@ -49,7 +51,7 @@ import { GatewayService } from './gateway/service.js';
 import { SiteAccess } from './site-access.js';
 import { SiteSettingsService } from './site-settings.js';
 import { HttpError, type Host, type Project, type Session } from './models.js';
-import type { AgentContext, AgentEvent, AgentWorkspaceBridge, OrchestrationHost } from './agent/types.js';
+import type { AgentConfig, AgentContext, AgentEvent, AgentWorkspaceBridge, OrchestrationHost } from './agent/types.js';
 import { Orchestrator } from './orchestration/service.js';
 import { resetReviewsForUserMessage } from './orchestration/board.js';
 import { OrchestrationSettingsStore } from './orchestration/limits.js';
@@ -166,6 +168,7 @@ const hostCommands = execution.kind === 'vm' ? new HostCommands(config, ssh.keys
 const agentConfig = { ...config, credentials, usage, execution, catalogs: new SlotModelCatalogs(store),
   orchestration: undefined as OrchestrationHost | undefined,
   workspaces: undefined as AgentWorkspaceBridge | undefined,
+  jobs: undefined as AgentConfig['jobs'],
   egress: { assertBound: async (slotId: string) => { await gateway?.assertBound(slotId); } },
   hostShell: async (context: AgentContext) => context.project.execution_mode === 'local' && hostCommands
     ? hostCommands.ensureReady() : null };
@@ -379,12 +382,16 @@ Object.assign(context, { worktrees, btw });
 const orchestrator = new Orchestrator(context);
 agentConfig.orchestration = orchestrator;
 observeAgentEvent = event => orchestrator.observe(event);
+const projectJobs = new ProjectJobs(context);
+agentConfig.jobs = projectJobs;
+projectJobs.start();
 resourceRoutes(app, context);
 clientDeviceRoutes(app, context);
 sessionRoutes(app, context);
 sessionAgentRoutes(app, context, orchestrator);
 agentModelRoutes(app, context);
 completionRoutes(app, context);
+projectJobRoutes(app, projectJobs);
 adminRoutes(app, context);
 siteAccessRoutes(app, siteAccess);
 siteSettingsRoutes(app, new SiteSettingsService(store), store, events);
@@ -409,6 +416,7 @@ app.addHook('preClose', async () => {
   connections.close();
   events.close();
   revokeTerminalSockets({}, '服务正在关闭');
+  projectJobs.close();
   await btw.close();
   await agents.close();
   await credentials.close();

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { join, posix } from 'node:path';
 import { rm, writeFile } from 'node:fs/promises';
 import { SshManager } from './ssh.js';
+import { projectJobsFunction } from '../jobs/script.js';
 import { assertRemotePath, remoteBash, shellQuote, type DevHost, type RuntimeConfig, type WorkspaceProject } from './types.js';
 
 export type RemoteExecutionMode = 'direct' | 'bwrap' | 'symlink';
@@ -125,6 +126,7 @@ else
   unset SSH_CLIENT SSH_CONNECTION SSH_TTY
 fi
 [[ "$command_mode" == true ]] || exec "\${execution[@]}"
+${projectJobsFunction}
 ${relayedCommand}
 run_relayed "\${execution[@]}"`;
 }

@@ -21,6 +21,7 @@ import {
   ShieldCheck,
   Trash2,
   X,
+  Timer,
 } from "lucide-react";
 import Brand from "./Brand";
 import HostMenu from "./sidebar/HostMenu";
@@ -66,6 +67,8 @@ interface Props {
   onDiscuss: (project: Project) => void;
   /** Opens persistent project memories in a browsable modal. */
   onMemory: (project: Project) => void;
+  /** Opens the project's background jobs (clinavat-job). */
+  onJobs: (project: Project) => void;
   /** Opens worktree initialization setup for a project. */
   onWorktree: (project: Project) => void;
   /** Opens Mutagen mirror sync & exclude rules management for a mirrored project. */
@@ -328,6 +331,12 @@ export default function Sidebar(props: Props) {
                                     <BookMarked size={14} />
                                     项目记忆
                                   </button>
+                                  {!client && (
+                                    <button role="menuitem" onClick={() => { props.onJobs(project); setMenu(""); }}>
+                                      <Timer size={14} />
+                                      后台作业
+                                    </button>
+                                  )}
                                   {usesMirror && (
                                     <button
                                       role="menuitem"

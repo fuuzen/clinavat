@@ -1,6 +1,7 @@
 import { shellQuote, type WorkspaceProject } from './types.js';
 import { relayedCommand, renderRemoteRunner } from './remote-paths.js';
 import { detachGuard } from './detach-guard.js';
+import { projectJobsFunction } from '../jobs/script.js';
 import { barrierClientProgram } from '../execution/guest-scripts.js';
 
 /**
@@ -114,6 +115,13 @@ if [[ "$command_mode" == true ]]; then
     exec </dev/null
   fi
 fi
+# Project jobs record the conversation that started them, and the project they belong to.
+for forwarded in CLINAVAT_SESSION_ID CLINAVAT_PROJECT_ROOT; do
+  if [[ -n "\${!forwarded:-}" ]]; then
+    printf -v quoted_value '%q' "\${!forwarded}"
+    remote_command="$forwarded=$quoted_value $remote_command"
+  fi
+done
 encoded_remote="$(printf '%s' "$remote_command" | base64 | tr -d '\\n')"
 remote_entry="bash -c 'eval "
 remote_entry+='"$(printf %s '
@@ -136,6 +144,7 @@ export PWD="$command_cwd"
 unset SSH_CLIENT SSH_CONNECTION SSH_TTY
 [[ "$command_mode" == true ]] || exec /bin/bash -l
 command_text="$1"; shift
+${projectJobsFunction}
 ${relayedCommand}
 run_relayed /bin/bash -l -c "$command_text" "$@"`;
 

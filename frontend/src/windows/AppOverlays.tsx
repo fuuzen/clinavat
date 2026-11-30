@@ -5,6 +5,7 @@ import { ConfirmDialog, RenameDialog } from "../components/Dialogs";
 import HostDialog from "../components/hosts/HostDialog";
 import ProjectDialog from "../components/projects/ProjectDialog";
 import ProjectMemoryDialog from "../components/projects/ProjectMemoryDialog";
+import ProjectJobsDialog from "../components/projects/ProjectJobsDialog";
 import SyncRulesDialog from "../components/projects/SyncRulesDialog";
 import WorktreeSetupDialog from "../components/projects/WorktreeSetupDialog";
 import DiscussionDialog from "../components/chat/agents/DiscussionDialog";
@@ -24,6 +25,7 @@ export type AppDialog =
   | { type: "rename"; session: Session }
   | { type: "discussion"; project: Project }
   | { type: "memory"; project: Project }
+  | { type: "jobs"; project: Project }
   | { type: "worktree"; project: Project }
   | { type: "sync"; project: Project; host?: DevHost }
   | { type: "settings"; tab?: SettingsTab }
@@ -165,6 +167,9 @@ export default function AppOverlays({
           onNotice={onNotice}
           onChanged={() => broadcastWindowEvent({ type: "memory-changed", projectId: dialog.project.id })}
         />
+      )}
+      {dialog?.type === "jobs" && (
+        <ProjectJobsDialog project={dialog.project} onClose={onCloseDialog} onNotice={onNotice} />
       )}
       {dialog?.type === "worktree" && (
         <WorktreeSetupDialog

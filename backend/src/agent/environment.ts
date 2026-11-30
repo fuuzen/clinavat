@@ -8,7 +8,8 @@ import type { AgentContext } from './types.js';
 
 export const quoteShell = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 
-export function agentEnvironment(execution: ExecutionHost, context: Omit<AgentContext, 'project'>, scope: ExecutionScope): NodeJS.ProcessEnv {
+export function agentEnvironment(execution: ExecutionHost, context: Omit<AgentContext, 'project'> & Partial<Pick<AgentContext, 'project'>>,
+  scope: ExecutionScope): NodeJS.ProcessEnv {
   return {
     ...execution.baseEnvironment(scope),
     HOME: context.runtime_home,
@@ -19,6 +20,8 @@ export function agentEnvironment(execution: ExecutionHost, context: Omit<AgentCo
     // agy otherwise replaces its own binary in the background; the image pins its version.
     AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
     ...(context.runtime_kind !== 'probe' && context.session.id ? { CLINAVAT_SESSION_ID: context.session.id } : {}),
+    // Project jobs belong to the project, whichever directory a command starts them from.
+    ...(context.project && context.host?.kind !== 'client' ? { CLINAVAT_PROJECT_ROOT: context.project.local_path } : {}),
     SHELL: '/bin/bash',
     TERM: 'xterm-256color',
   };

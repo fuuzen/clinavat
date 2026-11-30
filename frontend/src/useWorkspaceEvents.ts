@@ -107,6 +107,8 @@ export function useWorkspaceEvents({
         window.dispatchEvent(new CustomEvent("clinavat:agents", { detail: { sessionId: data.sessionId, agents: payload } }));
       if (data.type === "btw")
         window.dispatchEvent(new CustomEvent("clinavat:btw", { detail: { sessionId: data.sessionId, ...object } }));
+      if (data.type === "project-jobs")
+        window.dispatchEvent(new CustomEvent("clinavat:project-jobs", { detail: object }));
       if (data.type === "user-input" || (data.type === "done" && current))
         window.dispatchEvent(new Event("clinavat:user-input"));
       if (

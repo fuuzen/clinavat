@@ -260,6 +260,25 @@ export function runMigrations(db: DatabaseSync, store: MigrationStore): void {
     );
     CREATE INDEX IF NOT EXISTS idx_session_btw_exchanges_session ON session_btw_exchanges(session_id, created_at);
   `);
+  // Project jobs live on the machine that runs the project's commands; these rows follow them to notify their conversation.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS project_jobs (
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      instance TEXT NOT NULL,
+      user_id TEXT NOT NULL REFERENCES users(id),
+      name TEXT NOT NULL,
+      command TEXT NOT NULL,
+      cwd TEXT,
+      session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+      status TEXT NOT NULL CHECK(status IN ('running','exited','stopped','lost')),
+      exit_code INTEGER,
+      started_at TEXT NOT NULL,
+      finished_at TEXT,
+      notified_at TEXT,
+      PRIMARY KEY (project_id, instance)
+    );
+    CREATE INDEX IF NOT EXISTS project_jobs_running ON project_jobs(status, project_id);
+  `);
   migrateSlotQuotaLimits(db, store);
   widenEngineChecks(db, store);
   widenDevHostKindCheck(db, store);

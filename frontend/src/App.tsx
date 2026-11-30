@@ -329,6 +329,7 @@ export default function App() {
         onArchive={(selected, archived) => void archiveSession(selected, archived)}
         onDiscuss={(target) => setDialog({ type: "discussion", project: target })}
         onMemory={openMemory}
+        onJobs={(target) => setDialog({ type: "jobs", project: target })}
         onWorktree={(target) => setDialog({ type: "worktree", project: target })}
         onSyncManage={(target, host) => setDialog({ type: "sync", project: target, host })}
         onSettings={() => openSettings()}
