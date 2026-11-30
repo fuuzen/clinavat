@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { mkdir, realpath } from 'node:fs/promises';
-import { join, posix, resolve, sep } from 'node:path';
+import { isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import type { CommandResult } from '../runtime/types.js';
 import { shellQuote } from '../runtime/types.js';
 import type { MachineKind, MachineIdentity } from './machine-plan.js';
@@ -167,6 +167,17 @@ export function planScopeMounts(
   return [...planned.values()];
 }
 
+/** A mount of the machine that already shows the source at the target, such as a project directory holding its worktrees. */
+function coveringMount(machine: Machine, source: string, target: string, readonly: boolean): MountedDisk | undefined {
+  for (const mount of machine.mounts.values()) {
+    if (mount.readonly !== readonly) continue;
+    const inside = relative(mount.source, source);
+    if (!inside || inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) continue;
+    if (posix.join(mount.target, inside.split(sep).join('/')) === target) return mount;
+  }
+  return undefined;
+}
+
 export async function attachMounts(runner: LxdMountRunner, roots: LxdMountRoots, machine: Machine, scope: ExecutionScope): Promise<void> {
   const logicalDataDir = resolve(roots.dataDir);
   const realDataDir = await realpath(logicalDataDir).catch(() => logicalDataDir);
@@ -200,6 +211,8 @@ export async function attachMounts(runner: LxdMountRunner, roots: LxdMountRoots,
       await runner.checkedLxc(['config', 'device', 'remove', runner.target(machine.name), existing.device]);
       machine.mounts.delete(target);
     }
+    // Every device takes one of the VM's few hot-plug ports, and a child's worktree usually lies inside a project already shared.
+    else if (coveringMount(machine, realSource, target, readonly)) continue;
 
     const device = deviceName(target);
     await runner.checkedLxc([

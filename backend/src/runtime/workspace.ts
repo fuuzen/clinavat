@@ -312,7 +312,8 @@ export class WorkspaceManager {
 
   async remove(project: WorkspaceProject): Promise<void> {
     this.validate(project);
-    if (project.execution_mode === 'local') return;
+    // A local worktree's directory goes with it; the device that showed it to the slot machines frees a hot-plug port.
+    if (project.execution_mode === 'local') return this.execution.revoke(project.user_id, [project.local_path]);
     if (this.isClientHost(project.dev_host_id)) return this.client!.mirror.remove(project);
     try { await this.mutagen(project, ['sync', 'terminate', project.sync_name]); }
     catch (error) { if (!this.missingSession(error, project)) throw error; }
