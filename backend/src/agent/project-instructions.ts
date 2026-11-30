@@ -15,19 +15,19 @@ interface EngineInstructions {
 
 const instructions: Record<AgentEngine, EngineInstructions> = {
   claude: {
-    background: 'To run a command in the background, set `run_in_background: true` on the Bash tool call. Keep the command attached to its shell so Claude Code can track it, collect its output, and stop it.',
+    background: 'For background processes set `run_in_background: true` on the Bash tool call; never use `&`, nohup or setsid.',
     hostShell: () => 'Use Read, Glob and Grep to inspect source files, and Edit and Write to modify them. Bash commands are automatically routed to the host machine over SSH, in the same directory. Do not invoke the host-shell wrapper manually inside Bash.',
     split: () => 'Use Read, Glob and Grep to inspect source files, and Edit and Write to modify them. Bash commands are automatically routed to the development host by the workspace hook, with synchronization barriers before and after execution. Do not invoke the remote-shell wrapper manually inside Bash.',
     clientDirectPrefix: 'mcp__clinavat__',
   },
   codex: {
-    background: 'Do not start background or detached commands.',
+    background: 'Run every command in the foreground; never use `&`, nohup or setsid.',
     hostShell: shell => `Use native tools to read and search files, including local cat, sed and rg commands, and native apply_patch to edit them. Builds, tests, dependency installation, git operations, application commands and services MUST run on the host machine. Execute those through your native command tool using ${quoteShell(shell)} -c '<host command>', from the corresponding project working directory. Local read and search commands do not need this wrapper. If the workspace sandbox blocks SSH, request the sandbox permissions needed for the wrapper command; never fall back to running the workload locally.`,
     split: remoteShell => `Use native tools to read and search the local source mirror, including local cat, sed and rg commands. Use native apply_patch to edit local source files. Builds, tests, dependency installation, git operations, application commands and services MUST run on the development host. Execute those through your native command tool using ${quoteShell(remoteShell)} -c '<remote command>', from the corresponding local project working directory. Local read and search commands do not need this wrapper. If the workspace sandbox blocks SSH or Mutagen access, request the sandbox permissions needed for the wrapper command; never fall back to running the workload locally.`,
     clientDirectPrefix: 'clinavat.',
   },
   antigravity: {
-    background: 'Run commands one at a time and wait for each to finish before starting the next. Start long-running services such as development servers as daemons.',
+    background: 'Run commands one at a time. Start long-running services with IsDaemon; never use `&`, nohup or setsid.',
     hostShell: () => 'Use your file tools to read, search and edit files. Commands are automatically routed to the host machine over SSH, in the same directory. Do not invoke the host-shell wrapper yourself.',
     split: () => 'Use your file tools to read, search and edit the local source mirror. Commands are automatically routed to the development host, with synchronization barriers before and after execution. Do not invoke the remote-shell wrapper yourself.',
     clientDirectPrefix: 'mcp_clinavat_',

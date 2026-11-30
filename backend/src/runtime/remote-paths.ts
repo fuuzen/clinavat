@@ -69,6 +69,25 @@ export async function prepareRemotePath(
   } finally { await rm(marker, { force: true }); }
 }
 
+/**
+ * Bash function for a runner on the SSH target: runs "$@" with its output relayed, so the command ends when its own
+ * shell exits. A process it left in the background would otherwise hold the SSH channel, and with it the project
+ * lock, for as long as it runs; once the relays stop, its writes fail instead.
+ */
+export const relayedCommand = String.raw`run_relayed() {
+  local relay status out_relay err_relay
+  relay="$(mktemp -d)" || return 72
+  mkfifo "$relay/out" "$relay/err" || { rm -rf -- "$relay"; return 72; }
+  cat <"$relay/out" & out_relay=$!
+  cat <"$relay/err" >&2 & err_relay=$!
+  "$@" >"$relay/out" 2>"$relay/err"
+  status=$?
+  rm -rf -- "$relay"
+  for _ in {1..20}; do kill -0 "$out_relay" "$err_relay" 2>/dev/null || break; sleep 0.1; done
+  kill "$out_relay" "$err_relay" 2>/dev/null
+  return "$status"
+}`;
+
 export function renderRemoteRunner(project: WorkspaceProject): string {
   const mode = project.execution_mode;
   if (mode !== 'direct' && mode !== 'bwrap' && mode !== 'symlink') throw new Error('项目远端路径尚未准备好，请先重新同步');
@@ -97,14 +116,17 @@ else
   execution=(/bin/bash -l)
 fi
 if [[ "$mode" == bwrap ]]; then
-  exec bwrap --die-with-parent --bind / / --dev-bind /dev /dev --bind "$source_root" "$visible_root" --chdir "$command_cwd" \\
+  execution=(bwrap --die-with-parent --bind / / --dev-bind /dev /dev --bind "$source_root" "$visible_root" --chdir "$command_cwd" \\
     --setenv PWD "$command_cwd" --setenv CLINAVAT_PROJECT_ROOT "$visible_root" \\
-    --unsetenv SSH_CLIENT --unsetenv SSH_CONNECTION --unsetenv SSH_TTY -- "\${execution[@]}"
+    --unsetenv SSH_CLIENT --unsetenv SSH_CONNECTION --unsetenv SSH_TTY -- "\${execution[@]}")
+else
+  cd -L -- "$command_cwd" || exit 72
+  export PWD="$command_cwd" CLINAVAT_PROJECT_ROOT="$visible_root"
+  unset SSH_CLIENT SSH_CONNECTION SSH_TTY
 fi
-cd -L -- "$command_cwd" || exit 72
-export PWD="$command_cwd" CLINAVAT_PROJECT_ROOT="$visible_root"
-unset SSH_CLIENT SSH_CONNECTION SSH_TTY
-exec "\${execution[@]}"`;
+[[ "$command_mode" == true ]] || exec "\${execution[@]}"
+${relayedCommand}
+run_relayed "\${execution[@]}"`;
 }
 
 export function remoteCommand(project: WorkspaceProject, command?: string, cwdRelative = '', args: string[] = []): string {

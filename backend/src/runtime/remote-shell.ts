@@ -1,5 +1,6 @@
 import { shellQuote, type WorkspaceProject } from './types.js';
-import { renderRemoteRunner } from './remote-paths.js';
+import { relayedCommand, renderRemoteRunner } from './remote-paths.js';
+import { detachGuard } from './detach-guard.js';
 import { barrierClientProgram } from '../execution/guest-scripts.js';
 
 /**
@@ -133,11 +134,10 @@ command_cwd="$1"; command_mode="$2"; shift 2
 cd -L -- "$command_cwd" || exit 72
 export PWD="$command_cwd"
 unset SSH_CLIENT SSH_CONNECTION SSH_TTY
-if [[ "$command_mode" == true ]]; then
-  command_text="$1"; shift
-  exec /bin/bash -l -c "$command_text" "$@"
-fi
-exec /bin/bash -l`;
+[[ "$command_mode" == true ]] || exec /bin/bash -l
+command_text="$1"; shift
+${relayedCommand}
+run_relayed /bin/bash -l -c "$command_text" "$@"`;
 
 export function renderRemoteShell(binaries: { ssh: string; mutagen: string }, project: WorkspaceProject, sshConfig: string, sshTarget: string,
   environment: NodeJS.ProcessEnv, barrier: BarrierMode = 'local'): string {
@@ -155,6 +155,7 @@ ${Object.entries(variables).map(([key, value]) => `readonly ${key}=${shellQuote(
 export MUTAGEN_DATA_DIRECTORY MUTAGEN_SSH_PATH
 
 ${shellArguments('remote-shell')}
+${detachGuard('remote-shell')}
 local_cwd="$(pwd -P)" || exit 72
 case "$local_cwd" in
   "$LOCAL_ROOT") relative_cwd='' ;;
@@ -182,6 +183,7 @@ set -uo pipefail
 ${Object.entries(variables).map(([key, value]) => `readonly ${key}=${shellQuote(value)}`).join('\n')}
 
 ${shellArguments('host-shell')}
+${detachGuard('host-shell')}
 command_cwd="$(pwd -P)" || exit 72
 ${sshExecution('HOST_RUNNER', 'command_cwd')}
 exit "$command_status"
