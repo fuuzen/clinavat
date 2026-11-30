@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, realpath } from 'node:fs/promises';
+import { lstat, mkdir, realpath } from 'node:fs/promises';
 import { isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import type { CommandResult } from '../runtime/types.js';
 import { shellQuote } from '../runtime/types.js';
@@ -167,6 +167,20 @@ export function planScopeMounts(
   return [...planned.values()];
 }
 
+const missingDevicePattern = /device.*(?:doesn't|does not)\s+exist|not found/i;
+
+function isPathInside(root: string, candidate: string): boolean {
+  const inside = relative(root, candidate);
+  return inside === '' || (!inside.startsWith(`..${sep}`) && inside !== '..' && !isAbsolute(inside));
+}
+
+async function removeMountDevice(runner: LxdMountRunner, machine: Machine, target: string, device: string): Promise<void> {
+  await runner.checkedLxc(['config', 'device', 'remove', runner.target(machine.name), device]).catch((error: Error) => {
+    if (!missingDevicePattern.test(error.message)) throw error;
+  });
+  if (machine.mounts.get(target)?.device === device) machine.mounts.delete(target);
+}
+
 /** A mount of the machine that already shows the source at the target, such as a project directory holding its worktrees. */
 function coveringMount(machine: Machine, source: string, target: string, readonly: boolean): MountedDisk | undefined {
   for (const mount of machine.mounts.values()) {
@@ -178,6 +192,44 @@ function coveringMount(machine: Machine, source: string, target: string, readonl
   return undefined;
 }
 
+/**
+ * Detaches Clinavat-managed disk devices whose host source directory no longer exists (such as deleted
+ * worktrees or projects), and optionally devices already covered by another mount when the instance is stopped.
+ */
+export async function pruneDeadMounts(
+  runner: LxdMountRunner,
+  dataDir: string,
+  machine: Machine,
+  options: { keepTargets?: ReadonlySet<string>; pruneCovered?: boolean; ignoreRemoveError?: boolean } = {},
+): Promise<number> {
+  const logicalDataDir = resolve(dataDir);
+  const realDataDir = await realpath(logicalDataDir).catch(() => logicalDataDir);
+  const realRunDir = await realpath(join(logicalDataDir, 'run')).catch(() => undefined);
+  const protectedRoots = [logicalDataDir, realDataDir, ...(realRunDir ? [realRunDir] : [])];
+  const kept = new Set([
+    ...(machine.kind === 'slot' ? slotOwnMounts(dataDir, machine.owner) : []),
+    ...(options.keepTargets ?? []),
+  ]);
+  let removed = 0;
+  for (const [target, mount] of [...machine.mounts.entries()]) {
+    if (!mount.device.startsWith('m-') || kept.has(target)) continue;
+    if (protectedRoots.some(root => isPathInside(root, target) || isPathInside(root, mount.source))) continue;
+    const missing = await lstat(mount.source).then(
+      () => false,
+      (error: NodeJS.ErrnoException) => error.code === 'ENOENT' || error.code === 'ENOTDIR',
+    );
+    const covered = Boolean(options.pruneCovered && coveringMount(machine, mount.source, target, mount.readonly));
+    if (!missing && !covered) continue;
+    try {
+      await removeMountDevice(runner, machine, target, mount.device);
+      removed += 1;
+    } catch (error) {
+      if (!options.ignoreRemoveError) throw error;
+    }
+  }
+  return removed;
+}
+
 export async function attachMounts(runner: LxdMountRunner, roots: LxdMountRoots, machine: Machine, scope: ExecutionScope): Promise<void> {
   const logicalDataDir = resolve(roots.dataDir);
   const realDataDir = await realpath(logicalDataDir).catch(() => logicalDataDir);
@@ -187,6 +239,10 @@ export async function attachMounts(runner: LxdMountRunner, roots: LxdMountRoots,
     realDataDir,
     ...(realWorkspaceDir ? [realWorkspaceDir] : []),
   ]);
+  await pruneDeadMounts(runner, roots.dataDir, machine, {
+    keepTargets: new Set(specs.map(spec => spec.target)),
+    ignoreRemoveError: true,
+  });
 
   // Resolve realpath from `slots/` (or `dataDir`) before joining `slotId` so a not-yet-created slot directory
   // under a symlinked `dataDir` still matches its canonical parent path.
@@ -208,8 +264,7 @@ export async function attachMounts(runner: LxdMountRunner, roots: LxdMountRoots,
         throw new Error(`挂载目标路径 ${target} 已被其他目录占用，拒绝覆盖现有挂载`);
       }
       if (existing.readonly === readonly || !existing.readonly) continue;
-      await runner.checkedLxc(['config', 'device', 'remove', runner.target(machine.name), existing.device]);
-      machine.mounts.delete(target);
+      await removeMountDevice(runner, machine, target, existing.device);
     }
     // Every device takes one of the VM's few hot-plug ports, and a child's worktree usually lies inside a project already shared.
     else if (coveringMount(machine, realSource, target, readonly)) continue;
@@ -278,8 +333,7 @@ export async function rebindRuntimeMounts(
       if (mounted) mounted.source = source;
       continue;
     }
-    await runner.checkedLxc(['config', 'device', 'remove', runner.target(machine.name), name]);
-    machine.mounts.delete(device.path);
+    await removeMountDevice(runner, machine, device.path, name);
     const options = Object.entries({ ...device, source }).filter(([key]) => key !== 'type').map(([key, value]) => `${key}=${value}`);
     await runner.checkedLxc(['config', 'device', 'add', runner.target(machine.name), name, 'disk', ...options]);
     machine.mounts.set(device.path, { device: name, source, target: device.path, readonly: device.readonly === 'true' });
@@ -304,8 +358,7 @@ export async function removeNonSlotMounts(runner: LxdMountRunner, dataDir: strin
   const kept = new Set(slotOwnMounts(dataDir, machine.owner));
   for (const [target, mount] of [...machine.mounts.entries()]) {
     if (kept.has(target)) continue;
-    await runner.checkedLxc(['config', 'device', 'remove', runner.target(machine.name), mount.device]);
-    machine.mounts.delete(target);
+    await removeMountDevice(runner, machine, target, mount.device);
   }
 }
 
@@ -321,8 +374,7 @@ export async function revokeMachineMounts(runner: LxdMountRunner, dataDir: strin
   for (const [target, mount] of [...machine.mounts.entries()]) {
     if (target === protectedTarget) continue;
     if (!candidates.has(target) && !candidates.has(mount.source)) continue;
-    await runner.checkedLxc(['config', 'device', 'remove', runner.target(machine.name), mount.device]);
-    machine.mounts.delete(target);
+    await removeMountDevice(runner, machine, target, mount.device);
   }
 }
 
@@ -357,6 +409,10 @@ export async function prepareStoppedInstance(options: {
   // Settings saved while the instance was running catch up here; a refusal keeps old resources and surfaces in admin panel.
   if (row) await options.fitResources(row, machine.kind).catch((error: Error) => { options.onResourceError(error.message); });
   await ensureNetworkAddress(runner, machine, row, identity);
+  if (row) {
+    machine.mounts = parseLoadedMounts(dataDir, machine.kind, row.devices).mounts;
+    await pruneDeadMounts(runner, dataDir, machine, { pruneCovered: true });
+  }
   await rebindRuntimeMounts(runner, dataDir, machine, row?.devices, false);
 }
 

@@ -228,7 +228,7 @@ deploy/lxd/build-image.sh --kind workspace   # 工作区容器镜像 clinavat-wo
 | 配置 | 默认 | 说明 |
 | --- | --- | --- |
 | `CLINAVAT_VM_START_TIMEOUT_MS` | 15 分钟 | 单台虚拟机创建或开机的等待上限。开机全局排队，一次只进行一台，所以从轮到它时才开始计时，用户多也不需要调大；存储很慢时才需要调高 |
-| `CLINAVAT_VM_BUS_PORTS` | 32 | 每台虚拟机的设备端口数（`limits.max_bus_ports`）。LXD 默认只有 8 个，放不下多个项目。新虚拟机创建时带上，已有虚拟机下次开机时自动补齐；运行中的虚拟机改不了，要重启才生效。位于已挂载目录之内的目录（如本机项目 `.clinavat/worktrees/` 下子智能体的 worktree）不再单独占用端口；本机 worktree 删除时也会撤下它的设备 |
+| `CLINAVAT_VM_BUS_PORTS` | 32 | 每台虚拟机的设备端口数（`limits.max_bus_ports`）。LXD 默认只有 8 个，放不下多个项目。新虚拟机创建时带上，已有虚拟机下次开机时自动补齐；运行中的虚拟机改不了，要重启才生效。位于已挂载目录之内的目录（如本机项目 `.clinavat/worktrees/` 下子智能体的 worktree）不再单独占用端口；本机 worktree 删除时也会撤下它的设备；挂载新目录或实例启动前会自动回收宿主机源目录已不存在的残留挂载 |
 | `CLINAVAT_VM_ADDRESSES` | `10.31.0.10-10.31.0.199` | 分配给槽位 VM 和工作区容器的固定地址范围，须在虚拟机网段内，并避开 DHCP 动态范围（迁移脚本默认设为 `.200-.254`） |
 | `CLINAVAT_WORKSPACE_MEMORY` | `512MiB` | 工作区容器内存的初始默认值。管理员在面板中保存实例资源后，以面板设置为准 |
 | `CLINAVAT_LXD_WORKSPACE_IMAGE` | `clinavat-workspace` | 工作区容器镜像 |
