@@ -126,10 +126,10 @@ export async function createSession(context: Context, user: User, input: z.infer
       : slotForUser(store, input.slotId!, user.id, input.engine);
     if (input.slotMode === 'manual') await validate(slot);
     slotForUser(store, slot.id, user.id, input.engine);
-    store.run(`INSERT INTO sessions(id,project_id,user_id,engine,slot_id,slot_mode,title,model,reasoning_effort,permission_mode,agent_mode,role_preset,
+    store.run(`INSERT INTO sessions(id,project_id,user_id,engine,slot_id,slot_mode,title,model,reasoning_effort,service_tier,permission_mode,agent_mode,role_preset,
       orchestration,orchestration_mode,super_read_mode,parent_session_id,agent_name,agent_access,agent_directory,agent_isolation,agent_ephemeral,agent_instructions,agent_profile)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    id, input.projectId, user.id, input.engine, slot.id, input.slotMode, input.title, input.model ?? null, input.reasoningEffort ?? null,
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    id, input.projectId, user.id, input.engine, slot.id, input.slotMode, input.title, input.model ?? null, input.reasoningEffort ?? null, input.serviceTier ?? null,
     permissionMode, agentMode, rolePreset, orchestrationMode !== 'off' ? 1 : 0, orchestrationMode, input.superReadMode ?? 'overview',
     child?.parentSessionId ?? null, child?.name ?? null, child?.access ?? null, child?.directory ?? null, child?.isolation ?? null,
     child?.ephemeral ? 1 : 0, child?.instructions ?? null, child?.profile ?? null);
@@ -228,11 +228,11 @@ export function sessionRoutes(app: FastifyInstance, context: Context) {
         : 0;
       const forkNative = turn.native_inspect_tools === expectedForkTools;
       store.transaction(() => {
-        store.run(`INSERT INTO sessions(id,project_id,user_id,engine,slot_id,slot_mode,title,model,reasoning_effort,permission_mode,
+        store.run(`INSERT INTO sessions(id,project_id,user_id,engine,slot_id,slot_mode,title,model,reasoning_effort,service_tier,permission_mode,
           agent_mode,role_preset,question_mode,question_timeout_ms,forked_from_session_id,forked_from_turn_id,fork_native_id,fork_native_anchor,native_inspect_tools)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         forkId, source.project_id, request.user.id, source.engine, source.slot_id, source.slot_mode,
-        `${source.title.slice(0, 190)} · 分支`, source.model, source.reasoning_effort, source.permission_mode, source.agent_mode,
+        `${source.title.slice(0, 190)} · 分支`, source.model, source.reasoning_effort, source.service_tier, source.permission_mode, source.agent_mode,
         source.role_preset, source.question_mode, source.question_timeout_ms, id, turnId,
         forkNative ? turn.native_session_id : null, forkNative ? turn.native_ref : null,
         forkNative ? turn.native_inspect_tools : 0);
@@ -253,6 +253,7 @@ export function sessionRoutes(app: FastifyInstance, context: Context) {
       rolePreset: z.enum(rolePresets).optional(),
       slotId: selectedSlotId.nullable().optional(),
       slotMode: z.enum(['manual', 'auto']).optional(),
+      serviceTier: selectionFields.serviceTier,
       // Read for each question, so these change without restarting the conversation's CLI.
       questionMode: z.enum(questionModes).nullable().optional(),
       questionTimeoutMs: questionTimeout.nullable().optional(),
@@ -299,14 +300,22 @@ export function sessionRoutes(app: FastifyInstance, context: Context) {
         }
       }
       if (changedSlot && input.slotId) slotForUser(store, input.slotId, request.user.id, current.engine);
+      // Like the model and reasoning effort, the tier belongs to the slot's catalog and resets with the slot.
+      const serviceTier = input.serviceTier !== undefined ? input.serviceTier : changedSlot ? null : current.service_tier;
+      const slotId = input.slotId === undefined ? current.slot_id : input.slotId;
+      if (input.serviceTier && current.engine !== 'codex') throw new HttpError(400, '速度档位仅适用于 Codex');
+      if (input.serviceTier && slotId) {
+        await validateAgentSelection(context.config, { user: request.user, slot: slotForUser(store, slotId, request.user.id, current.engine),
+          session: { engine: current.engine } }, { model: changedSlot ? null : current.model, serviceTier: input.serviceTier });
+      }
       if (input.agentProfiles) {
         const owned = new Set(store.all<{ id: string }>('SELECT id FROM agent_profiles WHERE user_id=?', request.user.id).map(row => row.id));
         if (input.agentProfiles.some(profile => !owned.has(profile))) throw new HttpError(400, '名册中没有所选的智能体');
       }
-      store.run(`UPDATE sessions SET title=?,permission_mode=?,slot_id=?,slot_mode=?,model=?,reasoning_effort=?,agent_mode=?,role_preset=?,
+      store.run(`UPDATE sessions SET title=?,permission_mode=?,slot_id=?,slot_mode=?,model=?,reasoning_effort=?,service_tier=?,agent_mode=?,role_preset=?,
         question_mode=?,question_timeout_ms=?,orchestration=?,orchestration_mode=?,super_read_mode=?,agent_profiles=?,updated_at=datetime('now') WHERE id=?`,
-        input.title ?? current.title, permissionMode, input.slotId === undefined ? current.slot_id : input.slotId, slotMode,
-        changedSlot ? null : current.model, changedSlot ? null : current.reasoning_effort, agentMode, rolePreset,
+        input.title ?? current.title, permissionMode, slotId, slotMode,
+        changedSlot ? null : current.model, changedSlot ? null : current.reasoning_effort, serviceTier, agentMode, rolePreset,
         input.questionMode === undefined ? current.question_mode : input.questionMode,
         input.questionTimeoutMs === undefined ? current.question_timeout_ms : input.questionTimeoutMs, nextMode !== 'off' ? 1 : 0, nextMode, nextReadMode,
         input.agentProfiles === undefined ? current.agent_profiles : input.agentProfiles && JSON.stringify(input.agentProfiles), id);

@@ -22,6 +22,7 @@ export function buildCodexThreadParams(options: {
   developerInstructions: string;
   model?: string;
   effort?: string;
+  serviceTier?: string | null;
 }) {
   const shell = nativeReadsEnabled(options.context);
   return {
@@ -31,6 +32,8 @@ export function buildCodexThreadParams(options: {
     approvalsReviewer: options.permissions.approvalsReviewer,
     developerInstructions: options.developerInstructions,
     ...(options.model ? { model: options.model } : {}),
+    // "default" asks for standard speed; leaving it out keeps the thread's or CLI's tier.
+    ...(options.serviceTier ? { serviceTier: options.serviceTier } : {}),
     config: {
       'features.shell_tool': shell,
       'features.unified_exec': shell,
@@ -49,6 +52,7 @@ export function buildCodexTurnSettings(options: {
   agentMode?: string | null;
   model?: string;
   effort?: string;
+  serviceTier?: string | null;
 }) {
   return {
     threadId: options.threadId,
@@ -59,6 +63,7 @@ export function buildCodexTurnSettings(options: {
     summary: 'detailed',
     ...(options.model ? { model: options.model } : {}),
     ...(options.effort ? { effort: options.effort } : {}),
+    ...(options.serviceTier ? { serviceTier: options.serviceTier } : {}),
     ...(options.model ? {
       collaborationMode: {
         mode: options.agentMode === 'plan' ? 'plan' : 'default',

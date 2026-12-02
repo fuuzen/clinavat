@@ -12,13 +12,15 @@ export const profileInput = z.object({
   slotId: z.string().trim().min(1).max(64).nullable().default(null),
   model: z.string().trim().min(1).max(200).nullable().default(null),
   reasoningEffort: z.string().trim().min(1).max(32).nullable().default(null),
+  serviceTier: z.string().trim().min(1).max(64).nullable().default(null),
   access: z.enum(['read', 'write']).default('read'),
   instructions: z.string().trim().max(8000).nullable().default(null),
 }).strict();
 
 /** What a roster entry decides for a child: anything the master set itself still wins. */
 export interface ProfileChoice {
-  profile?: string; engine?: AgentEngine; model?: string; effort?: string; slot?: string; access?: 'read' | 'write';
+  profile?: string; engine?: AgentEngine; model?: string; effort?: string; serviceTier?: string | null; slot?: string;
+  access?: 'read' | 'write';
 }
 
 /** The user's agent roster: named child agents with their CLI, account, model, access and role. */
@@ -44,12 +46,12 @@ export class AgentRoster {
     return [
       ...custom.map(profile => ({
         name: profile.name, engine: profile.engine, model: profile.model ?? 'default',
-        effort: profile.reasoning_effort, slot: profile.slot_id, access: profile.access,
+        effort: profile.reasoning_effort, serviceTier: profile.service_tier, slot: profile.slot_id, access: profile.access,
         role: profile.instructions?.slice(0, 300) ?? null, builtIn: false as const,
       })),
       ...builtInProfiles.filter(template => !taken.has(template.name)).map(template => ({
         name: template.name, engine: pickBuiltInEngine(master.engine, availableEngines, template.preferCrossEngine),
-        model: 'default', effort: null as string | null, slot: null as string | null, access: template.access,
+        model: 'default', effort: null as string | null, serviceTier: null as string | null, slot: null as string | null, access: template.access,
         role: template.summary, builtIn: true as const,
       })),
     ];
@@ -72,6 +74,7 @@ export class AgentRoster {
       ...choice, engine, access: choice.access ?? profile?.access ?? builtIn?.access ?? 'read',
       model: choice.model ?? (same ? profile.model ?? undefined : undefined),
       effort: choice.effort ?? (same ? profile.reasoning_effort ?? undefined : undefined),
+      serviceTier: choice.serviceTier !== undefined ? choice.serviceTier : same ? profile.service_tier : undefined,
       slot: choice.slot ?? (same ? profile.slot_id ?? undefined : undefined),
       instructions: profile?.instructions ?? builtIn?.instructions ?? null,
     };
@@ -79,17 +82,19 @@ export class AgentRoster {
 
   save(userId: string, input: z.infer<typeof profileInput>, id?: string): AgentProfile {
     if (input.slotId) slotForUser(this.store, input.slotId, userId, input.engine, false);
+    if (input.serviceTier && input.engine !== 'codex') throw new HttpError(400, '速度档位仅适用于 Codex');
     const clash = this.store.get<{ id: string }>('SELECT id FROM agent_profiles WHERE user_id=? AND name=?', userId, input.name);
     if (clash && clash.id !== id) throw new HttpError(409, `名册中已有 ${input.name}`);
-    const values = [input.name, input.engine, input.slotId, input.model, input.reasoningEffort, input.access, input.instructions] as const;
+    const values = [input.name, input.engine, input.slotId, input.model, input.reasoningEffort, input.serviceTier, input.access, input.instructions] as const;
     if (id) {
       this.find(userId, id);
-      this.store.run('UPDATE agent_profiles SET name=?,engine=?,slot_id=?,model=?,reasoning_effort=?,access=?,instructions=? WHERE id=? AND user_id=?',
-        ...values, id, userId);
+      this.store.run(`UPDATE agent_profiles SET name=?,engine=?,slot_id=?,model=?,reasoning_effort=?,service_tier=?,access=?,instructions=?
+        WHERE id=? AND user_id=?`, ...values, id, userId);
       return this.find(userId, id);
     }
     const created = randomUUID();
-    this.store.run('INSERT INTO agent_profiles(name,engine,slot_id,model,reasoning_effort,access,instructions,id,user_id) VALUES(?,?,?,?,?,?,?,?,?)',
+    this.store.run(`INSERT INTO agent_profiles(name,engine,slot_id,model,reasoning_effort,service_tier,access,instructions,id,user_id)
+      VALUES(?,?,?,?,?,?,?,?,?,?)`,
       ...values, created, userId);
     return this.find(userId, created);
   }

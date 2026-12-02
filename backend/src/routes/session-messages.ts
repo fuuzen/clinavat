@@ -19,6 +19,8 @@ export const selectedSlotId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$
 export const selectionFields = {
   model: z.string().trim().min(1).max(200).nullable().optional(),
   reasoningEffort: z.string().trim().min(1).max(32).nullable().optional(),
+  // Codex only: "default" is standard speed, null follows the model's or CLI's default.
+  serviceTier: z.string().trim().min(1).max(64).nullable().optional(),
   permissionMode: z.enum(permissionModes).optional(),
   agentMode: z.enum(agentModes).optional(),
   rolePreset: z.enum(rolePresets).optional(),
@@ -125,6 +127,7 @@ export async function sendSessionMessage(context: Context, user: User, id: strin
     const resetModel = !auto && input.slotId !== undefined && input.slotId !== session.slot_id;
     const model = input.model === undefined ? resetModel ? null : session.model : input.model;
     const reasoningEffort = input.reasoningEffort === undefined ? resetModel ? null : session.reasoning_effort : input.reasoningEffort;
+    const serviceTier = input.serviceTier === undefined ? resetModel ? null : session.service_tier : input.serviceTier;
     const permissionMode = validatePermissionMode(session.engine, input.permissionMode ?? session.permission_mode);
     const { agentMode, rolePreset } = validateSessionSettings(session.engine,
       input.agentMode ?? session.agent_mode ?? 'normal', input.rolePreset ?? session.role_preset ?? 'default');
@@ -133,13 +136,13 @@ export async function sendSessionMessage(context: Context, user: User, id: strin
     const slotId = auto && canSelect
       ? (await context.slots.select({ userId: user.id, engine: session.engine,
         model, preferredSlotId: session.slot_id }, candidate => validateAgentSelection(config,
-        { user, slot: candidate, session: { engine: session.engine } }, { model, reasoningEffort }))).id
+        { user, slot: candidate, session: { engine: session.engine } }, { model, reasoningEffort, serviceTier }))).id
       : input.slotId ?? session.slot_id;
     if (!slotId) throw new HttpError(409, '请先为当前对话选择授权槽位');
     const slot = slotForUser(store, slotId, user.id, session.engine);
     // The conversation keeps what it chose; the run also applies the user's defaults for what it left open.
     const resolved = await resolveAgentSelection(config, { user, slot, session },
-      { model, reasoningEffort }, context.agentDefaults.forUser(user.id, session.engine), true);
+      { model, reasoningEffort, serviceTier }, context.agentDefaults.forUser(user.id, session.engine), true);
     const compact = /^\/compact(?:\s|$)/i.test(input.content);
     if (compact) input.content = input.content.replace(/^\/compact/i, '/compact');
     if (/^\/[a-z][\w-]*(?:\s|$)/i.test(input.content) && !compact) {
@@ -160,7 +163,8 @@ export async function sendSessionMessage(context: Context, user: User, id: strin
       runtime_home: slot.home_dir,
       runtime_kind: 'conversation' as const,
       user, project, host, slot,
-      session: { ...session, slot_id: slot.id, model: resolved.model, reasoning_effort: resolved.reasoningEffort, permission_mode: permissionMode,
+      session: { ...session, slot_id: slot.id, model: resolved.model, reasoning_effort: resolved.reasoningEffort,
+        service_tier: resolved.serviceTier, permission_mode: permissionMode,
         model_is_explicit: !!model, reasoning_effort_is_explicit: !!reasoningEffort, agent_mode: agentMode, role_preset: rolePreset,
         ...(renewThread ? { native_session_id: null, jsonl_file_path: null, fork_native_id: null, fork_native_anchor: null } : {}),
         ...(compact ? { command: 'compact' as const } : {}) },
@@ -201,8 +205,9 @@ export async function sendSessionMessage(context: Context, user: User, id: strin
       store.transaction(() => {
         if (renewThread) turns.clearNativeSession(id);
         if (noticeId) store.run("INSERT INTO messages(id,session_id,role,content) VALUES(?,?,'system',?)", noticeId, id, nativeLostNotice);
-        store.run(`UPDATE sessions SET slot_id=?,model=?,reasoning_effort=?,permission_mode=?,agent_mode=?,role_preset=?,status='running',updated_at=datetime('now') WHERE id=?`,
-          slot.id, model, reasoningEffort, permissionMode, agentMode, rolePreset, id);
+        store.run(`UPDATE sessions SET slot_id=?,model=?,reasoning_effort=?,service_tier=?,permission_mode=?,agent_mode=?,role_preset=?,
+          status='running',updated_at=datetime('now') WHERE id=?`,
+          slot.id, model, reasoningEffort, serviceTier, permissionMode, agentMode, rolePreset, id);
         store.run("INSERT INTO messages(id,session_id,role,content,images,source) VALUES(?,?,'user',?,?,?)", messageId, id, input.content,
           storedImages(images), delivery?.source ?? null);
       });

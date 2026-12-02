@@ -92,7 +92,7 @@ export function initializeSchema(db: DatabaseSync): void {
       title TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'idle', native_session_id TEXT, jsonl_file_path TEXT,
       last_context_tokens INTEGER NOT NULL DEFAULT 0, last_context_window INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-      model TEXT, reasoning_effort TEXT, permission_mode TEXT NOT NULL DEFAULT 'manual', slot_id TEXT,
+      model TEXT, reasoning_effort TEXT, service_tier TEXT, permission_mode TEXT NOT NULL DEFAULT 'manual', slot_id TEXT,
       agent_mode TEXT NOT NULL DEFAULT 'normal', role_preset TEXT NOT NULL DEFAULT 'default',
       super_read_mode ${superReadModeColumn}
     );
@@ -142,7 +142,7 @@ export function initializeSchema(db: DatabaseSync): void {
     );
     CREATE TABLE IF NOT EXISTS user_agent_defaults (
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, engine TEXT NOT NULL ${engineCheck},
-      model TEXT, reasoning_effort TEXT, PRIMARY KEY(user_id,engine)
+      model TEXT, reasoning_effort TEXT, service_tier TEXT, PRIMARY KEY(user_id,engine)
     );
     CREATE TABLE IF NOT EXISTS machine_resources (
       kind TEXT PRIMARY KEY CHECK(kind IN ('slot','workspace')), cpu INTEGER NOT NULL, memory_mib INTEGER NOT NULL,
@@ -178,7 +178,7 @@ export function initializeSchema(db: DatabaseSync): void {
     -- The user's agent roster: named child agents a master can start by name.
     CREATE TABLE IF NOT EXISTS agent_profiles (
       id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL,
-      engine TEXT NOT NULL ${engineCheck}, slot_id TEXT, model TEXT, reasoning_effort TEXT,
+      engine TEXT NOT NULL ${engineCheck}, slot_id TEXT, model TEXT, reasoning_effort TEXT, service_tier TEXT,
       access TEXT NOT NULL DEFAULT 'read' CHECK(access IN ('read','write')), instructions TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(user_id,name)
     );

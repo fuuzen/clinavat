@@ -11,6 +11,8 @@ const TEXT_LIMIT = 8 * 1024 * 1024;
 export class CodexTurnStream {
   private messages = new Map<string, string>();
   private phases = new Map<string, string>();
+  // Streamed reasoning per summary/content part; a shorter completed copy must not replace it.
+  private reasoning = new Map<string, string>();
   private currentAnswerIds = new Set<string>();
   private itemEpochs = new Map<string, number>();
   private pendingSteers = new Set<string>();
@@ -35,6 +37,7 @@ export class CodexTurnStream {
   resetTurn(): void {
     this.messages.clear();
     this.phases.clear();
+    this.reasoning.clear();
     this.currentAnswerIds.clear();
     this.itemEpochs.clear();
     this.pendingSteers.clear();
@@ -61,6 +64,7 @@ export class CodexTurnStream {
     this.steerEpoch += 1;
     this.messages.clear();
     this.phases.clear();
+    this.reasoning.clear();
     this.currentAnswerIds.clear();
     this.itemEpochs.clear();
     this.services.steered(clientId);
@@ -78,12 +82,15 @@ export class CodexTurnStream {
     return true;
   }
 
-  onReasoningDelta(params: Record<string, any>): void {
+  onReasoningDelta(params: Record<string, any>): boolean {
     const base = this.scopedId(String(params.itemId ?? 'reasoning'));
-    this.services.event('activity', {
-      id: `${base}:summary:${params.summaryIndex ?? 0}`, kind: 'reasoning',
-      text: String(params.delta ?? ''), append: true,
-    });
+    return this.appendReasoning(`${base}:summary:${params.summaryIndex ?? 0}`, String(params.delta ?? ''));
+  }
+
+  /** Raw reasoning text, which models with plain chain-of-thought stream instead of a summary. */
+  onReasoningContentDelta(params: Record<string, any>): boolean {
+    const base = this.scopedId(String(params.itemId ?? 'reasoning'));
+    return this.appendReasoning(`${base}:content:${params.contentIndex ?? 0}`, String(params.delta ?? ''));
   }
 
   onItemStarted(item: Record<string, any> | undefined): void {
@@ -108,11 +115,14 @@ export class CodexTurnStream {
       if (typeof item.phase === 'string') this.phases.set(id, item.phase);
       this.services.event('activity', { id, kind: 'text', text: item.text });
     }
-    if (item?.type === 'reasoning' && Array.isArray(item.summary)) {
+    if (item?.type === 'reasoning') {
       const base = this.scopedId(String(item.id));
-      item.summary.forEach((text: unknown, index: number) => {
-        if (typeof text === 'string') this.services.event('activity', { id: `${base}:summary:${index}`, kind: 'reasoning', text });
-      });
+      for (const part of ['summary', 'content'] as const) {
+        if (!Array.isArray(item[part])) continue;
+        for (const [index, text] of (item[part] as unknown[]).entries()) {
+          if (typeof text === 'string' && !this.completeReasoning(`${base}:${part}:${index}`, text)) return false;
+        }
+      }
     }
     return true;
   }
@@ -125,6 +135,28 @@ export class CodexTurnStream {
     const text = finalIds.map(id => this.messages.get(id)).join('\n\n').trim();
     return text || (this.services.context.session.command === 'compact' && !failed && !stopped
       ? '原生上下文已压缩。网页中的历史消息仍会保留。' : '');
+  }
+
+  private appendReasoning(id: string, text: string): boolean {
+    if (this.textSize + text.length > TEXT_LIMIT) return false;
+    this.reasoning.set(id, (this.reasoning.get(id) ?? '') + text);
+    this.textSize += text.length;
+    this.services.event('activity', { id, kind: 'reasoning', text, append: true });
+    return true;
+  }
+
+  /**
+   * Codex may complete a reasoning item with a truncated summary, such as only its bold heading;
+   * the completed text replaces the streamed one only when it is longer.
+   */
+  private completeReasoning(id: string, text: string): boolean {
+    const streamed = this.reasoning.get(id) ?? '';
+    if (!text || text.length <= streamed.length) return true;
+    this.textSize += text.length - streamed.length;
+    if (this.textSize > TEXT_LIMIT) return false;
+    this.reasoning.set(id, text);
+    this.services.event('activity', { id, kind: 'reasoning', text });
+    return true;
   }
 
   private scopedId(rawId: string): string {

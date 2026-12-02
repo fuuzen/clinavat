@@ -16,7 +16,9 @@ import type { AgentRoster } from '../profiles/roster.js';
 import type { AgentTask, AgentTasks } from '../tasks.js';
 import { toolInputs } from '../tools.js';
 
-export interface ParticipantInput { name: string; profile?: string; engine?: AgentEngine; model?: string; effort?: string; slot?: string; stance?: string }
+export interface ParticipantInput {
+  name: string; profile?: string; engine?: AgentEngine; model?: string; effort?: string; serviceTier?: string | null; slot?: string; stance?: string;
+}
 export interface DiscussionInput { topic: string; format: DiscussionFormat; participants: ParticipantInput[]; rounds?: number; directory?: string }
 
 /** What the engine needs from the orchestrator: sending a task, stopping a child, and telling the panel. */
@@ -75,7 +77,7 @@ export class Discussions {
         // Participants only speak, so a roster profile lends its CLI, account, model and role but never write access.
         const request = this.roster.resolve(host, toolInputs.start_agent.parse({
           name: `d${number}-${participant.name}`.slice(0, 32), profile: participant.profile, engine: participant.engine, model: participant.model,
-          effort: participant.effort, slot: participant.slot, prompt: input.topic, notify: false,
+          effort: participant.effort, serviceTier: participant.serviceTier, slot: participant.slot, prompt: input.topic, notify: false,
         }), engines);
         const child = await createChild(this.context, user, host, { ...request, access: 'read' }, { project, directory, isolation: 'shared' });
         store.run('UPDATE sessions SET discussion_id=?,discussion_stance=? WHERE id=?', id, participant.stance?.trim() || null, child.id);

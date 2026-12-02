@@ -129,12 +129,14 @@ export async function startCodex(services: RunServices, prompt: AgentPrompt, sig
     if (message.method === 'account/rateLimits/updated') services.config.usage?.observe(services.context.slot, 'codex-event',
       params, services.context.account_identity);
     if (message.method === 'item/commandExecution/outputDelta') {
-      services.event('tool', { id: params.itemId, tool: 'commandExecution', output: String(params.delta ?? '').slice(0, 128 * 1024), status: 'running', append: true });
+      services.event('tool', { id: params.itemId, tool: subagents.toolName(params.itemId), output: String(params.delta ?? '').slice(0, 128 * 1024), status: 'running', append: true });
     }
     if (message.method === 'item/agentMessage/delta' && !stream.onAgentMessageDelta(params)) {
       await finish(new Error('CLI 文本输出超过 8 MiB，已停止会话')); return;
     }
-    if (message.method === 'item/reasoning/summaryTextDelta') stream.onReasoningDelta(params);
+    const reasoningAccepted = message.method === 'item/reasoning/summaryTextDelta' ? stream.onReasoningDelta(params)
+      : message.method === 'item/reasoning/textDelta' ? stream.onReasoningContentDelta(params) : true;
+    if (!reasoningAccepted) { await finish(new Error('CLI 文本输出超过 8 MiB，已停止会话')); return; }
     if (message.method === 'item/started') {
       const item = params.item;
       if (item && typeof item === 'object') requests.record(item);
@@ -251,7 +253,7 @@ export async function startCodex(services: RunServices, prompt: AgentPrompt, sig
     const developerInstructions = await conversationInstructions(
       services.context, 'codex', services.config.orchestration?.briefing?.(services.context), services.config.workspaces,
     ) + roleInstructions(selection.role_preset);
-    const shared = buildCodexThreadParams({ context: services.context, root, permissions, developerInstructions, model, effort });
+    const shared = buildCodexThreadParams({ context: services.context, root, permissions, developerInstructions, model, effort, serviceTier: selection.service_tier });
     const nativeId = services.context.session.native_session_id;
     // Each slot indexes the shared history through its own path; native resume resolves that path by ID.
     const { fork_native_id: forkFrom, fork_native_anchor: forkAt } = services.context.session;
@@ -269,7 +271,7 @@ export async function startCodex(services: RunServices, prompt: AgentPrompt, sig
     await services.update({ native_session_id: threadId,
       ...(!nativeId && !forkFrom ? { native_inspect_tools: codexNativeToolsState(selection, services.context.project, services.context.host) } : {}) });
     await goals.get();
-    const turnSettings = buildCodexTurnSettings({ threadId, root, permissions, agentMode: selection.agent_mode, model, effort });
+    const turnSettings = buildCodexTurnSettings({ threadId, root, permissions, agentMode: selection.agent_mode, model, effort, serviceTier: selection.service_tier });
     requestTurn = (input: CodexInput[]) => rpc.request('turn/start', {
       ...turnSettings, input,
     }, 120000, false);
@@ -387,7 +389,7 @@ export async function startCodex(services: RunServices, prompt: AgentPrompt, sig
     tasks: () => [],
     stopTask: async () => { throw new Error('Codex 不提供后台任务控制'); },
     sideQuestion: (question, btwSignal, options) => btw.ask({
-      rpc, mainThreadId: threadId, root, model: resolvedModel, effort: resolvedEffort,
+      rpc, mainThreadId: threadId, root, model: resolvedModel, effort: resolvedEffort, serviceTier: services.context.session.service_tier,
       question, snapshot: options?.snapshot ?? '', signal: btwSignal, onDelta: options?.onDelta,
       onActivityChanged: () => services.activityChanged(),
     }),

@@ -378,7 +378,8 @@ export class ReviewLoops {
       const spec = JSON.parse(loop.verifier_spec ?? '{}') as VerifierSpec;
       const project = projectFor(this.context, master.project_id, user.id);
       const request = this.roster.resolve(master, toolInputs.start_agent.parse({
-        name, profile: spec.profile ?? 'verifier', engine: spec.engine, model: spec.model, effort: spec.effort, slot: spec.slot,
+        name, profile: spec.profile ?? 'verifier', engine: spec.engine, model: spec.model, effort: spec.effort,
+        serviceTier: spec.serviceTier, slot: spec.slot,
         prompt: `Review loop of ${coder.agent_name}`, notify: false, ephemeral: true,
       }), availableEngines(this.context, user.id));
       reviewer = await createChild(this.context, user, master, { ...request, access: 'read' }, { project, directory: null, isolation: 'shared' })

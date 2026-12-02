@@ -4,6 +4,20 @@ import type { RpcMessage } from '../rpc.js';
 import type { RunServices } from '../types.js';
 
 const toolItems = ['webSearch', 'commandExecution', 'fileChange', 'mcpToolCall', 'collabAgentToolCall', 'dynamicToolCall'];
+// Codex parses each command into actions; a command made only of these shows as reading, listing, or searching.
+// Mixed actions take the first matching name in this order.
+const readOnlyTools = new Map([['search', 'Search'], ['read', 'Read'], ['listFiles', 'List']]);
+
+/** Read, List, or Search for a command whose every action is read-only, with the parsed actions as its input. */
+function readOnlyCommand(item: Record<string, any>): { tool: string; input: unknown } | undefined {
+  const actions: unknown[] = Array.isArray(item.commandActions) ? item.commandActions : [];
+  const types = new Set(actions.map(action => String((action as { type?: unknown } | null)?.type)));
+  if (!actions.length || [...types].some(type => !readOnlyTools.has(type))) return undefined;
+  const tool = [...readOnlyTools].find(([type]) => types.has(type))![1];
+  // Each action repeats its part of the command; the whole command is shown once.
+  const details = actions.map(action => Object.fromEntries(Object.entries(action as Record<string, unknown>).filter(([key]) => key !== 'command')));
+  return { tool, input: { command: item.command, actions: details } };
+}
 
 /**
  * Threads that Codex spawns for sub-agents. Their approvals and questions reach the user even after the
@@ -13,6 +27,7 @@ export class CodexSubagents {
   private names = new Map<string, string>();
   private models = new Map<string, string>();
   private runningTurns = new Map<string, string>();
+  private commandTools = new Map<string, string>();
   // Codex repeats unchanged thread totals, so each thread counts only its growth.
   private counted = new Map<string, CodexTotals>();
 
@@ -59,20 +74,28 @@ export class CodexSubagents {
       if (event) this.services.event('tool', event);
     }
     if (message.method === 'item/commandExecution/outputDelta') {
-      this.services.event('tool', { id: params.itemId, tool: 'commandExecution', output: String(params.delta ?? '').slice(0, 128 * 1024),
+      this.services.event('tool', { id: params.itemId, tool: this.toolName(params.itemId), output: String(params.delta ?? '').slice(0, 128 * 1024),
         status: 'running', append: true, agent });
     }
+  }
+
+  /** The tool name a command's output belongs to, so streamed output keeps its Read, List, or Search name. */
+  toolName(itemId: unknown): string {
+    return this.commandTools.get(String(itemId)) ?? 'commandExecution';
   }
 
   /** The web view's tool event for a native item; undefined for items that are not tool calls. */
   toolEvent(item: Record<string, any>, completed: boolean, agent?: string): Record<string, unknown> | undefined {
     if (!toolItems.includes(item.type)) return undefined;
     const collab = item.type === 'collabAgentToolCall';
+    const readOnly = item.type === 'commandExecution' ? readOnlyCommand(item) : undefined;
+    if (readOnly && !completed) this.commandTools.set(String(item.id), readOnly.tool);
+    if (completed) this.commandTools.delete(String(item.id));
     const event = {
-      id: item.id, tool: item.type === 'fileChange' ? 'apply_patch' : collab ? `agent.${String(item.tool)}`
-        : item.type === 'dynamicToolCall' ? `${String(item.namespace ?? 'dynamic')}.${String(item.tool)}` : item.type,
-      input: collab ? { prompt: item.prompt, model: item.model, agents: this.agentNames(item.receiverThreadIds) }
-        : item.command ?? item.action ?? item.arguments ?? item.changes,
+      id: item.id, tool: readOnly?.tool ?? (item.type === 'fileChange' ? 'apply_patch' : collab ? `agent.${String(item.tool)}`
+        : item.type === 'dynamicToolCall' ? `${String(item.namespace ?? 'dynamic')}.${String(item.tool)}` : item.type),
+      input: readOnly?.input ?? (collab ? { prompt: item.prompt, model: item.model, agents: this.agentNames(item.receiverThreadIds) }
+        : item.command ?? item.action ?? item.arguments ?? item.changes),
       ...(agent ? { agent } : {}),
     };
     if (!completed) return { ...event, status: 'running' };
@@ -91,7 +114,10 @@ export class CodexSubagents {
     };
   }
 
-  close(): void { this.requests.close(); }
+  close(): void {
+    this.commandTools.clear();
+    this.requests.close();
+  }
 
   private agentNames(threads: unknown): string[] | undefined {
     return Array.isArray(threads) ? threads.map(id => this.names.get(String(id)) ?? String(id)) : undefined;

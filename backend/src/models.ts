@@ -73,7 +73,7 @@ export interface Session {
   title: string; status: string; native_session_id: string | null;
   last_context_tokens: number; last_context_window: number;
   jsonl_file_path: string | null; created_at: string; updated_at: string;
-  model: string | null; reasoning_effort: string | null;
+  model: string | null; reasoning_effort: string | null; service_tier: string | null;
   permission_mode: PermissionMode;
   agent_mode: AgentMode;
   role_preset: RolePreset;
@@ -114,7 +114,7 @@ export interface Session {
 }
 export interface AgentProfile {
   id: string; user_id: string; name: string; engine: AgentEngine; slot_id: string | null; model: string | null;
-  reasoning_effort: string | null; access: 'read' | 'write'; instructions: string | null; created_at: string;
+  reasoning_effort: string | null; service_tier: string | null; access: 'read' | 'write'; instructions: string | null; created_at: string;
 }
 export interface PoolEvent { type: string; sessionId?: string; payload: unknown }
 export class HttpError extends Error {

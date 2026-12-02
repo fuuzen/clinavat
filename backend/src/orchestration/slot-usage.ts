@@ -231,6 +231,7 @@ export function buildEngineSlotSummaries(context: Context, userId: string, nowMs
           models: context.config.catalogs.read(slot.id)?.models.map(model => ({
             id: model.id,
             efforts: model.reasoningEfforts.map(effort => effort.value),
+            ...(model.serviceTiers?.length ? { serviceTiers: model.serviceTiers.map(tier => tier.id) } : {}),
             ...(model.isDefault ? { default: true } : {}),
           })) ?? 'not read yet: omit model to use the default',
         };

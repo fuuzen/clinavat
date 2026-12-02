@@ -81,9 +81,10 @@ async function startGoal(context: Context, session: Session, action: Extract<Goa
     if (renewThread) runtime.session = { ...runtime.session, native_session_id: null, jsonl_file_path: null,
       fork_native_id: null, fork_native_anchor: null,
       ...(existingGoal ? { goal: { action: 'create', objective: existingGoal.objective } } : {}) };
-    const resolved = await resolveAgentSelection(config, runtime, { model: session.model, reasoningEffort: session.reasoning_effort },
+    const resolved = await resolveAgentSelection(config, runtime,
+      { model: session.model, reasoningEffort: session.reasoning_effort, serviceTier: session.service_tier },
       context.agentDefaults.forUser(session.user_id, 'codex'), true);
-    runtime.session = { ...runtime.session, model: resolved.model, reasoning_effort: resolved.reasoningEffort };
+    runtime.session = { ...runtime.session, model: resolved.model, reasoning_effort: resolved.reasoningEffort, service_tier: resolved.serviceTier };
     try { await workspaces.flush(project); }
     catch (error) {
       store.run("UPDATE projects SET sync_status='ERROR' WHERE id=?", project.id);

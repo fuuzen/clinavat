@@ -36,7 +36,8 @@ export async function prepareSlotFailover(context: Context, previous: AgentConte
       runtime_kind: 'conversation', session: { ...session } };
     let resolved: AgentPreference;
     try {
-      resolved = await resolveAgentSelection(config, next, { model: session.model, reasoningEffort: session.reasoning_effort },
+      resolved = await resolveAgentSelection(config, next,
+        { model: session.model, reasoningEffort: session.reasoning_effort, serviceTier: session.service_tier },
         context.agentDefaults.forUser(session.user_id, session.engine), true);
     } catch (error) {
       if (signal.aborted || !(error instanceof HttpError) || error.statusCode !== 400) throw error;
@@ -64,7 +65,7 @@ export async function prepareSlotFailover(context: Context, previous: AgentConte
     events.emit(session.user_id, { type: 'message', sessionId: session.id, payload: store.get('SELECT * FROM messages WHERE id=?', noteId) });
     const turn = turns.start(session.id, noteId, { slotId: slot.id, credentialRevision: slot.credential_revision }, randomUUID());
     return { ...next, project: currentProject, host: currentHost,
-      session: { ...current, model: resolved.model, reasoning_effort: resolved.reasoningEffort,
+      session: { ...current, model: resolved.model, reasoning_effort: resolved.reasoningEffort, service_tier: resolved.serviceTier,
         model_is_explicit: !!current.model, reasoning_effort_is_explicit: !!current.reasoning_effort, turn_id: turn.id } };
   }
   throw selectionError ?? new HttpError(409, '没有支持当前模型和思考强度的可用账号');

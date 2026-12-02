@@ -171,6 +171,7 @@ export class BtwService {
       const slot = slotForUser(this.context.store, residentContext.slot.id, user.id, session.engine);
       const model = residentContext.session.model ?? session.model ?? null;
       const reasoningEffort = residentContext.session.reasoning_effort ?? session.reasoning_effort ?? null;
+      const serviceTier = residentContext.session.service_tier ?? session.service_tier ?? null;
       return {
         slot,
         model,
@@ -181,7 +182,7 @@ export class BtwService {
           project,
           host,
           slot,
-          session: { ...session, model, reasoning_effort: reasoningEffort },
+          session: { ...session, model, reasoning_effort: reasoningEffort, service_tier: serviceTier },
         },
       };
     }
@@ -217,16 +218,19 @@ export class BtwService {
     const desiredEffort = options.reasoningEffort !== undefined ? options.reasoningEffort : session.reasoning_effort;
     let model = desiredModel ?? null;
     let reasoningEffort = desiredEffort ?? null;
+    // A tier belongs to the conversation's model; a side question on another model leaves it to the default.
+    let serviceTier = desiredModel === session.model ? session.service_tier : null;
     try {
       const resolved = await resolveAgentSelection(
         this.context.config,
         { user, slot, session },
-        { model: desiredModel, reasoningEffort: desiredEffort },
+        { model: desiredModel, reasoningEffort: desiredEffort, serviceTier },
         this.context.agentDefaults.forUser(user.id, session.engine),
         false,
       );
       model = resolved.model;
       reasoningEffort = resolved.reasoningEffort;
+      serviceTier = resolved.serviceTier;
     } catch {
       // Fall back to the session's configured selection when a catalog probe cannot run right now.
     }
@@ -238,7 +242,7 @@ export class BtwService {
       project,
       host,
       slot,
-      session: { ...session, model, reasoning_effort: reasoningEffort },
+      session: { ...session, model, reasoning_effort: reasoningEffort, service_tier: serviceTier },
     };
     return { slot, model, reasoningEffort, agentContext };
   }

@@ -221,6 +221,8 @@ export function runMigrations(db: DatabaseSync, store: MigrationStore): void {
   addColumn(db, store, 'projects', 'review_checks', 'TEXT');
   // A child that has worked in a review loop gets the tool to ask its peer; Codex keeps a thread's tools for good.
   addColumn(db, store, 'sessions', 'review_peer', 'INTEGER NOT NULL DEFAULT 0 CHECK(review_peer IN (0,1))');
+  // Codex's speed tier; NULL follows the model's or CLI's default.
+  for (const table of ['sessions', 'user_agent_defaults', 'agent_profiles']) addColumn(db, store, table, 'service_tier', 'TEXT');
   db.exec(`
     CREATE TABLE IF NOT EXISTS review_loops (
       id TEXT PRIMARY KEY,

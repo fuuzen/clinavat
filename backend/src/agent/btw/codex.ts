@@ -29,6 +29,7 @@ export interface CodexBtwAskOptions {
   root: string;
   model?: string;
   effort?: string;
+  serviceTier?: string | null;
   question: string;
   snapshot: string;
   signal: AbortSignal;
@@ -125,7 +126,7 @@ export class CodexBtwRouter {
   }
 
   async ask(options: CodexBtwAskOptions): Promise<string> {
-    const { rpc, mainThreadId, root, model, effort, question, snapshot, signal, onDelta, onActivityChanged } = options;
+    const { rpc, mainThreadId, root, model, effort, serviceTier, question, snapshot, signal, onDelta, onActivityChanged } = options;
     if (signal.aborted) throw new DOMException('旁路提问已取消', 'AbortError');
 
     const sharedThread = {
@@ -136,6 +137,7 @@ export class CodexBtwRouter {
       developerInstructions: BTW_SYSTEM_PROMPT,
       ephemeral: true,
       ...(model ? { model } : {}),
+      ...(serviceTier ? { serviceTier } : {}),
       config: {
         ...BTW_THREAD_CONFIG,
         ...(effort ? { model_reasoning_effort: effort } : {}),
@@ -292,6 +294,7 @@ export async function runCodexBtw(input: BtwEngineInput): Promise<string> {
       root: cwd,
       model: context.session.model ?? undefined,
       effort: context.session.reasoning_effort ?? undefined,
+      serviceTier: context.session.service_tier,
       question,
       snapshot,
       signal,

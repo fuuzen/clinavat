@@ -14,12 +14,16 @@ export interface AgentModel {
   description?: string;
   reasoningEfforts: { value: string; label: string }[];
   defaultReasoningEffort?: string;
+  /** Codex's speed tiers, such as Fast; "default", standard speed, is accepted for every model. */
+  serviceTiers?: { id: string; name: string; description?: string }[];
+  defaultServiceTier?: string | null;
   isDefault?: boolean;
 }
 
 export interface AgentSelection {
   model?: string | null;
   reasoningEffort?: string | null;
+  serviceTier?: string | null;
 }
 
 /** The catalog depends only on the account and the slot's CLI, never on a project. */
@@ -61,6 +65,12 @@ export class SlotModelCatalogs {
 const effortLabels: Record<string, string> = { xhigh: 'Extra High' };
 const effortOption = (value: string) => ({ value, label: effortLabels[value] || value.charAt(0).toUpperCase() + value.slice(1) });
 
+function codexServiceTiers(tiers: unknown): AgentModel['serviceTiers'] {
+  if (!Array.isArray(tiers)) return [];
+  return tiers.filter(tier => typeof tier?.id === 'string' && tier.id && typeof tier.name === 'string')
+    .map(tier => ({ id: tier.id, name: tier.name, ...(typeof tier.description === 'string' && tier.description ? { description: tier.description } : {}) }));
+}
+
 // Runs in the slot's home, so no project is mounted into the slot machine just to read the catalog.
 const probeScope = (context: ProbeContext): ExecutionScope => ({ userId: context.user.id, slotId: context.slot.id, paths: [context.runtime_home] });
 
@@ -96,6 +106,8 @@ async function codexModels(config: AgentConfig, context: ProbeContext): Promise<
             ? model.supportedReasoningEfforts.filter((item: any) => typeof item.reasoningEffort === 'string')
               .map((item: any) => effortOption(item.reasoningEffort)) : [],
           ...(typeof model.defaultReasoningEffort === 'string' ? { defaultReasoningEffort: model.defaultReasoningEffort } : {}),
+          serviceTiers: codexServiceTiers(model.serviceTiers),
+          defaultServiceTier: typeof model.defaultServiceTier === 'string' && model.defaultServiceTier ? model.defaultServiceTier : null,
           isDefault: model.isDefault === true,
         });
       }
@@ -105,6 +117,7 @@ async function codexModels(config: AgentConfig, context: ProbeContext): Promise<
     const settings = await rpc.request('config/read', { includeLayers: false }, 15000);
     const configuredModel = typeof settings?.config?.model === 'string' ? settings.config.model : undefined;
     const configuredEffort = typeof settings?.config?.model_reasoning_effort === 'string' ? settings.config.model_reasoning_effort : undefined;
+    const configuredTier = typeof settings?.config?.service_tier === 'string' && settings.config.service_tier ? settings.config.service_tier : undefined;
     const defaultId = configuredModel || models.find(model => model.isDefault)?.id;
     if (configuredModel && !models.some(model => model.id === configuredModel)) {
       models.unshift({ id: configuredModel, name: configuredModel, description: 'CLI 配置的默认模型，未提供思考强度能力信息', reasoningEfforts: [], isDefault: true });
@@ -114,6 +127,9 @@ async function codexModels(config: AgentConfig, context: ProbeContext): Promise<
       isDefault: model.id === defaultId,
       ...(model.id === defaultId && configuredEffort && model.reasoningEfforts.some(option => option.value === configuredEffort)
         ? { defaultReasoningEffort: configuredEffort } : {}),
+      // The CLI's configured tier applies to whichever model a thread runs.
+      ...(configuredTier && (configuredTier === 'default' || model.serviceTiers?.some(tier => tier.id === configuredTier))
+        ? { defaultServiceTier: configuredTier } : {}),
     }));
   } finally {
     rpc.close();
@@ -249,7 +265,7 @@ export function refreshModelCatalog(config: AgentConfig, context: CatalogContext
   return probeModels(config, context);
 }
 
-export interface AgentPreference { model: string | null; reasoningEffort: string | null }
+export interface AgentPreference { model: string | null; reasoningEffort: string | null; serviceTier: string | null }
 
 const superAntigravityModels = ['gemini-4-carbon', 'gemini-4-neon', 'gemini-3.8-flash', 'claude-sonnet-5-5', 'claude-sonnet-4-6'];
 
@@ -266,10 +282,13 @@ export function superAntigravityModel(defaultModel: string, available: string[])
  */
 export async function resolveAgentSelection(config: AgentConfig, context: CatalogContext, selection: AgentSelection,
   preference?: AgentPreference, runtime = false): Promise<AgentPreference> {
-  const chosen = { model: selection.model ?? null, reasoningEffort: selection.reasoningEffort ?? null };
+  const chosen = { model: selection.model ?? null, reasoningEffort: selection.reasoningEffort ?? null, serviceTier: selection.serviceTier ?? null };
   const superAgent = runtime && orchestrationModeOf(context.session) === 'super';
   const antigravity = context.session.engine === 'antigravity';
-  if (!chosen.model && !chosen.reasoningEffort && !preference?.model && !preference?.reasoningEffort && (!superAgent || antigravity)) return chosen;
+  const codex = context.session.engine === 'codex';
+  if (chosen.serviceTier && !codex) throw new HttpError(400, '速度档位仅适用于 Codex');
+  if (!chosen.model && !chosen.reasoningEffort && !chosen.serviceTier && !preference?.model && !preference?.reasoningEffort
+    && !(codex && preference?.serviceTier) && (!superAgent || antigravity)) return chosen;
   let models: AgentModel[];
   try { models = await loadAgentModels(config, context); }
   catch (error) {
@@ -277,7 +296,8 @@ export async function resolveAgentSelection(config: AgentConfig, context: Catalo
     throw new HttpError(502, error instanceof Error ? error.message : '模型目录读取失败');
   }
   const find = (id: string | null) => id ? models.find(item => item.id === id) : models.find(item => item.isDefault);
-  if ((chosen.model || chosen.reasoningEffort && !antigravity) && !find(chosen.model)) {
+  const namedTier = chosen.serviceTier && chosen.serviceTier !== 'default';
+  if ((chosen.model || chosen.reasoningEffort && !antigravity || namedTier) && !find(chosen.model)) {
     throw new HttpError(400, '当前 CLI 不支持所选模型，请重新选择');
   }
   const model = chosen.model ?? (preference?.model && find(preference.model) ? preference.model : null);
@@ -289,7 +309,11 @@ export async function resolveAgentSelection(config: AgentConfig, context: Catalo
   const reasoningEffort = chosen.reasoningEffort
     ?? (superAgent && !antigravity && supports('medium') ? 'medium'
       : preference?.reasoningEffort && supports(preference.reasoningEffort) ? preference.reasoningEffort : null);
-  return { model, reasoningEffort };
+  const offersTier = (tier: string) => tier === 'default' || !!find(model)?.serviceTiers?.some(item => item.id === tier);
+  if (chosen.serviceTier && !offersTier(chosen.serviceTier)) throw new HttpError(400, '所选模型不支持该速度档位，请重新选择');
+  const serviceTier = chosen.serviceTier
+    ?? (codex && preference?.serviceTier && offersTier(preference.serviceTier) ? preference.serviceTier : null);
+  return { model, reasoningEffort, serviceTier };
 }
 
 export async function validateAgentSelection(config: AgentConfig, context: CatalogContext, selection: AgentSelection): Promise<void> {

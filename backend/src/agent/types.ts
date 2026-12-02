@@ -131,6 +131,7 @@ export interface AgentContext {
     model_is_explicit?: boolean;
     reasoning_effort?: string | null;
     reasoning_effort_is_explicit?: boolean;
+    service_tier?: string | null;
     permission_mode?: string | null;
     agent_mode?: string | null;
     role_preset?: string | null;

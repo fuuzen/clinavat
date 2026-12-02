@@ -198,7 +198,7 @@ export async function createChild(context: Context, user: User, master: Session,
   const title = `${input.name} · ${input.prompt.replace(/\s+/g, ' ').slice(0, 60)}`;
   const base = {
     projectId: placement.project.id, engine: input.engine, title, orchestration: false,
-    model: input.model ?? null, reasoningEffort: input.effort ?? null,
+    model: input.model ?? null, reasoningEffort: input.effort ?? null, serviceTier: input.serviceTier ?? null,
     permissionMode: childPermissionMode(master, input.engine), agentMode: 'normal' as const, rolePreset: 'default' as const,
   };
   const childMeta: ChildAgent = {
@@ -212,6 +212,7 @@ export interface ChildReconfigureInput {
   slot?: string;
   model?: string;
   effort?: string;
+  serviceTier?: string | null;
   mode: 'queue' | 'steer' | 'interrupt';
 }
 
@@ -220,6 +221,7 @@ interface ValidatedReconfigure {
   nextSlotMode: 'auto' | 'manual';
   nextModel: string | null;
   nextEffort: string | null;
+  nextServiceTier: string | null;
 }
 
 function isPinnedByOther(context: Context, userId: string, current: Session, pinnedSlotId: string): boolean {
@@ -243,17 +245,18 @@ async function validateReconfigure(
   const wantsSlot = input.slot !== undefined && !wantsAuto;
   const nextSlotMode = wantsAuto ? 'auto' as const : wantsSlot ? 'manual' as const : current.slot_mode;
   let nextModel = input.model !== undefined ? input.model : current.model;
-  let nextEffort = input.effort !== undefined ? input.effort
-    : (input.model !== undefined && input.model !== current.model ? null : current.reasoning_effort);
+  const modelSwitched = input.model !== undefined && input.model !== current.model;
+  let nextEffort = input.effort !== undefined ? input.effort : modelSwitched ? null : current.reasoning_effort;
+  let nextServiceTier = input.serviceTier !== undefined ? input.serviceTier : modelSwitched ? null : current.service_tier;
 
   if (nextSlotMode === 'auto') {
     assertAutomaticSlot(current.engine);
     const targetSlot = await context.slots.select(
       { userId: user.id, engine: current.engine, model: nextModel, preferredSlotId: wantsAuto ? undefined : current.slot_id },
       candidate => validateAgentSelection(context.config, { user, slot: candidate, session: { engine: current.engine } },
-        { model: nextModel, reasoningEffort: nextEffort }),
+        { model: nextModel, reasoningEffort: nextEffort, serviceTier: nextServiceTier }),
     );
-    return { targetSlot, nextSlotMode, nextModel, nextEffort };
+    return { targetSlot, nextSlotMode, nextModel, nextEffort, nextServiceTier };
   }
 
   if (wantsSlot && !selectedSlotId.safeParse(input.slot).success) throw new HttpError(400, '槽位 ID 格式无效');
@@ -275,21 +278,22 @@ async function validateReconfigure(
   if (!deferUncachedProbe) {
     try {
       await validateAgentSelection(context.config, { user, slot: targetSlot, session: { engine: current.engine } },
-        { model: nextModel, reasoningEffort: nextEffort });
+        { model: nextModel, reasoningEffort: nextEffort, serviceTier: nextServiceTier });
     } catch (error) {
-      // When switching slots without explicitly naming model/effort, fall back to the new slot's default if the previous model is unavailable.
+      // When switching slots without explicitly naming model/effort/tier, fall back to the new slot's default if the previous model is unavailable.
       if (wantsSlot && targetSlot.id !== current.slot_id && input.model === undefined && input.effort === undefined
-        && error instanceof HttpError && error.statusCode === 400) {
+        && input.serviceTier === undefined && error instanceof HttpError && error.statusCode === 400) {
         nextModel = null;
         nextEffort = null;
+        nextServiceTier = null;
         await validateAgentSelection(context.config, { user, slot: targetSlot, session: { engine: current.engine } },
-          { model: null, reasoningEffort: null });
+          { model: null, reasoningEffort: null, serviceTier: null });
       } else {
         throw error;
       }
     }
   }
-  return { targetSlot, nextSlotMode, nextModel, nextEffort };
+  return { targetSlot, nextSlotMode, nextModel, nextEffort, nextServiceTier };
 }
 
 /** Safely validates and applies optional slot/model/effort changes on a child before sending a continuation message. */
@@ -306,7 +310,8 @@ export async function reconfigureChild(
     || (wantsSlot && (child.slot_mode !== 'manual' || child.slot_id !== input.slot));
   const modelChanging = input.model !== undefined && input.model !== child.model;
   const effortChanging = input.effort !== undefined && input.effort !== child.reasoning_effort;
-  if (!slotChanging && !modelChanging && !effortChanging) return { child, notes: [] };
+  const tierChanging = input.serviceTier !== undefined && input.serviceTier !== child.service_tier;
+  if (!slotChanging && !modelChanging && !effortChanging && !tierChanging) return { child, notes: [] };
 
   const runtime = context.agents.view(child.id);
   const activelyRunning = tasks.running(child.id).length > 0 || runtime.turnActive || !!runtime.switching || !!runtime.settling
@@ -333,11 +338,11 @@ export async function reconfigureChild(
       || context.config.credentials.isSessionBusy(current.id)) {
       throw new HttpError(409, '子智能体仍在运行或回收状态，请等待结束或先停止后再切换槽位/模型');
     }
-    const { targetSlot, nextSlotMode, nextModel, nextEffort } = await validateReconfigure(context, user, current, input, false);
+    const { targetSlot, nextSlotMode, nextModel, nextEffort, nextServiceTier } = await validateReconfigure(context, user, current, input, false);
 
     context.store.run(
-      "UPDATE sessions SET slot_id=?,slot_mode=?,model=?,reasoning_effort=?,updated_at=datetime('now') WHERE id=?",
-      targetSlot.id, nextSlotMode, nextModel, nextEffort, current.id,
+      "UPDATE sessions SET slot_id=?,slot_mode=?,model=?,reasoning_effort=?,service_tier=?,updated_at=datetime('now') WHERE id=?",
+      targetSlot.id, nextSlotMode, nextModel, nextEffort, nextServiceTier, current.id,
     );
     const updated = sessionFor(context, current.id, user.id);
     context.events.emit(user.id, { type: 'session', sessionId: current.id, payload: updated });
@@ -347,6 +352,7 @@ export async function reconfigureChild(
     }
     if (updated.model !== current.model) changes.push(`model=${updated.model ?? 'default'}`);
     if (updated.reasoning_effort !== current.reasoning_effort) changes.push(`effort=${updated.reasoning_effort ?? 'default'}`);
+    if (updated.service_tier !== current.service_tier) changes.push(`serviceTier=${updated.service_tier ?? 'model default'}`);
     return { child: updated, notes: changes.length ? [`Updated child runtime settings before continuing: ${changes.join(', ')}.`] : [] };
   });
 }
