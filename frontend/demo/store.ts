@@ -48,9 +48,9 @@ export const db: DemoState = {
   userQuestions: { mode: null, timeoutMs: null },
   usageSettings: { refreshIntervalMs: 12 * 3_600_000, staleAfterMs: 12 * 3_600_000 },
   agentDefaults: {
-    claude: { model: null, reasoningEffort: null, permissionMode: null },
-    codex: { model: null, reasoningEffort: null, permissionMode: null },
-    antigravity: { model: null, reasoningEffort: null, permissionMode: null },
+    claude: { model: null, reasoningEffort: null, serviceTier: null, permissionMode: null },
+    codex: { model: null, reasoningEffort: null, serviceTier: null, permissionMode: null },
+    antigravity: { model: null, reasoningEffort: null, serviceTier: null, permissionMode: null },
   },
   ...createFixtures(),
 };

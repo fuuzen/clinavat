@@ -97,6 +97,7 @@ export default function Chat(props: Props) {
   const [selection, setSelection] = useState<AgentSelection>({
     model: session?.model || null,
     reasoningEffort: session?.reasoning_effort || null,
+    serviceTier: session?.service_tier || null,
   });
   const [stickToBottom, setStickToBottom] = useState(true);
   const [inspectedTask, setInspectedTask] = useState<RuntimeTask | null>(null);
@@ -188,8 +189,9 @@ export default function Chat(props: Props) {
     setSelection({
       model: session?.model || null,
       reasoningEffort: session?.reasoning_effort || null,
+      serviceTier: session?.service_tier || null,
     });
-  }, [session?.id, project?.id, currentEngine, session?.model, session?.reasoning_effort, selectionAccountKey]);
+  }, [session?.id, project?.id, currentEngine, session?.model, session?.reasoning_effort, session?.service_tier, selectionAccountKey]);
   useLayoutEffect(() => {
     if (stickToBottomRef.current) scrollToBottomInstant();
   }, [

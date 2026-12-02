@@ -49,6 +49,8 @@ export interface Session {
   updated_at: string;
   model?: string | null;
   reasoning_effort?: string | null;
+  /** Codex's speed tier: null follows the defaults, "default" pins the standard speed. */
+  service_tier?: string | null;
   permission_mode?: PermissionMode;
   agent_mode?: AgentMode;
   role_preset?: RolePreset;
@@ -103,6 +105,15 @@ export type PermissionMode = "manual" | "accept-edits" | "auto" | "full-access" 
 export interface AgentSelection {
   model: string | null;
   reasoningEffort: string | null;
+  /** Only Codex takes one: null follows the defaults, "default" pins the standard speed, anything else a model's tier ID. */
+  serviceTier?: string | null;
+}
+
+/** A faster tier a Codex model offers, such as Fast. */
+export interface AgentModelServiceTier {
+  id: string;
+  name: string;
+  description?: string;
 }
 
 export interface AgentModel {
@@ -111,13 +122,16 @@ export interface AgentModel {
   description?: string;
   reasoningEfforts: { value: string; label: string }[];
   defaultReasoningEffort?: string;
+  serviceTiers?: AgentModelServiceTier[];
+  defaultServiceTier?: string | null;
   isDefault?: boolean;
 }
 
-/** A user's own model and reasoning effort for conversations that leave them to the default. */
+/** A user's own model, reasoning effort and speed tier for conversations that leave them to the default. */
 export interface AgentPreference {
   model: string | null;
   reasoningEffort: string | null;
+  serviceTier?: string | null;
   /** What the user's new conversations start with; null follows the site's default. */
   permissionMode: PermissionMode | null;
 }

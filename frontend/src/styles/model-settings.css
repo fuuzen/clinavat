@@ -11,6 +11,23 @@
   background: color-mix(in srgb, var(--accent) 13%, transparent);
   color: var(--accent);
 }
+.model-trigger-tier {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.45;
+  background: var(--hover);
+  color: var(--text-secondary);
+}
+.model-trigger-tier-fast {
+  background: color-mix(in srgb, var(--warning) 15%, transparent);
+  color: var(--warning);
+}
 .settings-trigger.model-trigger > svg:last-child {
   margin-left: 0;
 }
@@ -125,6 +142,60 @@
   color: var(--muted);
   font-size: 11px;
 }
+.service-tier-control {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.service-tier-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+}
+.service-tier-heading > span:last-child {
+  color: var(--accent);
+}
+.service-tier-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--hover);
+}
+.service-tier-option {
+  flex: 1 1 0;
+  min-width: max-content;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.service-tier-option:hover:not(:disabled) {
+  color: var(--text);
+}
+.service-tier-option[aria-checked="true"] {
+  background: var(--surface);
+  box-shadow: 0 1px 3px var(--shadow);
+  color: var(--text);
+  font-weight: 500;
+}
+.service-tier-option-unknown {
+  color: var(--warning);
+}
+.service-tier-option:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.service-tier-option:disabled {
+  opacity: 0.5;
+}
 .model-settings-note {
   padding-top: 10px;
   color: var(--text-secondary);
@@ -137,7 +208,8 @@
     gap: 4px;
     padding-inline: 5px;
   }
-  .model-trigger-effort {
+  .model-trigger-effort,
+  .model-trigger-tier {
     padding: 1px 6px;
     font-size: 10.5px;
   }

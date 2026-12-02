@@ -13,6 +13,7 @@ interface SessionInput {
   slotMode?: SlotMode;
   model?: string | null;
   reasoningEffort?: string | null;
+  serviceTier?: string | null;
   permissionMode?: Session["permission_mode"];
   agentMode?: Session["agent_mode"];
   rolePreset?: Session["role_preset"];
@@ -83,7 +84,7 @@ export const sessionHandlers = [
     const session: Session = {
       id: crypto.randomUUID(), project_id: input.projectId!, engine, slot_mode: slotMode, slot_id: slot.id,
       title: input.title || "新对话", status: "idle", updated_at: timestamp(), model: input.model ?? null,
-      reasoning_effort: input.reasoningEffort ?? null, permission_mode: input.permissionMode ?? db.agentDefaults[engine].permissionMode ?? "auto",
+      reasoning_effort: input.reasoningEffort ?? null, service_tier: input.serviceTier ?? null, permission_mode: input.permissionMode ?? db.agentDefaults[engine].permissionMode ?? "auto",
       agent_mode: input.agentMode ?? "normal", role_preset: input.rolePreset ?? "default",
       orchestration: orchestrationMode !== "off" ? 1 : 0,
       orchestration_mode: orchestrationMode,
@@ -113,7 +114,7 @@ export const sessionHandlers = [
       orchestration: nextOrchMode === undefined ? undefined : nextOrchMode !== "off" ? 1 : 0,
       orchestration_mode: nextOrchMode,
       agent_profiles: input.agentProfiles === undefined ? undefined : input.agentProfiles ? JSON.stringify(input.agentProfiles) : null,
-      ...(changedSlot ? { model: null, reasoning_effort: null } : {}),
+      ...(changedSlot ? { model: null, reasoning_effort: null, service_tier: null } : {}),
     }).filter(([, value]) => value !== undefined)));
     emit({ type: "session", sessionId: id, payload: asPayload(session!) });
     return HttpResponse.json(session);
@@ -239,6 +240,7 @@ export const sessionHandlers = [
       slot_id: slot.id,
       model: input.model === undefined ? session.model : input.model,
       reasoning_effort: input.reasoningEffort === undefined ? session.reasoning_effort : input.reasoningEffort,
+      service_tier: input.serviceTier === undefined ? session.service_tier : input.serviceTier,
       permission_mode: input.permissionMode ?? session.permission_mode,
       agent_mode: input.agentMode ?? session.agent_mode, role_preset: input.rolePreset ?? session.role_preset,
     });

@@ -30,6 +30,11 @@ const efforts = [
   { value: "high", label: "High" },
 ];
 
+const codexTiers = [
+  { id: "priority", name: "Fast", description: "2x speed, increased usage" },
+  { id: "ultra", name: "Ultra Fast", description: "Fastest responses, highest usage" },
+];
+
 const models: Record<string, AgentModel[]> = {
   claude: [
     { id: "claude-opus-5-5", name: "Opus 5.5", description: "复杂任务与长链路推理", reasoningEfforts: efforts, defaultReasoningEffort: "high", isDefault: true },
@@ -37,7 +42,7 @@ const models: Record<string, AgentModel[]> = {
     { id: "claude-haiku-5-5", name: "Haiku 5.5", description: "轻量快速", reasoningEfforts: [] },
   ],
   codex: [
-    { id: "gpt-5-codex", name: "GPT-5 Codex", description: "面向编码优化", reasoningEfforts: efforts, defaultReasoningEffort: "medium", isDefault: true },
+    { id: "gpt-5-codex", name: "GPT-5 Codex", description: "面向编码优化", reasoningEfforts: efforts, defaultReasoningEffort: "medium", serviceTiers: codexTiers, isDefault: true },
   ],
 };
 

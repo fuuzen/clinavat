@@ -59,7 +59,7 @@ export function createOrchestrationFixtures({ ago, ids }: DemoFixtureContext): {
     },
     {
       id: "profile-verifier", name: "verifier", engine: "codex", slot_id: ids.codexSlot,
-      model: "gpt-5-codex", reasoning_effort: "high", access: "read",
+      model: "gpt-5-codex", reasoning_effort: "high", service_tier: "priority", access: "read",
       instructions: "独立审阅改动、排查并发与异常回归，给出验收结论。",
     },
   ];

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, ChevronRight, LoaderCircle, RotateCw } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, LoaderCircle, RotateCw, Zap } from "lucide-react";
 import { api, errorText, post } from "../../api";
 import type { AgentModel, AgentPreference, AgentSelection, ModelCatalog } from "../../types";
 import SettingsMenu from "./SettingsMenu";
 import ReasoningEffortControl, { effortName } from "./ReasoningEffortControl";
-import { engineLabel, type AgentEngine } from "../../engines";
+import ServiceTierControl, { serviceTierName, serviceTierSupported, standardServiceTier } from "./ServiceTierControl";
+import { engineLabel, engineProfiles, type AgentEngine } from "../../engines";
 
 interface Props {
   openRequest?: number;
@@ -102,22 +103,42 @@ export default function ModelPicker(props: Props) {
   const unknownModel = props.value.model && !models.some(
     (model) => model.id === props.value.model,
   );
+  const tiers = selected?.serviceTiers || [];
+  const serviceTier = props.value.serviceTier ?? null;
+  const personalTier = props.preference?.serviceTier;
+  const defaultTier = personalTier && serviceTierSupported(personalTier, tiers) ? personalTier : selected?.defaultServiceTier ?? null;
+  const effectiveTier = serviceTier ?? defaultTier;
+  const tierShown = engineProfiles[props.engine].serviceTier && (tiers.length > 0 || serviceTier !== null);
+  // The trigger marks a faster tier, or any tier the conversation picked itself.
+  const tierBadge = tierShown && (serviceTier !== null || (!!effectiveTier && effectiveTier !== standardServiceTier));
+  const tierLabel = serviceTierName(effectiveTier, tiers);
+  // A different model drops a faster tier it does not offer.
+  const selectModel = (model: string | null, target?: AgentModel) => props.onChange({
+    model, reasoningEffort: null,
+    serviceTier: serviceTierSupported(serviceTier, target?.serviceTiers) ? serviceTier : null,
+  });
   return (
     <div className="agent-settings">
       <SettingsMenu
         openRequest={props.openRequest}
         key={`${props.projectId}:${props.slotId}:${props.engine}`}
-        label="模型与思考强度"
+        label={tierShown ? "模型、思考强度与速度" : "模型与思考强度"}
         role="dialog"
         align="end"
         contentClassName="model-settings-popover"
-        title={`${engineName} · ${modelName} · ${currentEffort}${error ? " · 模型列表加载失败" : ""}`}
+        title={`${engineName} · ${modelName} · ${currentEffort}${tierShown ? ` · 速度 ${tierLabel}` : ""}${error ? " · 模型列表加载失败" : ""}`}
         className={`model-trigger${error ? " settings-trigger-error" : ""}`}
         disabled={props.disabled}
         trigger={(
           <>
             <span className="settings-trigger-label">{modelName}</span>
             {(efforts.length > 0 || props.value.reasoningEffort) && <span className="model-trigger-effort">{currentEffort}</span>}
+            {tierBadge && (
+              <span className={`model-trigger-tier${effectiveTier && effectiveTier !== standardServiceTier ? " model-trigger-tier-fast" : ""}`}>
+                {effectiveTier && effectiveTier !== standardServiceTier && <Zap size={10} aria-hidden="true" />}
+                {tierLabel}
+              </span>
+            )}
             {loading || refreshing ? <LoaderCircle size={12} className="spin" aria-label="正在加载模型" /> : <ChevronDown size={12} aria-hidden="true" />}
           </>
         )}
@@ -168,7 +189,7 @@ export default function ModelPicker(props: Props) {
                           selected={props.value.model ? props.value.model === model.id : model === fallback}
                           onSelect={() => {
                             // Picking the default model follows the default rather than pinning it.
-                            props.onChange({ model: model === fallback ? null : model.id, reasoningEffort: null });
+                            selectModel(model === fallback ? null : model.id, model);
                             close();
                           }}
                         />
@@ -178,7 +199,7 @@ export default function ModelPicker(props: Props) {
                           name="使用默认模型"
                           selected={false}
                           onSelect={() => {
-                            props.onChange({ model: null, reasoningEffort: null });
+                            selectModel(null, fallback);
                             close();
                           }}
                         />
@@ -200,6 +221,15 @@ export default function ModelPicker(props: Props) {
                 )}
               </SettingsMenu>
             </ReasoningEffortControl>
+            {tierShown && (
+              <ServiceTierControl
+                tiers={tiers}
+                value={serviceTier}
+                defaultTier={defaultTier}
+                loading={loading}
+                onChange={(next) => props.onChange({ ...props.value, serviceTier: next })}
+              />
+            )}
             {error && <div className="settings-menu-status settings-menu-error" role="status">模型列表加载失败，请点击模型名称后刷新模型列表。</div>}
           </>
         )}

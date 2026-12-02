@@ -15,6 +15,8 @@ export interface EngineProfile {
   goal: boolean;
   /** `/compact` summarizes the native conversation. */
   compact: boolean;
+  /** Offers speed tiers such as Fast alongside the standard speed. */
+  serviceTier: boolean;
   /** Can direct child agents as a master agent. */
   orchestration: boolean;
   /** How the account's limits can be reset: Claude's weekly reset of the 5-hour window, Codex's reset credits, or not at all. */
@@ -30,6 +32,7 @@ export const engineProfiles: Record<AgentEngine, EngineProfile> = {
     rolePresets: false,
     goal: false,
     compact: true,
+    serviceTier: false,
     orchestration: true,
     limitReset: "weekly",
   },
@@ -41,6 +44,7 @@ export const engineProfiles: Record<AgentEngine, EngineProfile> = {
     rolePresets: true,
     goal: true,
     compact: true,
+    serviceTier: true,
     orchestration: true,
     limitReset: "credits",
   },
@@ -52,6 +56,7 @@ export const engineProfiles: Record<AgentEngine, EngineProfile> = {
     rolePresets: false,
     goal: false,
     compact: false,
+    serviceTier: false,
     orchestration: true,
     limitReset: null,
   },

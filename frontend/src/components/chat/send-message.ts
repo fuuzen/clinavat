@@ -1,5 +1,6 @@
 import type { RefObject } from "react";
 import { api, errorText, post } from "../../api";
+import { engineProfiles } from "../../engines";
 import type { AccountSelection, AgentBehavior, AgentSelection, InputMode, PermissionMode, Project, Session } from "../../types";
 import { clearComposerDraft, getComposerDraftKey, moveComposerDraft, readComposerDraft } from "./composer/draftStorage";
 import type { ComposerImage } from "./composer/imageAttachments";
@@ -36,13 +37,15 @@ export function createMessageSender(options: MessageSenderOptions) {
     const submittedDraft = readComposerDraft(originDraftKey);
     // Messages for a running reply keep its live output on screen.
     if (!mode) options.clearOutput();
+    // Only engines with speed tiers take one; the others always follow their own speed.
+    const agentSelection = { ...selection, serviceTier: engineProfiles[account.engine].serviceTier ? selection.serviceTier ?? null : null };
     try {
       let target = session;
       if (!target) {
         target = await post<Session>("/sessions", {
           projectId: project.id, engine: account.engine, slotMode: account.slotMode,
           ...(account.slotMode === "manual" ? { slotId: account.slotId } : {}),
-          ...selection, permissionMode, ...behavior, title: content.trim().slice(0, 40) || "图片",
+          ...agentSelection, permissionMode, ...behavior, title: content.trim().slice(0, 40) || "图片",
         });
         moveComposerDraft(originDraftKey, getComposerDraftKey(userId, originProjectId, target.id),
           request === options.request.current ? undefined : submittedDraft);
@@ -60,7 +63,7 @@ export function createMessageSender(options: MessageSenderOptions) {
         method: "POST", body: image.blob, headers: { "Content-Type": image.blob.type },
       })).id));
       await post(`/sessions/${target.id}/messages`, {
-        content, images: imageIds, ...selection, permissionMode, ...behavior, ...(mode ? { mode } : {}),
+        content, images: imageIds, ...agentSelection, permissionMode, ...behavior, ...(mode ? { mode } : {}),
         // The backend owns the actual account in automatic mode; the view may still show the former one.
         ...(target.slot_mode === "manual" ? { slotId: account.slotId ?? target.slot_id } : {}),
       });

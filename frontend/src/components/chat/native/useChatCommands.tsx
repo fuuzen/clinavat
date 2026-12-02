@@ -4,6 +4,7 @@ import { errorText, post, statusLabel } from "../../../api";
 import type { AgentBehavior, AgentSelection, PermissionMode, Session } from "../../../types";
 import { rolePresets } from "./BehaviorPicker";
 import { effortName } from "../ReasoningEffortControl";
+import { serviceTierName } from "../ServiceTierControl";
 import { parseSlashCommand } from "../composer/commands";
 import { engineLabel, engineProfiles, type AgentEngine } from "../../../engines";
 
@@ -100,7 +101,8 @@ export function useChatCommands(props: {
     }
     if (name === "status") {
       const orchestrationLabel = props.behavior.orchestrationMode === "super" ? " · Super Agent" : props.behavior.orchestrationMode === "hybrid" ? " · 协作编排" : "";
-      props.onNotice(`${engineLabel(props.engine)} · ${statusLabel(props.session?.status || "idle")} · ${props.behavior.agentMode === "plan" ? "Plan" : "Normal"}${orchestrationLabel} · ${props.selection.model || "默认模型"} · ${props.selection.reasoningEffort ? effortName(props.selection.reasoningEffort) : "默认思考强度"} · ${props.permissionMode}${engineProfiles[props.engine].rolePresets ? ` · ${rolePresets.find((role) => role.value === props.behavior.rolePreset)?.label}` : ""}`, "success");
+      const tierLabel = engineProfiles[props.engine].serviceTier && props.selection.serviceTier ? ` · 速度 ${serviceTierName(props.selection.serviceTier)}` : "";
+      props.onNotice(`${engineLabel(props.engine)} · ${statusLabel(props.session?.status || "idle")} · ${props.behavior.agentMode === "plan" ? "Plan" : "Normal"}${orchestrationLabel} · ${props.selection.model || "默认模型"} · ${props.selection.reasoningEffort ? effortName(props.selection.reasoningEffort) : "默认思考强度"}${tierLabel} · ${props.permissionMode}${engineProfiles[props.engine].rolePresets ? ` · ${rolePresets.find((role) => role.value === props.behavior.rolePreset)?.label}` : ""}`, "success");
       return "handled";
     }
     if (name === "diff") { props.onDiff(); return "handled"; }

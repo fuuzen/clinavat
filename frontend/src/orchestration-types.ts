@@ -126,6 +126,7 @@ export interface AgentProfile {
   slot_id: string | null;
   model: string | null;
   reasoning_effort: string | null;
+  service_tier?: string | null;
   access: "read" | "write";
   instructions: string | null;
 }
