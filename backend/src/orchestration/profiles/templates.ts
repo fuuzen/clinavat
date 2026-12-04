@@ -1,4 +1,5 @@
 import type { AgentEngine } from '../../agent/engines.js';
+import type { AgentProfile } from '../../models.js';
 
 export interface BuiltInProfile {
   name: string;
@@ -8,7 +9,7 @@ export interface BuiltInProfile {
   instructions: string;
 }
 
-/** Built-in specialist profiles available to any master agent unless overridden by a user roster entry of the same name. */
+/** Built-in specialist profiles seeded into every user's roster so each user can inspect, tune or reset them. */
 export const builtInProfiles: readonly BuiltInProfile[] = [
   {
     name: 'explorer',
@@ -42,7 +43,44 @@ export const builtInProfiles: readonly BuiltInProfile[] = [
       'Return a concise, structured report: 1) Verdict (PASS / NEEDS FIX), 2) Findings grouped by severity (Blocker / High / Medium / Low) with file paths and line numbers, 3) Verification commands run and exact outcomes.',
     ].join('\n'),
   },
+  {
+    name: 'monitor',
+    access: 'read',
+    summary: '后台定时巡检与异常哨兵（默认静默，异常或完成时告警）',
+    instructions: [
+      'Role: Background monitor & stall/health sentinel (read-only).',
+      'Inspect the monitored target, probe output, logs, processes or child-agent status without modifying project files.',
+      'Compare against the previous baseline: stay silent (status="ok") when progress is healthy or unchanged after an already-reported alert; escalate (status="alert") only on concrete anomalies, stalls, failures or required decisions; emit status="done" once the monitored task reaches completion.',
+      'Keep every check concise, factual, and end with the requested <monitor_verdict> block.',
+    ].join('\n'),
+  },
 ];
+
+const builtInOrder = new Map(builtInProfiles.map((profile, index) => [profile.name, index]));
+
+export function findBuiltInProfile(name: string): BuiltInProfile | undefined {
+  return builtInProfiles.find(item => item.name === name);
+}
+
+export function isBuiltInProfileName(name: string): boolean {
+  return builtInOrder.has(name);
+}
+
+export function builtInProfileRank(name: string): number {
+  return builtInOrder.get(name) ?? builtInProfiles.length;
+}
+
+export function isBuiltInCustomized(profile: Pick<AgentProfile, 'name' | 'engine' | 'slot_id' | 'model' | 'reasoning_effort' | 'service_tier' | 'access' | 'instructions'>): boolean {
+  const template = findBuiltInProfile(profile.name);
+  if (!template) return false;
+  return profile.engine !== null
+    || profile.slot_id !== null
+    || profile.model !== null
+    || profile.reasoning_effort !== null
+    || profile.service_tier !== null
+    || profile.access !== template.access
+    || (profile.instructions !== null && profile.instructions.trim() !== template.instructions.trim());
+}
 
 export function pickBuiltInEngine(
   masterEngine: AgentEngine,
@@ -62,7 +100,7 @@ export function resolveBuiltInProfile(
   masterEngine: AgentEngine,
   availableEngines: readonly AgentEngine[],
 ) {
-  const template = builtInProfiles.find(item => item.name === name);
+  const template = findBuiltInProfile(name);
   if (!template) return undefined;
   return {
     ...template,

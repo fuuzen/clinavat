@@ -1,14 +1,15 @@
 import type { Context } from '../context.js';
-import { projectFor, sessionFor, withResourceLocks } from '../context.js';
+import { projectFor, sessionFor } from '../context.js';
 import { HttpError, type Project, type Session, type User } from '../models.js';
 import { canInspectProject, orchestrationModeOf, orchestrates } from '../agent/orchestration-tools.js';
 import type { AgentContext, AgentEvent, HubToolResult, OrchestrationHost } from '../agent/types.js';
 import { messageInput, sendSessionMessage } from '../routes/session-messages.js';
-import { setSessionArchived, stopSession } from '../routes/sessions.js';
+import { stopSession } from '../routes/sessions.js';
+import { archiveChildSession, archiveCompletedChildren, retireEphemeralChild, tryArchiveChildSession } from './archive.js';
 import { WorkBoard, type WorkItemRow } from './board.js';
 import {
   assertChildRoom, assertNewName, availableEngines, buildAgentListResult, buildOrchestratorView, childDirectory,
-  createChild, engineAvailabilitySummary, reconfigureChild, worktreeView, type Placement,
+  createChild, engineAvailabilitySummary, reconfigureChild, type Placement,
 } from './children.js';
 import { ProjectInspector } from './inspect.js';
 import { conflictHandoffPrompt, delegationPrompt, formatOrchestrationBriefing, reportBlock } from './instructions.js';
@@ -16,9 +17,11 @@ import { orchestrationConstants } from './limits.js';
 import { ProjectMemory } from './memory.js';
 import { ReportDelivery, reportSource } from './reports.js';
 import { Discussions, type DiscussionInput } from './discussions/service.js';
+import { MonitorService } from './monitors/service.js';
 import { AgentRoster } from './profiles/roster.js';
 import { refreshSlotUsage } from './slot-usage.js';
 import { planNote, ReviewLoops } from './review/loops.js';
+import type { RuntimeView } from '../agent/manager.js';
 import { AgentTasks } from './tasks.js';
 import { hubTools, isToolName, peerTools, toolInputs, type ToolName } from './tools.js';
 
@@ -32,6 +35,7 @@ export class Orchestrator implements OrchestrationHost {
   private readonly reports: ReportDelivery;
   private readonly discussions: Discussions;
   private readonly loops: ReviewLoops;
+  readonly monitors: MonitorService;
   readonly board: WorkBoard;
   readonly memory: ProjectMemory;
   readonly roster: AgentRoster;
@@ -49,14 +53,18 @@ export class Orchestrator implements OrchestrationHost {
     this.roster = new AgentRoster(context.store);
     this.discussions = new Discussions(context, this.tasks, this.reports, this, this.roster);
     this.loops = new ReviewLoops(context, this.tasks, this.reports, this.board, this.roster, this);
+    this.monitors = new MonitorService(context, this.tasks, this.reports, this.board, this.roster, this);
     this.reports.loopTurnEnded = (child, status, report, turnId) => this.loops.turnEnded(child, status, report, turnId);
   }
 
   /** A discussion the user starts from the web, hosted by the moderator conversation created for it. */
   startDiscussion(user: User, host: Session, input: DiscussionInput) { return this.discussions.start(user, host, input, 'user'); }
   stopDiscussion(user: User, id: string) { return this.discussions.stop(user, id); }
+  stopMonitor(user: User, masterId: string, monitorRef: string) { return this.monitors.stop(user, masterId, monitorRef); }
+  checkMonitorNow(user: User, masterId: string, monitorRef: string) { return this.monitors.checkNow(user, masterId, monitorRef); }
+  close(): void { this.monitors.close(); }
 
-  directs(tool: string): boolean { return ['start_agent', 'message_agent', 'merge_agent', 'discard_agent', 'start_discussion'].includes(tool); }
+  directs(tool: string): boolean { return ['start_agent', 'message_agent', 'merge_agent', 'discard_agent', 'start_discussion', 'start_monitor'].includes(tool); }
 
   toolsFor(agent: AgentContext) {
     if (!orchestrates(agent)) return agent.session.review_peer ? peerTools : [];
@@ -66,23 +74,38 @@ export class Orchestrator implements OrchestrationHost {
   briefing(agent: AgentContext): string {
     const master = this.context.store.get<Session>('SELECT * FROM sessions WHERE id=? AND user_id=?', agent.session.id, agent.user.id);
     if (!master || orchestrationModeOf(master) === 'off') return '';
+    const snapshot = this.view(master.id);
     return formatOrchestrationBriefing({
       engineSummary: engineAvailabilitySummary(this.context, master.user_id),
       limits: this.context.orchestrationSettings.view(),
       roster: this.roster.effective(master, availableEngines(this.context, master.user_id)),
       memoryLines: this.memory.briefingLines(master.project_id),
       boardLines: this.board.briefingLines(master.id),
-      children: this.view(master.id).agents.filter(child => !child.archived),
+      children: snapshot.agents.filter(child => !child.archived),
+      monitors: snapshot.monitors,
     });
   }
 
-  observe(event: AgentEvent): void { this.reports.observe(event); }
+  observe(event: AgentEvent): void {
+    this.reports.observe(event);
+    if (event.type === 'runtime') {
+      const runtime = event.payload as RuntimeView | undefined;
+      if (runtime && !runtime.turnActive && !runtime.switching && !runtime.queue.length && !runtime.tasks.length) {
+        const child = this.context.store.get<Session>('SELECT * FROM sessions WHERE id=?', event.sessionId);
+        if (child?.parent_session_id && child.agent_ephemeral === 1 && !child.archived_at && child.agent_isolation !== 'worktree') {
+          const user = this.context.store.get<User>('SELECT * FROM users WHERE id=?', child.user_id);
+          if (user) void this.retireEphemeralIfSettled(user, child.parent_session_id, child.id);
+        }
+      }
+    }
+  }
   clearInspectCache(id: string): void { this.inspector.clearSession(id); }
 
   sessionDeleted(id: string, masterId: string | null): void {
     this.clearInspectCache(id);
     this.reports.sessionDeleted(id, masterId);
     this.loops.sessionDeleted(id);
+    this.monitors.sessionDeleted(id);
   }
 
   async call(agent: AgentContext, tool: string, args: unknown, signal: AbortSignal): Promise<HubToolResult> {
@@ -114,7 +137,7 @@ export class Orchestrator implements OrchestrationHost {
   private viewDeps() {
     return {
       context: this.context, tasks: this.tasks, board: this.board, memory: this.memory,
-      reports: this.reports, discussions: this.discussions, roster: this.roster, loops: this.loops,
+      reports: this.reports, discussions: this.discussions, roster: this.roster, loops: this.loops, monitors: this.monitors,
     };
   }
 
@@ -286,12 +309,32 @@ export class Orchestrator implements OrchestrationHost {
       }
       case 'read_agent': {
         const input = toolInputs.read_agent.parse(args);
-        return json(this.tasks.read(this.child(master, input.agent, true), input.turns, input.includeTools, superAgent));
+        const target = this.child(master, input.agent, true);
+        const result = this.tasks.read(target, input.turns, input.includeTools, superAgent);
+        if (!target.archived_at && target.agent_ephemeral === 1) {
+          void this.retireEphemeralIfSettled(user, master.id, target.id);
+        }
+        return json(result);
       }
       case 'stop_agent': {
         const child = this.child(master, toolInputs.stop_agent.parse(args).agent);
         await this.stopChild(user, child);
         return json({ agent: child.agent_name, status: 'stopped' });
+      }
+      case 'start_monitor': {
+        if (planning) throw new HttpError(409, 'Plan 模式下不能启动后台定时巡检');
+        const input = toolInputs.start_monitor.parse(args);
+        const started = await this.monitors.start(user, master, input);
+        return json({
+          monitorId: started.id, name: started.name, monitorAgent: started.monitorAgent, status: started.status,
+          intervalSeconds: started.intervalSeconds, maxChecks: started.maxChecks, probeMode: started.probeMode,
+          note: 'Hub runs this monitor in the background: healthy checks stay silent and only alerts or completion arrive as <clinavat_monitor_report>.',
+        });
+      }
+      case 'stop_monitor': {
+        const { monitor } = toolInputs.stop_monitor.parse(args);
+        const stopped = await this.monitors.stop(user, master.id, monitor);
+        return json({ monitorId: stopped.id, name: stopped.name, status: stopped.status });
       }
     }
   }
@@ -303,34 +346,20 @@ export class Orchestrator implements OrchestrationHost {
     return child;
   }
 
-  private async archiveChild(user: User, masterId: string, child: Session): Promise<void> {
-    if (this.tasks.running(child.id).length || isActive(child.status)) {
-      throw new HttpError(409, `子智能体 ${child.agent_name} 仍在运行，请等待完成或先停止后再归档`);
-    }
-    if (this.tasks.pending(masterId, [child.id]).length) {
-      throw new HttpError(409, `子智能体 ${child.agent_name} 仍有未送达的汇报，请等待送达后再归档`);
-    }
-    if (child.agent_isolation === 'worktree') {
-      const worktree = worktreeView(this.context, child);
-      if (worktree && worktree.state !== 'clean') {
-        throw new HttpError(409, `子智能体 ${child.agent_name} 仍有待处理的 worktree 分支修改（${worktree.state}），请先 merge_agent 或 discard_agent`);
-      }
-    }
-    await withResourceLocks(this.context, [`session:${child.id}`], () => setSessionArchived(this.context, user.id, child.id, true));
+  private archiveDeps() {
+    return { context: this.context, tasks: this.tasks, monitors: this.monitors };
   }
 
-  private async tryArchiveChild(user: User, masterId: string, childId: string): Promise<boolean> {
-    const fresh = this.context.store.get<Session>('SELECT * FROM sessions WHERE id=? AND user_id=?', childId, user.id);
-    if (!fresh || fresh.archived_at) return false;
-    return this.archiveChild(user, masterId, fresh).then(() => true, () => false);
+  private archiveChild(user: User, masterId: string, child: Session): Promise<void> {
+    return archiveChildSession(this.archiveDeps(), user, masterId, child);
   }
 
-  /** Automatically archives an ephemeral non-worktree child shortly after its final report is delivered. */
-  private async retireEphemeralIfSettled(user: User, masterId: string, childId: string): Promise<void> {
-    const child = this.context.store.get<Session>('SELECT * FROM sessions WHERE id=? AND user_id=?', childId, user.id);
-    if (!child || child.archived_at || child.agent_ephemeral !== 1 || child.agent_isolation === 'worktree') return;
-    await new Promise<void>(resolve => setTimeout(resolve, 400).unref());
-    await this.tryArchiveChild(user, masterId, childId);
+  private tryArchiveChild(user: User, masterId: string, childId: string): Promise<boolean> {
+    return tryArchiveChildSession(this.archiveDeps(), user, masterId, childId);
+  }
+
+  private retireEphemeralIfSettled(user: User, masterId: string, childId: string): Promise<void> {
+    return retireEphemeralChild(this.archiveDeps(), user, masterId, childId);
   }
 
   private worktreeChild(child: Session): Session {
@@ -440,10 +469,18 @@ export class Orchestrator implements OrchestrationHost {
 
   view(masterId: string) { return buildOrchestratorView(this.viewDeps(), masterId); }
 
-  /** Stops the master and every child that is still working. */
+  /** Archives every settled, idle non-archived child of a master (skips running children, active monitors and dirty worktrees). */
+  async archiveCompleted(user: User, masterId: string): Promise<string[]> {
+    const archived = await archiveCompletedChildren(this.archiveDeps(), user, masterId);
+    if (archived.length) this.publish(masterId);
+    return archived;
+  }
+
+  /** Stops the master, active monitors, and every child that is still working. */
   async stopAll(userId: string, masterId: string): Promise<void> {
     const failures: string[] = [];
     const user = this.context.store.get<User>('SELECT * FROM users WHERE id=?', userId)!;
+    await this.monitors.stopAllForMaster(user, masterId);
     await stopSession(this.context, userId, masterId).catch((error: unknown) => failures.push(error instanceof Error ? error.message : String(error)));
     for (const child of this.tasks.children(masterId)) {
       if (!this.context.agents.isBusy(child.id) && !this.tasks.running(child.id).length) continue;

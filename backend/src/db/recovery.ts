@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Store } from '../database.js';
 import type { User } from '../models.js';
 import { ensureLocalHost } from '../local-host.js';
@@ -27,6 +28,21 @@ export function runStartupRecovery(store: Store): void {
     WHERE status='running'`, interruptedAt);
   store.run(`UPDATE discussions SET status='stopped',finished_at=?,detail='服务重新启动，讨论被中断' WHERE status='running'`, interruptedAt);
   store.run(`UPDATE review_loops SET status='stopped',phase='finished',finished_at=?,detail='服务重新启动，审查闭环被中断' WHERE status='running'`, interruptedAt);
+  const stoppedMonitors = store.all<{ master_session_id: string; name: string }>(
+    "SELECT master_session_id,name FROM agent_monitors WHERE status='running'",
+  );
+  store.run(`UPDATE agent_monitors SET status='stopped',finished_at=?,next_check_at=NULL,detail='服务重新启动，定时巡检已停止' WHERE status='running'`, interruptedAt);
+  const byMaster = new Map<string, string[]>();
+  for (const row of stoppedMonitors) {
+    const names = byMaster.get(row.master_session_id);
+    if (names) names.push(row.name); else byMaster.set(row.master_session_id, [row.name]);
+  }
+  for (const [masterId, names] of byMaster) {
+    store.run(
+      "INSERT INTO messages(id,session_id,role,content) VALUES(?,?,'system',?)",
+      randomUUID(), masterId, `服务重新启动，以下后台定时巡检已停止：${names.join('、')}。如需继续巡检请重新启动。`,
+    );
+  }
   store.run(`UPDATE session_btw_exchanges SET status='error',error=COALESCE(error,'服务重启，旁路提问已中断'),completed_at=?
     WHERE status='running'`, interruptedAt);
   store.run("UPDATE dev_hosts SET status='DISCONNECTED' WHERE status='CONNECTED' AND kind IN ('ssh','client')");

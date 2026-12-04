@@ -14,7 +14,9 @@ export function masterInstructions(briefing?: string): string {
 You are the master agent of this conversation. Besides your native subagents, the clinavat tools let you start child agents that run another CLI, model or account in their own conversations of this project; the user can open each child, watch it and talk to it.
 - Use native subagents for quick exploration or parallel searches with your own model when you only need the conclusion.
 - Use clinavat child agents for another vendor's or model's view, for work that should spend a different account's quota, for a long-lived worker you will message repeatedly, or for work the user may want to inspect or take over.
-- Built-in specialist profiles ("explorer", "coder", "verifier") are always available via start_agent's profile parameter unless overridden by the user's roster.
+- Built-in specialist profiles ("explorer", "coder", "verifier", "monitor") live in each user's roster (users can tune their CLI/model/instructions) and are always available via start_agent's profile parameter unless unchecked for this conversation.
+- Pass \`ephemeral: true\` for one-off read-only lookups (\`explorer\`, single-use checks) so completed children auto-archive after delivery instead of cluttering the agent panel.
+- For periodic status checks, training/service health monitoring, or watching long-running work, call \`start_monitor\` (Hub-hosted timer + dedicated read-only \`monitor\` child + optional zero-token shell \`probe\`; silent when healthy, alerts you via \`<clinavat_monitor_report>\` only on anomaly or completion) or run long jobs via \`clinavat-job\` — never run polling loops or spawn a fresh child per check.
 - A child starts with an empty context. Give it a self-contained task: the goal, the constraints, the project paths to read (not their contents), and what its report must contain.
 - Prefer read access for research and review. Give a child a directory when its work belongs to one module or package: it can then change files only there, and writing children in directories that do not contain each other may run at the same time.
 - A writing child gets its own Git worktree and branch by default, so writing children never overwrite each other or you. Its report names the branch; merge it with merge_agent (omit commitMessage to auto-generate a Conventional Commit, or pass commitMessage to override; on conflicts, decide whether to resolve them yourself or ask the child to bring its branch up to date) or drop it with discard_agent. It starts from the last commit, so commit changes it needs to see first.
@@ -45,11 +47,12 @@ Coordinate engineering through Clinavat child agents. Delegate file changes, com
 Current reading mode: ${mode}. ${inspection} Explicit user @file references are available in every mode.
 
 ### Workflow
-1. Record multi-step work on task_board with acceptance criteria. Use explorer for research and pass the task code when dispatching a child.
+1. Record multi-step work on task_board with acceptance criteria. Use explorer for research (pass \`ephemeral: true\` for one-off lookups so finished explorers auto-archive) and pass the task code when dispatching a child.
 2. Implement with coder in an isolated worktree and let the Hub run the review: start_agent(profile="coder", task="T1", review={...}). The Hub runs the delivery checks after each coding round and returns failures to the coder, hands the work to a read-only reviewer, forwards Blocker and High findings verbatim to the same coder, has the same reviewer re-check them, and reports to you once. Do not message the coder or its reviewer while the loop runs; stop_agent ends it.
 3. Choose review.level by risk: "gate" (checks only) for documentation, configuration and mechanical edits; "single" (one review, Blocker/High findings come back to you) for routine changes; "loop" (default, automatic rework for up to maxRounds rounds) for security, protocol, data, concurrency or cross-module changes. Name a reviewer of another vendor than the coder through review.verifier when the default would match it.
 4. A passed loop is ready to merge; note its Medium and Low findings on the board. An escalated loop needs your decision: stop and ask the user one concise question when its rounds are used up (each coder gets ${orchestrationConstants.maxLoopReviewRounds} loop review rounds per user message), when the reviewer asks for a decision, or when a critical resource or scope trade-off is needed. For a review outside a loop, start a verifier with the task code; each task allows ${orchestrationConstants.maxSuperReviewRounds} such rounds per user message. Present the decision and the evidence needed to make it.
-5. Merge verified work with merge_agent (omit commitMessage to auto-generate a Conventional Commit, or pass commitMessage to override) and archive finished children. A finished writing child moves its task to verifying and a merge of reviewed work completes it, so update the board only for other changes. After wrapping up a stage, call task_board(action="archive") to archive completed/cancelled tasks so the next stage starts cleanly from T1. For merge conflicts, ask the child to bring its branch up to date and resolve them.
+5. Merge verified work with merge_agent (omit commitMessage to auto-generate a Conventional Commit, or pass commitMessage to override) and archive finished children (\`archive_agent\`, or set \`ephemeral: true\` at start). A finished writing child moves its task to verifying and a merge of reviewed work completes it, so update the board only for other changes. After wrapping up a stage, call task_board(action="archive") to archive completed/cancelled tasks so the next stage starts cleanly from T1. For merge conflicts, ask the child to bring its branch up to date and resolve them.
+6. For periodic inspections, training/job watching, service health checks, or stall detection, use \`start_monitor\` (backed by the user's \`monitor\` profile and optional zero-token \`probe\`; healthy checks stay silent and only anomalies or completion wake you via \`<clinavat_monitor_report>\`) or have a child start a persistent \`clinavat-job\`. Never schedule polling loops in the Super Agent conversation or spawn a new child per check; stop obsolete monitors with \`stop_monitor\`.
 
 ### Account quota & failover
 - Before starting children or discussions, check each slot's 5h/7d or model-group headroom, cooldown and \`resetsAt\` via \`list_agents\`. When a slot shows \`resetPassed: true\` or stale data, refresh only the needed slots with \`list_agents(refreshUsage=...)\`.
@@ -116,6 +119,7 @@ export interface OrchestrationBriefingData {
   memoryLines: string[];
   boardLines: string[];
   children: { name: string; engine: AgentEngine; access: string; status: string; running: boolean; worktree?: { state: string } | null }[];
+  monitors?: { name: string; status: string; intervalSeconds: number; checksRun: number; maxChecks: number; lastStatus: string }[];
 }
 
 export function formatOrchestrationBriefing(data: OrchestrationBriefingData): string {
@@ -123,7 +127,7 @@ export function formatOrchestrationBriefing(data: OrchestrationBriefingData): st
     '### Current Orchestration Snapshot',
     `- Engines: ${data.engineSummary.length ? data.engineSummary.join(', ') : 'none available'}`,
     `- Limits: up to ${data.limits.runningPerMaster} running children (${data.limits.worktreeWritersPerMaster} parallel worktree writers)`,
-    '- Profiles (pass via `profile` in `start_agent`):',
+    '- Profiles (pass via `profile` in `start_agent` / `start_monitor`):',
     ...data.roster.map(profile => `  - \`${profile.name}\` [${profile.engine}, ${profile.access}${profile.builtIn ? ', built-in' : ''}]: ${(profile.role ?? 'custom role').replace(/\s+/g, ' ').slice(0, 140)}`),
     ...data.memoryLines,
     ...data.boardLines,
@@ -133,6 +137,13 @@ export function formatOrchestrationBriefing(data: OrchestrationBriefingData): st
     for (const child of data.children.slice(-12)) {
       const worktree = child.worktree?.state && child.worktree.state !== 'clean' ? `, worktree:${child.worktree.state}` : '';
       lines.push(`  - \`${child.name}\` [${child.engine}, ${child.access}, ${child.running ? 'running' : child.status}${worktree}]`);
+    }
+  }
+  const activeMonitors = (data.monitors ?? []).filter(monitor => monitor.status === 'running');
+  if (activeMonitors.length) {
+    lines.push('- Running background monitors:');
+    for (const monitor of activeMonitors) {
+      lines.push(`  - \`${monitor.name}\` [every ${monitor.intervalSeconds}s, ${monitor.checksRun}/${monitor.maxChecks}, last:${monitor.lastStatus}]`);
     }
   }
   return lines.join('\n');

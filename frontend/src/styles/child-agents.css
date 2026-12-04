@@ -931,6 +931,60 @@ button.task-assignee:hover {
   width: 15px;
   height: 15px;
 }
+.roster-auto-icon {
+  flex: 0 0 auto;
+  color: var(--accent);
+}
+.roster-badge {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  background: var(--surface);
+}
+.roster-badge.is-custom {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+  background: var(--accent-dim);
+}
+.roster-auto-hint {
+  flex: 1 1 220px;
+  align-self: center;
+  padding: 8px 10px;
+  border: 1px dashed var(--line);
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.monitor-card-icon {
+  flex: 0 0 auto;
+  color: var(--info);
+}
+.monitor-card-name {
+  flex: 0 0 auto;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.monitor-card-summary {
+  padding: 2px 0 0 21px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.agent-report-alert {
+  color: var(--warning);
+}
+.agent-report-done {
+  color: var(--accent);
+}
 .roster-entry-meta {
   flex: 0 0 auto;
   font-size: 12px;

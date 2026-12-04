@@ -1,5 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
-import { agentEngines, engineCheck } from '../agent/engines.js';
+import { agentEngines, engineCheck, engineNullableCheck } from '../agent/engines.js';
+import { builtInProfiles } from '../orchestration/profiles/templates.js';
 import { superReadModeColumn } from './schema.js';
 
 export interface MigrationStore {
@@ -108,14 +110,47 @@ function rewriteTableSchemas(db: DatabaseSync, store: MigrationStore, updates: {
 /** Lets tables created before an engine existed record it by widening CHECK(engine IN (...)) in place. */
 function widenEngineChecks(db: DatabaseSync, store: MigrationStore): void {
   const stale = store.all<{ name: string; sql: string }>("SELECT name,sql FROM sqlite_schema WHERE type='table'").flatMap(table => {
-    const check = /CHECK\(engine IN \(([^)]*)\)\)/.exec(table.sql);
+    const check = /CHECK\((engine IS NULL OR )?engine IN \(([^)]*)\)\)/.exec(table.sql);
     if (!check) return [];
-    const known = check[1].split(',').map(value => value.trim().replace(/^'(.*)'$/, '$1'));
+    const nullable = check[1] ?? '';
+    const known = check[2].split(',').map(value => value.trim().replace(/^'(.*)'$/, '$1'));
     const missing = agentEngines.filter(engine => !known.includes(engine));
     const engines = [...known, ...missing].map(engine => `'${engine}'`).join(',');
-    return missing.length ? [{ name: table.name, sql: table.sql.replace(check[0], `CHECK(engine IN (${engines}))`) }] : [];
+    return missing.length ? [{ name: table.name, sql: table.sql.replace(check[0], `CHECK(${nullable}engine IN (${engines}))`) }] : [];
   });
   rewriteTableSchemas(db, store, stale);
+}
+
+/** Allows agent_profiles.engine to be NULL so user-editable built-in roles can follow the master's engine automatically. */
+function allowNullableAgentProfileEngine(db: DatabaseSync, store: MigrationStore): void {
+  const table = store.get<{ name: string; sql: string }>("SELECT name,sql FROM sqlite_schema WHERE type='table' AND name='agent_profiles'");
+  if (!table?.sql) return;
+  const col = store.all<{ name: string; notnull: number }>('PRAGMA table_info(agent_profiles)').find(item => item.name === 'engine');
+  if (!col || col.notnull === 0) return;
+  const nextSql = table.sql.replace(
+    /\bengine\s+TEXT\s+NOT\s+NULL\s+CHECK\s*\(\s*engine\s+IN\s*\([^)]*\)\s*\)/i,
+    `engine TEXT ${engineNullableCheck}`,
+  );
+  if (nextSql === table.sql) return;
+  rewriteTableSchemas(db, store, [{ name: 'agent_profiles', sql: nextSql }]);
+}
+
+/** Seeds built-in specialist profiles into every existing user's roster without overwriting customized entries of the same name. */
+function seedBuiltInAgentProfiles(store: MigrationStore): void {
+  const users = store.all<{ id: string }>('SELECT id FROM users');
+  if (!users.length) return;
+  store.transaction(() => {
+    for (const user of users) {
+      for (const template of builtInProfiles) {
+        // Store instructions as NULL so untouched built-in rows always inherit future template updates.
+        store.run(
+          `INSERT OR IGNORE INTO agent_profiles(id,user_id,name,engine,slot_id,model,reasoning_effort,service_tier,access,instructions)
+           VALUES(?,?,?,NULL,NULL,NULL,NULL,NULL,?,NULL)`,
+          randomUUID(), user.id, template.name, template.access,
+        );
+      }
+    }
+  });
 }
 
 /** Widens dev_hosts.kind CHECK constraint in place to include 'client' on pre-existing databases. */
@@ -281,8 +316,40 @@ export function runMigrations(db: DatabaseSync, store: MigrationStore): void {
     );
     CREATE INDEX IF NOT EXISTS project_jobs_running ON project_jobs(status, project_id);
   `);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS agent_monitors (
+      id TEXT PRIMARY KEY,
+      master_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      monitor_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+      name TEXT NOT NULL,
+      goal TEXT NOT NULL,
+      probe TEXT,
+      probe_mode TEXT NOT NULL DEFAULT 'always' CHECK(probe_mode IN ('always','on_failure','on_change')),
+      interval_seconds INTEGER NOT NULL,
+      max_checks INTEGER NOT NULL,
+      checks_run INTEGER NOT NULL DEFAULT 0,
+      ai_checks_run INTEGER NOT NULL DEFAULT 0,
+      alert_count INTEGER NOT NULL DEFAULT 0,
+      stop_on_alert INTEGER NOT NULL DEFAULT 0 CHECK(stop_on_alert IN (0,1)),
+      directory TEXT,
+      profile_spec TEXT,
+      status TEXT NOT NULL DEFAULT 'running' CHECK(status IN ('running','completed','stopped','error')),
+      last_status TEXT NOT NULL DEFAULT 'pending' CHECK(last_status IN ('pending','ok','alert','done','error')),
+      last_summary TEXT,
+      last_probe_hash TEXT,
+      last_alert_summary TEXT,
+      detail TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      last_checked_at TEXT,
+      next_check_at TEXT,
+      finished_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS agent_monitors_master ON agent_monitors(master_session_id,created_at);
+  `);
   migrateSlotQuotaLimits(db, store);
   widenEngineChecks(db, store);
+  allowNullableAgentProfileEngine(db, store);
+  seedBuiltInAgentProfiles(store);
   widenDevHostKindCheck(db, store);
   widenNativeInspectToolsCheck(db, store);
 }

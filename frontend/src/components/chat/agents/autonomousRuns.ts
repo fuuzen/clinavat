@@ -24,10 +24,10 @@ export const noticeLabels: Record<CycleNotice, string> = {
 };
 
 // The tool name arrives as start_agent, clinavat.start_agent or mcp__clinavat__start_agent, depending on the engine.
-const directingTool = /(?:^|[._:])(start_agent|message_agent|start_discussion)$/;
+const directingTool = /(?:^|[._:])(start_agent|message_agent|start_discussion|start_monitor)$/;
 const askingTool = /(?:^|[._:])(ask_question|AskUserQuestion)$/i;
 const askingPhrase = /需要你(?:确认|拍板|决定|选择)|请你?(?:确认|拍板|决定|选择)|待你确认|请决定/;
-const failedStatuses = new Set(["error", "interrupted"]);
+const failedStatuses = new Set(["error", "interrupted", "alert"]);
 
 function endsWithQuestion(text: string) {
   const lines = text.replace(/```[\s\S]*?```/g, "").split("\n").map((line) => line.trim()).filter(Boolean);

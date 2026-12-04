@@ -45,6 +45,16 @@ export function useSessionAgents(sessionId: string | undefined, enabled: boolean
     discard: (childId: string) => act(async () => setView(await post<AgentPanelView>(`/sessions/${sessionId}/agents/${childId}/discard`, {}))),
     handoff: (childId: string) => act(() => post(`/sessions/${sessionId}/agents/${childId}/handoff`, {})),
     archiveChild: (childId: string) => act(() => post(`/sessions/${childId}/archive`, {})),
+    archiveCompleted: () => act(async () => {
+      const result = await post<{ archived: string[]; view: AgentPanelView }>(`/sessions/${sessionId}/agents/archive-completed`, {});
+      setView(result.view);
+      if (result.archived.length) onNotice(`已归档 ${result.archived.length} 个已完成的子智能体`);
+    }),
     stopDiscussion: (discussionId: string) => act(() => post(`/discussions/${discussionId}/stop`, {})),
+    stopMonitor: (monitorId: string) => act(async () => setView(await post<AgentPanelView>(`/sessions/${sessionId}/monitors/${monitorId}/stop`, {}))),
+    checkMonitor: (monitorId: string) => act(async () => {
+      const result = await post<{ triggered: boolean; view: AgentPanelView }>(`/sessions/${sessionId}/monitors/${monitorId}/check`, {});
+      setView(result.view);
+    }),
   };
 }

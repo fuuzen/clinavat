@@ -47,6 +47,28 @@ export function sessionAgentRoutes(app: FastifyInstance, context: Context, orche
     await orchestrator.stopAll(request.user.id, id);
     return { ok: true };
   });
+  app.post('/api/sessions/:id/agents/archive-completed', async request => {
+    const { id } = identifier.parse(request.params);
+    sessionFor(context, id, request.user.id);
+    z.object({}).strict().parse(request.body ?? {});
+    const archived = await orchestrator.archiveCompleted(request.user, id);
+    return { archived, view: orchestrator.view(id) };
+  });
+  const monitorParam = z.object({ id: z.uuid(), monitorId: z.string().trim().min(1).max(64) });
+  app.post('/api/sessions/:id/monitors/:monitorId/stop', async request => {
+    const { id, monitorId } = monitorParam.parse(request.params);
+    sessionFor(context, id, request.user.id);
+    z.object({}).strict().parse(request.body ?? {});
+    await orchestrator.stopMonitor(request.user, id, monitorId);
+    return orchestrator.view(id);
+  });
+  app.post('/api/sessions/:id/monitors/:monitorId/check', async request => {
+    const { id, monitorId } = monitorParam.parse(request.params);
+    sessionFor(context, id, request.user.id);
+    z.object({}).strict().parse(request.body ?? {});
+    const outcome = await orchestrator.checkMonitorNow(request.user, id, monitorId);
+    return { ...outcome, view: orchestrator.view(id) };
+  });
   // The user's own decisions about a child's worktree branch; they need no approval.
   const child = z.object({ id: z.uuid(), childId: z.uuid() });
   app.post('/api/sessions/:id/agents/:childId/merge', async request => {
@@ -107,6 +129,13 @@ export function sessionAgentRoutes(app: FastifyInstance, context: Context, orche
     const saved = orchestrator.roster.save(request.user.id, profileInput.parse(request.body), id);
     rosterChanged(request.user.id);
     return saved;
+  });
+  app.post('/api/agent-profiles/:id/reset', async request => {
+    const { id } = identifier.parse(request.params);
+    z.object({}).strict().parse(request.body ?? {});
+    const reset = orchestrator.roster.reset(request.user.id, id);
+    rosterChanged(request.user.id);
+    return reset;
   });
   app.delete('/api/agent-profiles/:id', async request => {
     const { id } = identifier.parse(request.params);

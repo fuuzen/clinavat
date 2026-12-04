@@ -63,6 +63,17 @@ export const orchestrationConstants = {
   discussionHostCharacters: 48 * 1024,
   /** Statements in the saved record, which must fit one message. */
   discussionRecordCharacters: 80_000,
+  /** Concurrent running Hub-managed monitors allowed per master conversation. */
+  maxMonitorsPerMaster: 3,
+  minMonitorIntervalSeconds: 30,
+  maxMonitorIntervalSeconds: 86_400,
+  defaultMonitorMaxChecks: 48,
+  maxMonitorChecks: 200,
+  monitorCheckTimeoutMs: 10 * 60_000,
+  monitorProbeTimeoutMs: 60_000,
+  monitorRolloverChecks: 10,
+  monitorRolloverTokens: 80_000,
+  monitorMaxConsecutiveErrors: 3,
 } as const;
 
 export class OrchestrationSettingsStore {

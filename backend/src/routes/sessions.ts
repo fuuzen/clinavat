@@ -19,6 +19,7 @@ import { questionTimeout } from '../question-defaults.js';
 import { agentEngines, engineProfiles } from '../agent/engines.js';
 import { orchestrationModeOf, orchestrationModes, superReadModeOf, superReadModes, type OrchestrationMode } from '../agent/orchestration-tools.js';
 import { assertAutomaticSlot } from '../accounts/selection.js';
+import { AgentRoster } from '../orchestration/profiles/roster.js';
 
 const identifier = z.object({ id: z.uuid() });
 
@@ -142,6 +143,13 @@ export async function createSession(context: Context, user: User, input: z.infer
 /** Archives or restores a conversation after reclaiming its idle resident CLI; caller holds `session:${id}` when needed. */
 export async function setSessionArchived(context: Context, userId: string, id: string, archive: boolean): Promise<Session> {
   if (archive) {
+    const activeMonitor = context.store.get<{ name: string }>(
+      "SELECT name FROM agent_monitors WHERE monitor_session_id=? AND status='running' LIMIT 1",
+      id,
+    );
+    if (activeMonitor) {
+      throw new HttpError(409, `该子对话正在执行后台巡检「${activeMonitor.name}」，请先停止巡检后再归档`);
+    }
     context.btw?.cancelSession(id);
     await releaseSession(context, id, userId);
   }
@@ -197,7 +205,7 @@ export function sessionRoutes(app: FastifyInstance, context: Context) {
         AND (dev_hosts.kind IN ('ssh','client') OR ?='admin')`, request.user.id, request.user.role)?.count ?? 0,
       questionDefaults: questionDefaults.forUser(request.user.id),
       agentDefaults: context.agentDefaults.user(request.user.id),
-      agentProfiles: store.all('SELECT * FROM agent_profiles WHERE user_id=? ORDER BY name', request.user.id),
+      agentProfiles: new AgentRoster(store).list(request.user.id),
       // Conversations that wait for the user to answer a question asked while nobody was there.
       deferredQuestions: store.all<{ session_id: string; count: number }>(`SELECT deferred_questions.session_id,COUNT(*) AS count
         FROM deferred_questions JOIN sessions ON sessions.id=deferred_questions.session_id
@@ -309,7 +317,7 @@ export function sessionRoutes(app: FastifyInstance, context: Context) {
           session: { engine: current.engine } }, { model: changedSlot ? null : current.model, serviceTier: input.serviceTier });
       }
       if (input.agentProfiles) {
-        const owned = new Set(store.all<{ id: string }>('SELECT id FROM agent_profiles WHERE user_id=?', request.user.id).map(row => row.id));
+        const owned = new Set(new AgentRoster(store).list(request.user.id).map(row => row.id));
         if (input.agentProfiles.some(profile => !owned.has(profile))) throw new HttpError(400, '名册中没有所选的智能体');
       }
       store.run(`UPDATE sessions SET title=?,permission_mode=?,slot_id=?,slot_mode=?,model=?,reasoning_effort=?,service_tier=?,agent_mode=?,role_preset=?,

@@ -18,6 +18,7 @@ import { orchestrationConstants } from './limits.js';
 import type { ProjectMemory } from './memory.js';
 import type { ReportDelivery } from './reports.js';
 import type { AgentRoster } from './profiles/roster.js';
+import type { MonitorView } from './monitors/service.js';
 import type { LoopView } from './review/loops.js';
 import { buildEngineSlotSummaries, type SlotUsageRefreshResult } from './slot-usage.js';
 import type { toolInputs } from './tools.js';
@@ -375,12 +376,14 @@ export interface OrchestratorViewDeps<TDiscussions> {
   reports: ReportDelivery;
   discussions: { view(masterId: string): TDiscussions };
   loops: { view(masterId: string): Map<string, LoopView> };
+  monitors: { view(masterId: string): MonitorView[] };
 }
 
 export function buildOrchestratorView<TDiscussions>(deps: OrchestratorViewDeps<TDiscussions>, masterId: string) {
   const master = deps.context.store.get<Pick<Session, 'project_id'>>('SELECT project_id FROM sessions WHERE id=?', masterId);
   const pending = deps.tasks.pending(masterId);
   const loops = deps.loops.view(masterId);
+  const monitors = deps.monitors.view(masterId);
   return {
     // Participants of discussions show in their discussion's card.
     agents: deps.tasks.children(masterId).filter(child => !child.discussion_id).map(child => {
@@ -398,6 +401,7 @@ export function buildOrchestratorView<TDiscussions>(deps: OrchestratorViewDeps<T
     ...deps.board.list(masterId),
     memories: master ? deps.memory.view(master.project_id) : [],
     discussions: deps.discussions.view(masterId),
+    monitors,
     pendingReports: pending.length,
     reportsPaused: pending.length > 0 && deps.reports.atQuota(masterId),
   };
@@ -422,7 +426,15 @@ export function buildAgentListResult<TDiscussions>(
         ...(review?.status === 'running' ? { review: `${review.level}: ${review.phase}${review.rounds ? `, round ${review.round}/${review.rounds}` : ''}` } : {}),
       })),
     archivedChildren: view.agents.filter(child => child.archived).length,
+    monitors: view.monitors.filter(monitor => monitor.status === 'running')
+      .map(({ id, name, intervalSeconds, checksRun, maxChecks, alertCount, lastStatus, lastSummary, monitorAgent, nextCheckAt }) => ({
+        id, name, intervalSeconds, checksRun, maxChecks, alertCount, lastStatus, lastSummary, monitorAgent, nextCheckAt,
+      })),
     ...deps.board.list(master.id),
-    limits: { ...deps.context.orchestrationSettings.view(), waitSeconds: orchestrationConstants.waitSeconds },
+    limits: {
+      ...deps.context.orchestrationSettings.view(),
+      waitSeconds: orchestrationConstants.waitSeconds,
+      maxMonitorsPerMaster: orchestrationConstants.maxMonitorsPerMaster,
+    },
   };
 }

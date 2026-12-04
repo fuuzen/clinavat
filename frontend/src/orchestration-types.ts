@@ -90,6 +90,34 @@ export interface MemoryEntryView {
   content: string;
   updatedAt: string;
 }
+export type MonitorProbeMode = "always" | "on_failure" | "on_change";
+export type MonitorStatus = "running" | "completed" | "stopped" | "error";
+export type MonitorLastStatus = "pending" | "ok" | "alert" | "done" | "error";
+export interface MonitorView {
+  id: string;
+  name: string;
+  goal: string;
+  probe: string | null;
+  probeMode: MonitorProbeMode;
+  intervalSeconds: number;
+  maxChecks: number;
+  checksRun: number;
+  aiChecksRun: number;
+  alertCount: number;
+  stopOnAlert: boolean;
+  directory: string | null;
+  status: MonitorStatus;
+  lastStatus: MonitorLastStatus;
+  lastSummary: string | null;
+  detail: string | null;
+  monitorSessionId: string | null;
+  monitorAgent: string | null;
+  checking: boolean;
+  createdAt: string;
+  lastCheckedAt: string | null;
+  nextCheckAt: string | null;
+  finishedAt: string | null;
+}
 export interface AgentPanelView {
   agents: ChildAgent[];
   tasks: WorkItemView[];
@@ -97,6 +125,7 @@ export interface AgentPanelView {
   currentStage?: number;
   memories: MemoryEntryView[];
   discussions: DiscussionView[];
+  monitors?: MonitorView[];
   /** Finished reports the master has not received yet. */
   pendingReports: number;
   /** Automatic report turns reached their limit; the rest wait for the user. */
@@ -118,17 +147,21 @@ export interface AgentBehavior {
   superReadMode?: SuperReadMode;
 }
 
-/** A named child agent in the user's roster. */
+/** A named child agent in the user's roster (engine null follows the master automatically). */
 export interface AgentProfile {
   id: string;
   name: string;
-  engine: AgentEngine;
+  engine: AgentEngine | null;
   slot_id: string | null;
   model: string | null;
   reasoning_effort: string | null;
   service_tier?: string | null;
   access: "read" | "write";
   instructions: string | null;
+  builtIn?: boolean;
+  customized?: boolean;
+  summary?: string | null;
+  preferCrossEngine?: boolean;
 }
 export type ProjectJobStatus = "running" | "exited" | "stopped" | "lost";
 export interface ProjectJobView {

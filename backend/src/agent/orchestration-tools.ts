@@ -147,8 +147,10 @@ export async function callHubTool(services: RunServices, tool: string, args: unk
   try {
     await services.control.waitUntilRunning(signal);
     const mode = getPermissionMode(services.context.session);
-    if (host.directs(tool) && (mode === 'manual' || mode === 'accept-edits')) {
-      const input = args && typeof args === 'object' && !Array.isArray(args) ? args as Record<string, unknown> : { arguments: args };
+    const input = args && typeof args === 'object' && !Array.isArray(args) ? args as Record<string, unknown> : { arguments: args };
+    const runsHostProbe = tool === 'start_monitor' && typeof input.probe === 'string' && input.probe.trim().length > 0;
+    const needsApproval = host.directs(tool) && (mode === 'manual' || mode === 'accept-edits' || (runsHostProbe && mode === 'auto'));
+    if (needsApproval) {
       const approval = await services.approve(`${hubToolNamespace}.${tool}`, input, signal);
       if (approval.decision !== 'allow') return { text: approval.reason || '用户拒绝了这次编排操作', isError: true };
     }

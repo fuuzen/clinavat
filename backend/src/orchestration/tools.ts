@@ -5,6 +5,7 @@ import { workItemStatuses } from './board.js';
 import { orchestrationConstants } from './limits.js';
 import { memoryKeySchema } from './memory.js';
 import { inspectInput } from './inspect.js';
+import { monitorProbeModes } from './monitors/prompts.js';
 import { reviewLevels } from './review/prompts.js';
 
 const serviceTier = z.string().trim().min(1).max(64).nullable().optional()
@@ -45,7 +46,7 @@ export const toolInputs = {
     name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/, 'name: letters, digits, "-" and "_", at most 32 characters')
       .describe('A short name for the child, unique in this conversation, such as "reviewer" or "impl-api".'),
     profile: z.string().trim().min(1).max(24).optional()
-      .describe('A profile from the user\'s roster or built-in specialists ("explorer", "coder", "verifier") in list_agents; sets default CLI, account, model, access and role, and explicit fields override it.'),
+      .describe('A profile from the user\'s roster (including built-in "explorer", "coder", "verifier", "monitor") in list_agents; sets default CLI, account, model, access and role, and explicit fields override it.'),
     engine: z.enum(agentEngines).optional().describe('Which CLI the child runs; required without a profile.'),
     model: z.string().trim().min(1).max(200).optional().describe('Model ID from list_agents; omit for the account\'s default.'),
     effort: z.string().trim().min(1).max(32).optional().describe('Reasoning effort the model offers; omit for its default.'),
@@ -167,6 +168,36 @@ export const toolInputs = {
     content: z.string().trim().min(1).max(4000).optional()
       .describe('Concise, durable Markdown note to store under key. Required when action is "write".'),
   }),
+  start_monitor: z.object({
+    name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$/, 'name: letters, digits, "-" and "_", at most 24 characters')
+      .describe('Short monitor name unique among active monitors of this conversation, e.g. "train-watch" or "service-health".'),
+    goal: z.string().trim().min(1).max(8000)
+      .describe('What to watch, how to check it, what counts as healthy vs anomaly/stall, and when the monitored task is done.'),
+    intervalSeconds: z.number().int().min(orchestrationConstants.minMonitorIntervalSeconds).max(orchestrationConstants.maxMonitorIntervalSeconds).default(300)
+      .describe(`Seconds between checks (${orchestrationConstants.minMonitorIntervalSeconds}–${orchestrationConstants.maxMonitorIntervalSeconds}, default 300).`),
+    maxChecks: z.number().int().min(1).max(orchestrationConstants.maxMonitorChecks).default(orchestrationConstants.defaultMonitorMaxChecks)
+      .describe(`Maximum number of checks before ending cleanly (default ${orchestrationConstants.defaultMonitorMaxChecks}, max ${orchestrationConstants.maxMonitorChecks}).`),
+    probe: z.string().trim().min(1).max(2000).optional()
+      .describe('Optional read-only shell command the Hub runs on the project host before waking the monitor agent (e.g. process/GPU/log check). Outside full-access/yolo modes, the user approves this command with the start_monitor call.'),
+    probeMode: z.enum(monitorProbeModes).optional()
+      .describe('How probe controls AI wakeups: "on_failure" skips AI when probe exits 0 (zero tokens); "on_change" skips AI when probe output is unchanged; "always" (default) passes probe output to the monitor agent every check.'),
+    stopOnAlert: z.boolean().default(false)
+      .describe('If true, automatically ends the monitor after sending an alert; default false keeps watching while suppressing duplicate alerts.'),
+    immediate: z.boolean().default(true)
+      .describe('Run the first check right away (default true), or wait one interval first (false).'),
+    directory: z.string().trim().max(1024).optional()
+      .describe('Optional project-relative directory for the probe and read-only monitor child.'),
+    profile: z.string().trim().min(1).max(24).optional()
+      .describe('Roster profile for the read-only monitor child; defaults to "monitor".'),
+    engine: z.enum(agentEngines).optional().describe('Optional CLI override for the monitor child.'),
+    model: z.string().trim().min(1).max(200).optional().describe('Optional model ID override for the monitor child.'),
+    effort: z.string().trim().min(1).max(32).optional().describe('Optional reasoning effort override.'),
+    serviceTier,
+    slot: z.string().trim().min(1).max(64).optional().describe('Optional account slot ID override.'),
+  }),
+  stop_monitor: z.object({
+    monitor: z.string().trim().min(1).max(64).describe('The monitor name or ID returned by start_monitor / list_agents.'),
+  }),
 };
 
 export type ToolName = keyof typeof toolInputs;
@@ -187,6 +218,8 @@ const descriptions: Record<ToolName, string> = {
   stop_discussion: 'Stops a discussion and its participants; no record arrives.',
   read_discussion: 'Reads full statements of a discussion by ID (or "latest"), optionally filtered by round or participant.',
   memory: 'Reads or updates persistent project-level memory notes (architecture, conventions, key decisions, user preferences) that survive context compaction and session rollover.',
+  start_monitor: 'Starts a Hub-hosted background monitor using a dedicated read-only monitor child (default profile "monitor") and optional zero-token shell probe. Healthy checks stay silent without waking you; alerts and completion arrive as <clinavat_monitor_report>. Use this instead of native schedule loops or spawning fresh children per poll.',
+  stop_monitor: 'Stops an active background monitor and retires its monitor child once idle.',
 };
 
 const toolSchema = (schema: z.ZodType) => {

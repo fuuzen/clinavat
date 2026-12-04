@@ -113,3 +113,5 @@ export function isAgentEngine(value: unknown): value is AgentEngine {
 
 /** The column constraint of every table that records an engine. */
 export const engineCheck = `CHECK(engine IN (${agentEngines.map(engine => `'${engine}'`).join(',')}))`;
+/** Nullable engine constraint used by roster profiles whose CLI follows the master automatically. */
+export const engineNullableCheck = `CHECK(engine IS NULL OR engine IN (${agentEngines.map(engine => `'${engine}'`).join(',')}))`;

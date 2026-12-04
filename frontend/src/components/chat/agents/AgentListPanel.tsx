@@ -24,9 +24,11 @@ interface Props {
   superMode: boolean;
   pending: boolean;
   waitingCount: (sessionId: string) => number;
+  lockedMonitorSessionIds?: Set<string>;
   onOpen: (sessionId: string) => void;
   onStop: (childId: string) => void;
   onArchive: (childId: string) => void;
+  onArchiveCompleted?: () => void;
   onMerge: (childId: string, onConflict: "abort" | "leave") => void;
   onDiscard: (childId: string) => void;
   onHandoff: (childId: string) => void;
@@ -58,6 +60,11 @@ export default function AgentListPanel(props: Props) {
 
   const runningCount = activeAgents.filter((agent) => agent.running || isActive(agent.status)).length;
   const attentionCount = activeAgents.filter((agent) => needsAttention(agent, props.waitingCount(agent.sessionId))).length;
+  const archivableCount = activeAgents.filter((agent) => {
+    const branch = agent.worktree && ["changes", "conflict", "resolving"].includes(agent.worktree.state);
+    return !agent.running && !isActive(agent.status) && !branch && !agent.pendingReports
+      && !props.lockedMonitorSessionIds?.has(agent.sessionId);
+  }).length;
 
   const visible = useMemo(() => {
     const keyword = query.trim().toLowerCase();
@@ -104,6 +111,18 @@ export default function AgentListPanel(props: Props) {
               待处理 {attentionCount}
             </button>
           )}
+          {archivableCount >= 2 && props.onArchiveCompleted && (
+            <button
+              type="button"
+              className="agent-filter-chip"
+              disabled={props.pending}
+              onClick={() => props.onArchiveCompleted?.()}
+              title="一键归档所有已完成且无待合并分支的空闲子智能体"
+            >
+              <Archive size={11} aria-hidden="true" />
+              归档已完成 ({archivableCount})
+            </button>
+          )}
           {archivedAgents.length > 0 && !onlyArchived && (
             <button
               type="button"
@@ -133,7 +152,8 @@ export default function AgentListPanel(props: Props) {
               agent.directory,
             ].filter(Boolean).join(" · ");
             const branch = agent.worktree && ["changes", "conflict", "resolving"].includes(agent.worktree.state) ? agent.worktree : null;
-            const canArchive = !agent.archived && !agent.running && !isActive(agent.status) && !branch && !agent.pendingReports;
+            const canArchive = !agent.archived && !agent.running && !isActive(agent.status) && !branch && !agent.pendingReports
+              && !props.lockedMonitorSessionIds?.has(agent.sessionId);
             return (
               <div key={agent.sessionId} className={`agent-card${agent.archived ? " agent-card-archived" : ""}`}>
                 <div className="agent-card-row">

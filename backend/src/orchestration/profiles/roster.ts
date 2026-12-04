@@ -1,14 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { Store } from '../../database.js';
-import { HttpError, type AgentProfile, type Session } from '../../models.js';
+import { HttpError, type AgentProfile, type AgentProfileView, type Session } from '../../models.js';
 import { agentEngines, type AgentEngine } from '../../agent/engines.js';
 import { slotForUser } from '../../accounts/access.js';
-import { builtInProfiles, pickBuiltInEngine, resolveBuiltInProfile } from './templates.js';
+import {
+  builtInProfileRank, builtInProfiles, findBuiltInProfile, isBuiltInCustomized, isBuiltInProfileName,
+  pickBuiltInEngine, resolveBuiltInProfile,
+} from './templates.js';
 
 export const profileInput = z.object({
   name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$/, '名字只能包含字母、数字、- 和 _，最多 24 个字符'),
-  engine: z.enum(agentEngines),
+  engine: z.enum(agentEngines).nullable().default(null),
   slotId: z.string().trim().min(1).max(64).nullable().default(null),
   model: z.string().trim().min(1).max(200).nullable().default(null),
   reasoningEffort: z.string().trim().min(1).max(32).nullable().default(null),
@@ -23,53 +26,99 @@ export interface ProfileChoice {
   access?: 'read' | 'write';
 }
 
+function decorate(profile: AgentProfile): AgentProfileView {
+  const template = findBuiltInProfile(profile.name);
+  return {
+    ...profile,
+    instructions: profile.instructions ?? template?.instructions ?? null,
+    builtIn: !!template,
+    customized: isBuiltInCustomized(profile),
+    summary: template?.summary ?? null,
+    ...(template?.preferCrossEngine ? { preferCrossEngine: true } : {}),
+  };
+}
+
+function sortProfiles<T extends { name: string }>(profiles: T[]): T[] {
+  return [...profiles].sort((left, right) => {
+    const rankDiff = builtInProfileRank(left.name) - builtInProfileRank(right.name);
+    return rankDiff !== 0 ? rankDiff : left.name.localeCompare(right.name);
+  });
+}
+
 /** The user's agent roster: named child agents with their CLI, account, model, access and role. */
 export class AgentRoster {
   constructor(private readonly store: Store) {}
 
-  list(userId: string): AgentProfile[] {
-    return this.store.all<AgentProfile>('SELECT * FROM agent_profiles WHERE user_id=? ORDER BY name', userId);
+  /** Ensures explorer/coder/verifier/monitor exist in the user's own roster so every user can view and customize them. */
+  ensureBuiltIns(userId: string): void {
+    const existing = new Set(
+      this.store.all<{ name: string }>('SELECT name FROM agent_profiles WHERE user_id=?', userId).map(row => row.name),
+    );
+    const missing = builtInProfiles.filter(template => !existing.has(template.name));
+    if (!missing.length) return;
+    this.store.transaction(() => {
+      for (const template of missing) {
+        // Keep instructions NULL until customized so untouched built-ins track template updates cleanly.
+        this.store.run(
+          `INSERT OR IGNORE INTO agent_profiles(id,user_id,name,engine,slot_id,model,reasoning_effort,service_tier,access,instructions)
+           VALUES(?,?,?,NULL,NULL,NULL,NULL,NULL,?,NULL)`,
+          randomUUID(), userId, template.name, template.access,
+        );
+      }
+    });
+  }
+
+  list(userId: string): AgentProfileView[] {
+    this.ensureBuiltIns(userId);
+    const rows = this.store.all<AgentProfile>('SELECT * FROM agent_profiles WHERE user_id=? ORDER BY name', userId);
+    return sortProfiles(rows).map(decorate);
   }
 
   /** The profiles this master may start: the conversation's chosen ones, or the whole roster. */
-  available(master: Session): AgentProfile[] {
+  available(master: Session): AgentProfileView[] {
     const all = this.list(master.user_id);
     if (!master.agent_profiles) return all;
     const chosen = JSON.parse(master.agent_profiles) as string[];
     return all.filter(profile => chosen.includes(profile.id));
   }
 
-  /** User profiles available to this master plus non-overridden built-in specialist profiles. */
+  /** User profiles available to this master with auto-engine entries resolved against currently available engines. */
   effective(master: Session, availableEngines: readonly AgentEngine[] = []) {
-    const custom = this.available(master);
-    const taken = new Set(custom.map(profile => profile.name));
-    return [
-      ...custom.map(profile => ({
-        name: profile.name, engine: profile.engine, model: profile.model ?? 'default',
-        effort: profile.reasoning_effort, serviceTier: profile.service_tier, slot: profile.slot_id, access: profile.access,
-        role: profile.instructions?.slice(0, 300) ?? null, builtIn: false as const,
-      })),
-      ...builtInProfiles.filter(template => !taken.has(template.name)).map(template => ({
-        name: template.name, engine: pickBuiltInEngine(master.engine, availableEngines, template.preferCrossEngine),
-        model: 'default', effort: null as string | null, serviceTier: null as string | null, slot: null as string | null, access: template.access,
-        role: template.summary, builtIn: true as const,
-      })),
-    ];
+    return this.available(master).map(profile => {
+      const template = findBuiltInProfile(profile.name);
+      const engine = profile.engine ?? pickBuiltInEngine(master.engine, availableEngines, template?.preferCrossEngine);
+      return {
+        name: profile.name,
+        engine,
+        engineAuto: profile.engine === null,
+        model: profile.model ?? 'default',
+        effort: profile.reasoning_effort,
+        serviceTier: profile.service_tier,
+        slot: profile.slot_id,
+        access: profile.access,
+        role: (profile.customized || !template ? profile.instructions : template.summary)?.slice(0, 300) ?? null,
+        builtIn: profile.builtIn,
+      };
+    });
   }
 
-  /** Fills a child's settings from the named profile (user roster first, then built-in templates); returns the role it brings, if any. */
+  /** Fills a child's settings from the named profile (user roster first, then built-in templates when unrestricted); returns the role it brings, if any. */
   resolve<T extends ProfileChoice>(
     master: Session,
     choice: T,
     availableEngines: readonly AgentEngine[] = [],
   ): T & { engine: AgentEngine; access: 'read' | 'write'; instructions: string | null } {
     const profile = choice.profile ? this.available(master).find(item => item.name === choice.profile) : undefined;
-    const builtIn = !profile && choice.profile ? resolveBuiltInProfile(choice.profile, master.engine, availableEngines) : undefined;
+    const builtInTemplate = choice.profile ? findBuiltInProfile(choice.profile) : undefined;
+    const restricted = !!master.agent_profiles;
+    const builtIn = !profile && !restricted && choice.profile ? resolveBuiltInProfile(choice.profile, master.engine, availableEngines) : undefined;
     if (choice.profile && !profile && !builtIn) throw new HttpError(404, `名册中没有本对话可用的 ${choice.profile}，请先用 list_agents 查看`);
-    const engine = choice.engine ?? profile?.engine ?? builtIn?.engine;
+    const engine = choice.engine
+      ?? profile?.engine
+      ?? (profile ? pickBuiltInEngine(master.engine, availableEngines, builtInTemplate?.preferCrossEngine) : builtIn?.engine);
     if (!engine) throw new HttpError(400, '请指定 engine，或选择名册中的 profile');
     // A profile's account and model belong to its CLI; they do not carry over to another one.
-    const same = profile && profile.engine === engine;
+    const same = !!profile && profile.engine === engine;
     return {
       ...choice, engine, access: choice.access ?? profile?.access ?? builtIn?.access ?? 'read',
       model: choice.model ?? (same ? profile.model ?? undefined : undefined),
@@ -80,27 +129,57 @@ export class AgentRoster {
     };
   }
 
-  save(userId: string, input: z.infer<typeof profileInput>, id?: string): AgentProfile {
-    if (input.slotId) slotForUser(this.store, input.slotId, userId, input.engine, false);
-    if (input.serviceTier && input.engine !== 'codex') throw new HttpError(400, '速度档位仅适用于 Codex');
-    const clash = this.store.get<{ id: string }>('SELECT id FROM agent_profiles WHERE user_id=? AND name=?', userId, input.name);
-    if (clash && clash.id !== id) throw new HttpError(409, `名册中已有 ${input.name}`);
-    const values = [input.name, input.engine, input.slotId, input.model, input.reasoningEffort, input.serviceTier, input.access, input.instructions] as const;
-    if (id) {
-      this.find(userId, id);
-      this.store.run(`UPDATE agent_profiles SET name=?,engine=?,slot_id=?,model=?,reasoning_effort=?,service_tier=?,access=?,instructions=?
-        WHERE id=? AND user_id=?`, ...values, id, userId);
-      return this.find(userId, id);
+  save(userId: string, input: z.infer<typeof profileInput>, id?: string): AgentProfileView {
+    this.ensureBuiltIns(userId);
+    const engine = input.engine;
+    const slotId = engine ? input.slotId : null;
+    const model = engine ? input.model : null;
+    const reasoningEffort = engine ? input.reasoningEffort : null;
+    const serviceTier = engine === 'codex' ? input.serviceTier : null;
+    if (!engine && (input.slotId || input.model || input.reasoningEffort || input.serviceTier)) {
+      throw new HttpError(400, 'CLI 为「自动选择」时不能固定账号、模型、思考强度或速度档位，请先选择具体 CLI');
     }
+    if (slotId && engine) slotForUser(this.store, slotId, userId, engine, false);
+    if (input.serviceTier && engine && engine !== 'codex') throw new HttpError(400, '速度档位仅适用于 Codex');
+    if (id) {
+      const existing = this.find(userId, id);
+      const template = findBuiltInProfile(existing.name);
+      if (template && input.name !== existing.name) {
+        throw new HttpError(400, `内置角色 ${existing.name} 不能改名`);
+      }
+      const clash = this.store.get<{ id: string }>('SELECT id FROM agent_profiles WHERE user_id=? AND name=?', userId, input.name);
+      if (clash && clash.id !== id) throw new HttpError(409, `名册中已有 ${input.name}`);
+      const storedInstructions = template && input.instructions?.trim() === template.instructions.trim() ? null : input.instructions;
+      this.store.run(`UPDATE agent_profiles SET name=?,engine=?,slot_id=?,model=?,reasoning_effort=?,service_tier=?,access=?,instructions=?
+        WHERE id=? AND user_id=?`,
+      input.name, engine, slotId, model, reasoningEffort, serviceTier, input.access, storedInstructions, id, userId);
+      return decorate(this.find(userId, id));
+    }
+    const clash = this.store.get<{ id: string }>('SELECT id FROM agent_profiles WHERE user_id=? AND name=?', userId, input.name);
+    if (clash) throw new HttpError(409, `名册中已有 ${input.name}`);
     const created = randomUUID();
     this.store.run(`INSERT INTO agent_profiles(name,engine,slot_id,model,reasoning_effort,service_tier,access,instructions,id,user_id)
       VALUES(?,?,?,?,?,?,?,?,?,?)`,
-      ...values, created, userId);
-    return this.find(userId, created);
+    input.name, engine, slotId, model, reasoningEffort, serviceTier, input.access, input.instructions, created, userId);
+    return decorate(this.find(userId, created));
+  }
+
+  /** Restores a built-in specialist profile in the user's roster back to its default settings. */
+  reset(userId: string, id: string): AgentProfileView {
+    const existing = this.find(userId, id);
+    const template = findBuiltInProfile(existing.name);
+    if (!template) throw new HttpError(400, '只有内置角色（explorer / coder / verifier / monitor）支持恢复默认');
+    this.store.run(`UPDATE agent_profiles SET engine=NULL,slot_id=NULL,model=NULL,reasoning_effort=NULL,service_tier=NULL,access=?,instructions=NULL
+      WHERE id=? AND user_id=?`,
+    template.access, id, userId);
+    return decorate(this.find(userId, id));
   }
 
   remove(userId: string, id: string): void {
-    this.find(userId, id);
+    const existing = this.find(userId, id);
+    if (isBuiltInProfileName(existing.name)) {
+      throw new HttpError(400, `内置角色 ${existing.name} 不可删除；如需还原配置请使用「恢复默认」`);
+    }
     this.store.run('DELETE FROM agent_profiles WHERE id=? AND user_id=?', id, userId);
   }
 

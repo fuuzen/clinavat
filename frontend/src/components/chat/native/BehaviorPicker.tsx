@@ -133,7 +133,7 @@ export function BehaviorMenuBody(props: BehaviorMenuProps & { close: () => void;
           void api(`/sessions/${session.id}`, { method: "PATCH", body: JSON.stringify({ agentProfiles: next.length && next.length < profiles.length ? next : null }) });
         };
         return <>
-          <div className="settings-menu-heading"><span>可用名册</span><SettingsHelp menuItem text="主智能体可以按名字派生的名册智能体（内置 explorer/coder/verifier 默认可用）；全部勾选时使用整个名册。" /></div>
+          <div className="settings-menu-heading"><span>可用名册</span><SettingsHelp menuItem text="主智能体可以按名字派生的名册智能体（含内置 explorer / coder / verifier / monitor）；全部勾选时使用整个名册。" /></div>
           {profiles.map((profile) => <div className="settings-menu-entry" key={profile.id}>
             <button className="settings-menu-item compact" role="menuitemcheckbox" aria-checked={!chosen || chosen.includes(profile.id)}
               tabIndex={-1} type="button" onClick={() => toggle(profile.id)}>

@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { engineCheck } from '../agent/engines.js';
+import { engineCheck, engineNullableCheck } from '../agent/engines.js';
 
 export const superReadModeColumn = "TEXT NOT NULL DEFAULT 'overview' CHECK(super_read_mode IN ('off','overview','full'))";
 
@@ -175,13 +175,41 @@ export function initializeSchema(db: DatabaseSync): void {
       media_type TEXT NOT NULL, data BLOB NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE TABLE IF NOT EXISTS orchestration_settings (id INTEGER PRIMARY KEY CHECK(id=1), config TEXT NOT NULL);
-    -- The user's agent roster: named child agents a master can start by name.
+    -- The user's agent roster: named child agents a master can start by name (engine NULL follows the master automatically).
     CREATE TABLE IF NOT EXISTS agent_profiles (
       id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL,
-      engine TEXT NOT NULL ${engineCheck}, slot_id TEXT, model TEXT, reasoning_effort TEXT, service_tier TEXT,
+      engine TEXT ${engineNullableCheck}, slot_id TEXT, model TEXT, reasoning_effort TEXT, service_tier TEXT,
       access TEXT NOT NULL DEFAULT 'read' CHECK(access IN ('read','write')), instructions TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(user_id,name)
     );
+    CREATE TABLE IF NOT EXISTS agent_monitors (
+      id TEXT PRIMARY KEY,
+      master_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      monitor_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+      name TEXT NOT NULL,
+      goal TEXT NOT NULL,
+      probe TEXT,
+      probe_mode TEXT NOT NULL DEFAULT 'always' CHECK(probe_mode IN ('always','on_failure','on_change')),
+      interval_seconds INTEGER NOT NULL,
+      max_checks INTEGER NOT NULL,
+      checks_run INTEGER NOT NULL DEFAULT 0,
+      ai_checks_run INTEGER NOT NULL DEFAULT 0,
+      alert_count INTEGER NOT NULL DEFAULT 0,
+      stop_on_alert INTEGER NOT NULL DEFAULT 0 CHECK(stop_on_alert IN (0,1)),
+      directory TEXT,
+      profile_spec TEXT,
+      status TEXT NOT NULL DEFAULT 'running' CHECK(status IN ('running','completed','stopped','error')),
+      last_status TEXT NOT NULL DEFAULT 'pending' CHECK(last_status IN ('pending','ok','alert','done','error')),
+      last_summary TEXT,
+      last_probe_hash TEXT,
+      last_alert_summary TEXT,
+      detail TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      last_checked_at TEXT,
+      next_check_at TEXT,
+      finished_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS agent_monitors_master ON agent_monitors(master_session_id,created_at);
     CREATE TABLE IF NOT EXISTS agent_tasks (
       id TEXT PRIMARY KEY, master_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
       child_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, prompt TEXT NOT NULL,

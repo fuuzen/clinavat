@@ -113,8 +113,14 @@ export interface Session {
   review_peer?: 0 | 1;
 }
 export interface AgentProfile {
-  id: string; user_id: string; name: string; engine: AgentEngine; slot_id: string | null; model: string | null;
+  id: string; user_id: string; name: string; engine: AgentEngine | null; slot_id: string | null; model: string | null;
   reasoning_effort: string | null; service_tier: string | null; access: 'read' | 'write'; instructions: string | null; created_at: string;
+}
+export interface AgentProfileView extends AgentProfile {
+  builtIn: boolean;
+  customized: boolean;
+  summary: string | null;
+  preferCrossEngine?: boolean;
 }
 export interface PoolEvent { type: string; sessionId?: string; payload: unknown }
 export class HttpError extends Error {

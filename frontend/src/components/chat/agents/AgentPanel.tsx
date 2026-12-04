@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
-import { ChevronDown, Inbox, ListTodo, MessagesSquare, Search, Square, Workflow, X } from "lucide-react";
+import { Activity, ChevronDown, Inbox, ListTodo, MessagesSquare, Search, Square, Workflow, X } from "lucide-react";
 import { isActive } from "../../../api";
 import type { Approval, Session } from "../../../types";
 import { useSessionAgents } from "./useSessionAgents";
 import AgentListPanel from "./AgentListPanel";
 import DiscussionCard from "./DiscussionCard";
+import MonitorListPanel from "./MonitorListPanel";
 import TaskBoardCard from "./TaskBoardCard";
 
-type DockTab = "tasks" | "agents" | "discussions";
+type DockTab = "tasks" | "agents" | "monitors" | "discussions";
 
 interface Props {
   session?: Session;
@@ -29,7 +30,7 @@ export default function AgentPanel({ session, sessions, approvals, connected, on
     || session.orchestration_mode === "hybrid"
     || sessions.some((item) => item.parent_session_id === session.id)
   );
-  const { view, pending, stopAll, stop, deliver, merge, discard, handoff, archiveChild, stopDiscussion } = useSessionAgents(session?.id, enabled && connected, onNotice);
+  const { view, pending, stopAll, stop, deliver, merge, discard, handoff, archiveChild, archiveCompleted, stopDiscussion, stopMonitor, checkMonitor } = useSessionAgents(session?.id, enabled && connected, onNotice);
 
   useEffect(() => {
     setActiveTab(null);
@@ -40,18 +41,22 @@ export default function AgentPanel({ session, sessions, approvals, connected, on
   const archivedTaskCount = view?.archivedCount ?? 0;
   const hasTasks = tasks.length > 0 || archivedTaskCount > 0;
   const discussions = view?.discussions ?? [];
+  const monitors = view?.monitors ?? [];
   const agents = view?.agents ?? [];
   const activeAgents = agents.filter((agent) => !agent.archived);
   const archivedAgents = agents.filter((agent) => agent.archived);
 
-  if (!enabled || !view || (!agents.length && !hasTasks && !discussions.length && !view.pendingReports)) return null;
+  if (!enabled || !view || (!agents.length && !hasTasks && !discussions.length && !monitors.length && !view.pendingReports)) return null;
 
   const waiting = (id: string) => approvals.filter((approval) => approval.session_id === id && ["pending", "PENDING"].includes(approval.status)).length;
   const totalApprovals = activeAgents.reduce((sum, agent) => sum + waiting(agent.sessionId), 0);
   const runningAgents = activeAgents.filter((agent) => agent.running || isActive(agent.status)).length;
+  const runningMonitors = monitors.filter((monitor) => monitor.status === "running").length;
+  const alertingMonitors = monitors.filter((monitor) => monitor.status === "running" && (monitor.lastStatus === "alert" || monitor.lastStatus === "error")).length;
+  const lockedMonitorSessionIds = new Set(monitors.filter((monitor) => monitor.status === "running" && monitor.monitorSessionId).map((monitor) => monitor.monitorSessionId!));
   const pendingBranches = activeAgents.filter((agent) => agent.worktree && ["changes", "resolving"].includes(agent.worktree.state)).length;
   const conflictBranches = activeAgents.filter((agent) => agent.worktree?.state === "conflict").length;
-  const busy = runningAgents > 0;
+  const busy = runningAgents > 0 || runningMonitors > 0;
 
   const completedTasks = tasks.filter((item) => item.status === "completed").length;
   const verifyingTasks = tasks.filter((item) => item.status === "verifying").length;
@@ -61,6 +66,7 @@ export default function AgentPanel({ session, sessions, approvals, connected, on
   const currentTab: DockTab | null =
     (activeTab === "tasks" && hasTasks) ||
     (activeTab === "agents" && agents.length > 0) ||
+    (activeTab === "monitors" && monitors.length > 0) ||
     (activeTab === "discussions" && discussions.length > 0)
       ? activeTab : null;
 
@@ -109,6 +115,20 @@ export default function AgentPanel({ session, sessions, approvals, connected, on
               {totalApprovals > 0 && <span className="agent-dock-badge badge-warning">待审批 {totalApprovals}</span>}
               {conflictBranches > 0 && <span className="agent-dock-badge badge-danger">冲突 {conflictBranches}</span>}
               {conflictBranches === 0 && pendingBranches > 0 && <span className="agent-dock-badge badge-accent">待合并 {pendingBranches}</span>}
+            </button>
+          )}
+          {monitors.length > 0 && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={currentTab === "monitors"}
+              className={`agent-dock-pill${currentTab === "monitors" ? " active" : ""}`}
+              onClick={() => toggle("monitors")}
+            >
+              <Activity size={13} aria-hidden="true" />
+              <span>巡检 {runningMonitors > 0 ? runningMonitors : monitors.length}</span>
+              {runningMonitors > 0 && <span className="agent-dock-badge badge-info">运行中</span>}
+              {alertingMonitors > 0 && <span className="agent-dock-badge badge-warning">告警 {alertingMonitors}</span>}
             </button>
           )}
           {discussions.length > 0 && (
@@ -183,12 +203,23 @@ export default function AgentPanel({ session, sessions, approvals, connected, on
               superMode={superMode}
               pending={pending}
               waitingCount={waiting}
+              lockedMonitorSessionIds={lockedMonitorSessionIds}
               onOpen={openChild}
               onStop={(id) => void stop(id)}
               onArchive={(id) => void archiveChild(id)}
+              onArchiveCompleted={() => void archiveCompleted()}
               onMerge={(id, onConflict) => void merge(id, onConflict)}
               onDiscard={(id) => void discard(id)}
               onHandoff={(id) => void handoff(id)}
+            />
+          )}
+          {currentTab === "monitors" && (
+            <MonitorListPanel
+              monitors={monitors}
+              pending={pending}
+              onOpen={openChild}
+              onCheckNow={(id) => void checkMonitor(id)}
+              onStop={(id) => void stopMonitor(id)}
             />
           )}
           {currentTab === "discussions" && (

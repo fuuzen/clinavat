@@ -417,6 +417,7 @@ app.addHook('preClose', async () => {
   events.close();
   revokeTerminalSockets({}, '服务正在关闭');
   projectJobs.close();
+  orchestrator.close();
   await btw.close();
   await agents.close();
   await credentials.close();
