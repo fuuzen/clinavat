@@ -90,6 +90,8 @@ export async function prepareAntigravityHome(context: AgentContext, workspaceDir
           preToolUse('^(write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|run_workflow)$', 'write'),
           // Orchestrator models hand control back to their planner mid-turn; for a Super Agent that only re-plans the dispatch.
           preToolUse('^enter_plan_mode$', 'plan'),
+          // Super Agent should use Hub-managed monitors (start_monitor) or clinavat-job instead of native schedule loops.
+          preToolUse('^schedule$', 'schedule'),
           // A subagent's permission requests never reach an ACP client, so its commands would wait and fail.
           preToolUse('^(invoke_subagent|define_subagent|manage_subagents)$', 'deny', 'Subagents are disabled in this workspace; do the work yourself.'),
         ],

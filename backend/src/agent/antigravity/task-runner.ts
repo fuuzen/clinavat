@@ -13,6 +13,9 @@ const SYNC_GRACE_MS = 1_500;
 const DEFAULT_WAIT_MS = 10_000;
 // A runner refreshes its pid file every few seconds; a kill it cannot catch leaves the file without an exit record.
 const RUNNER_HEARTBEAT_STALE_MS = 30_000;
+// One-shot timers emit no completion event over ACP; drop them shortly after their deadline or once an autonomous turn starts.
+const TIMER_EXPIRE_GRACE_MS = 15_000;
+const TIMER_WAKE_LEAD_MS = 5_000;
 
 interface ProcessTaskMeta {
   id: string;
@@ -41,6 +44,17 @@ interface TrackedAcpTask {
   startedAt: string;
   status: 'running' | 'stopping';
   output?: string;
+  scheduleKind?: 'timer' | 'cron';
+  expiresAtMs?: number;
+  timerCondition?: string;
+  internalTaskId?: string;
+}
+
+function extractInternalTaskId(output: string | undefined): string | undefined {
+  if (!output) return undefined;
+  const match = /\b(?:task[_\s-]?id|id)\s*[:=]\s*["'`]?([A-Za-z0-9._:-]{4,80})["'`]?/i.exec(output)
+    ?? /\b((?:sched|schedule|timer|cron|task|bg)[_-][A-Za-z0-9_-]{3,64})\b/i.exec(output);
+  return match?.[1];
 }
 
 interface CommandToolState {
@@ -75,8 +89,37 @@ export class AntigravityTaskTracker {
     if (fullyIdle) {
       this.acpTasks.clear();
       this.fallbackStopping = false;
+    } else {
+      this.pruneExpiredTimers(Date.now(), TIMER_EXPIRE_GRACE_MS);
     }
     return this.snapshotChanged();
+  }
+
+  /** Called when Antigravity wakes up on its own (timer fired or background work completed). */
+  observeAutonomousTurn(): boolean {
+    this.pruneExpiredTimers(Date.now(), -TIMER_WAKE_LEAD_MS);
+    return this.snapshotChanged();
+  }
+
+  /** Called when a user/master message starts a new turn; cancels one-shot timers configured with TimerCondition="any". */
+  observeUserTurn(): boolean {
+    const now = Date.now();
+    for (const [key, entry] of this.acpTasks) {
+      if (entry.type === 'schedule' && entry.scheduleKind === 'timer' && entry.timerCondition === 'any') {
+        this.acpTasks.delete(key);
+      }
+    }
+    this.pruneExpiredTimers(now, TIMER_EXPIRE_GRACE_MS);
+    return this.snapshotChanged();
+  }
+
+  private pruneExpiredTimers(now: number, graceMs: number): void {
+    for (const [key, entry] of this.acpTasks) {
+      if (entry.type === 'schedule' && entry.scheduleKind === 'timer' && entry.expiresAtMs !== undefined
+        && now >= entry.expiresAtMs + graceMs) {
+        this.acpTasks.delete(key);
+      }
+    }
   }
 
   observeTool(call: AcpToolCall, status: string, output?: string): boolean {
@@ -98,21 +141,36 @@ export class AntigravityTaskTracker {
     if (call.name === 'schedule') {
       const taskId = `schedule:${id}`;
       const cron = typeof args.CronExpression === 'string' ? args.CronExpression : '';
-      const duration = typeof args.DurationSeconds === 'number' ? `${args.DurationSeconds}s` : '';
+      const durationSec = typeof args.DurationSeconds === 'number' && Number.isFinite(args.DurationSeconds) && args.DurationSeconds > 0
+        ? args.DurationSeconds : undefined;
+      const duration = durationSec !== undefined ? `${durationSec}s` : '';
+      const timerCondition = typeof args.TimerCondition === 'string' ? args.TimerCondition : undefined;
       const prompt = typeof args.Prompt === 'string' ? args.Prompt.trim() : '';
       const label = cron ? `[定时 ${cron}] ${prompt}` : duration ? `[延时 ${duration}] ${prompt}` : (prompt || '定时任务');
       if (status === 'failed') {
         this.acpTasks.delete(taskId);
       } else {
         const existing = this.acpTasks.get(taskId);
+        const now = Date.now();
+        const startedAt = existing?.startedAt ?? new Date(now).toISOString();
+        const startedAtMs = existing?.expiresAtMs && durationSec !== undefined
+          ? existing.expiresAtMs - durationSec * 1000
+          : Date.parse(startedAt) || now;
+        const scheduleKind = cron ? 'cron' : durationSec !== undefined ? 'timer' : existing?.scheduleKind;
+        const expiresAtMs = scheduleKind === 'timer' && durationSec !== undefined
+          ? startedAtMs + durationSec * 1000 : existing?.expiresAtMs;
         this.acpTasks.set(taskId, {
           id: taskId,
           type: 'schedule',
           description: label.slice(0, 200),
           command: cron ? `cron: ${cron}` : duration ? `timer: ${duration}` : undefined,
-          startedAt: existing?.startedAt ?? new Date().toISOString(),
+          startedAt,
           status: existing?.status ?? 'running',
           output: output ?? existing?.output,
+          scheduleKind,
+          expiresAtMs,
+          timerCondition: timerCondition ?? existing?.timerCondition,
+          internalTaskId: extractInternalTaskId(output) ?? existing?.internalTaskId,
         });
       }
       return this.snapshotChanged();
@@ -134,6 +192,7 @@ export class AntigravityTaskTracker {
           startedAt: existing?.startedAt ?? new Date().toISOString(),
           status: existing?.status ?? 'running',
           output: output ?? existing?.output,
+          internalTaskId: extractInternalTaskId(output) ?? existing?.internalTaskId,
         });
       } else if (status === 'completed') {
         this.acpTasks.delete(taskId);
@@ -146,8 +205,18 @@ export class AntigravityTaskTracker {
       const target = typeof args.TaskId === 'string' ? args.TaskId : '';
       if (action === 'kill' && target) {
         for (const [key, entry] of this.acpTasks) {
-          if (key === target || entry.output?.includes(target) || key.endsWith(`:${target}`)) {
+          if (key === target || entry.internalTaskId === target || entry.output?.includes(target) || key.endsWith(`:${target}`)) {
             this.acpTasks.delete(key);
+          }
+        }
+      } else if (action === 'list' && typeof output === 'string') {
+        if (/no (?:running|active) (?:background )?tasks|\[\s*\]/i.test(output)) {
+          this.acpTasks.clear();
+        } else {
+          for (const [key, entry] of this.acpTasks) {
+            if (entry.internalTaskId && !output.includes(entry.internalTaskId)) {
+              this.acpTasks.delete(key);
+            }
           }
         }
       }
@@ -159,6 +228,7 @@ export class AntigravityTaskTracker {
 
   /** Scans `taskDir` for live runner processes; returns true when the published task list changed. */
   async sync(): Promise<boolean> {
+    this.pruneExpiredTimers(Date.now(), TIMER_EXPIRE_GRACE_MS);
     if (!this.taskDir) return this.snapshotChanged();
     const entries = await readdir(this.taskDir).catch(() => [] as string[]);
     const fileSet = new Set(entries);

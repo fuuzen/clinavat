@@ -181,6 +181,7 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
     if (content && !turnActive && !closing && !stopped) {
       beginTurn();
       autonomous = true;
+      if (tracker.observeAutonomousTurn()) services.activityChanged();
       services.automaticTurn({ summary: 'Antigravity 在后台任务结束后继续执行' });
     }
     if (kind === 'agent_message_chunk' && update.content?.type === 'text') append('text', String(update.content.text ?? ''));
@@ -418,6 +419,7 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
       if (closing || stopped) throw new Error('Antigravity CLI 正在退出');
       await home.resetReadBudget();
       beginTurn();
+      if (tracker.observeUserTurn()) services.activityChanged();
       sendPrompt(input);
     },
     steer: async (input, messageId) => {

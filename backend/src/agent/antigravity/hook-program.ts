@@ -301,6 +301,11 @@ try:
             print(json.dumps({'decision': 'deny', 'reason': 'Super Agent 的每个回合本身就是调度，不需要进入计划模式：请直接用 clinavat 工具继续；需要用户决策时在最终回复中提出。'}))
         else:
             print(json.dumps({'decision': 'allow'}))
+    elif mode == 'schedule':
+        if os.environ.get('CLINAVAT_AGY_ACCESS') == 'super':
+            print(json.dumps({'decision': 'deny', 'reason': 'Super Agent 禁止在主对话直接使用原生 schedule 定时轮询（会污染上下文、阻塞自动续接并消耗汇报配额）。请改用 clinavat 的 start_monitor 交由后台巡检员值守（正常静默、异常或完成时告警），或让子智能体用 clinavat-job 运行长期后台作业。'}))
+        else:
+            print(json.dumps({'decision': 'allow'}))
     elif mode == 'stop':
         fields = ('conversationId', 'fullyIdle', 'terminationReason')
         with open(sys.argv[2], 'a') as log:
