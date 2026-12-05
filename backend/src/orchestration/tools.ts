@@ -37,6 +37,12 @@ const wave = z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/, 'wave: 
 
 export const toolInputs = {
   list_agents: z.object({
+    engine: z.enum(agentEngines).optional()
+      .describe('Optional CLI filter (e.g. "antigravity", "codex", "claude") to inspect only that engine\'s slots and full model list.'),
+    slot: z.string().trim().min(1).max(64).optional()
+      .describe('Optional slot ID filter (e.g. "agy-02") to inspect that slot\'s full quota and model list.'),
+    includeModels: z.boolean().optional()
+      .describe('Include per-slot model lists (defaults to true for usable slots, false for disabled slots unless slot is specified). Set false for a compact quota/status overview.'),
     refreshUsage: z.array(z.string().trim().min(1).max(64)).max(32).optional()
       .describe('Optional list of slot IDs to probe for fresh quota usage (e.g. ["claude-1", "codex-1"]), or ["all"] to probe all probeable slots you can access. Prefer explicit slot IDs to avoid waking idle slot VMs; subject to maintenance mode, concurrency and 15s per-slot throttle.'),
   }),
@@ -92,6 +98,8 @@ export const toolInputs = {
     agent: agentReference,
     turns: z.number().int().min(1).max(5).default(1).describe('How many of the most recent turns to read.'),
     includeTools: z.boolean().default(false).describe('Also list the tool calls and the files they changed.'),
+    charOffset: z.number().int().min(0).default(0).describe('Character offset into the latest turn\'s reply text for paginating long replies (use turns=1 with nextOffset from a truncated read).'),
+    maxChars: z.number().int().min(500).max(16_000).default(8_000).describe('Maximum characters of reply text to return in this call (default 8000, keeps output below CLI truncation limits).'),
   }),
   stop_agent: z.object({ agent: agentReference }),
   merge_agent: z.object({
@@ -114,8 +122,10 @@ export const toolInputs = {
       .describe('Completed child agents (with no unmerged worktree changes) to archive so only active workers stay in view.'),
   }),
   task_board: z.object({
-    action: z.enum(['list', 'add', 'update', 'archive'])
-      .describe('"list" reads active tasks on the board (pass includeArchived=true for archived history); "add" appends new tasks; "update" modifies status, assignee, acceptance or summary of active tasks; "archive" archives completed/cancelled active tasks (all of them if codes is omitted, or specific codes/IDs).'),
+    action: z.enum(['list', 'get', 'add', 'update', 'archive'])
+      .describe('"list" reads compact active tasks (pass includeArchived=true for archived history, verbose=true for full fields); "get" reads full untruncated details of one task; "add" appends new tasks; "update" modifies active tasks; "archive" archives completed/cancelled active tasks.'),
+    task: z.string().trim().min(1).max(64).optional().describe('Required when action is "get": task code such as "T1" or task ID.'),
+    verbose: z.boolean().optional().describe('When action is "list", set true to return full description/acceptance/summary fields instead of compact previews.'),
     tasks: z.array(z.object({
       title: z.string().trim().min(1).max(200),
       description: z.string().trim().max(4000).optional(),
@@ -159,6 +169,8 @@ export const toolInputs = {
     discussion: z.string().trim().min(1).max(64).describe('The discussion ID from <clinavat_discussion>, or "latest".'),
     round: z.number().int().min(1).max(10).optional().describe('Read only this round; omit for all rounds.'),
     participant: z.string().trim().min(1).max(64).optional().describe('Read only this participant\'s statements (name with or without d<N>- prefix).'),
+    charOffset: z.number().int().min(0).default(0).describe('Character offset into the formatted statements for paginating long discussions.'),
+    maxChars: z.number().int().min(500).max(16_000).default(8_000).describe('Maximum characters of statement text to return in this call (default 8000).'),
   }),
   memory: z.object({
     action: z.enum(['list', 'read', 'write', 'delete'])

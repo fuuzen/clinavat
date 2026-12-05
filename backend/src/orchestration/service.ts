@@ -25,7 +25,10 @@ import type { RuntimeView } from '../agent/manager.js';
 import { AgentTasks } from './tasks.js';
 import { hubTools, isToolName, peerTools, toolInputs, type ToolName } from './tools.js';
 
-const json = (value: unknown): HubToolResult => ({ text: JSON.stringify(value, null, 1) });
+const json = (value: unknown): HubToolResult => {
+  const compact = JSON.stringify(value);
+  return { text: compact.length > 4000 ? compact : JSON.stringify(value, null, 1) };
+};
 const isActive = (status: string) => ['running', 'waiting', 'pausing', 'paused'].includes(status);
 
 /** Serves the clinavat tools of master agents and follows their children for the agent panel. */
@@ -150,7 +153,9 @@ export class Orchestrator implements OrchestrationHost {
         const refreshResult = input.refreshUsage?.length
           ? await refreshSlotUsage(this.context, user.id, input.refreshUsage, signal)
           : undefined;
-        return json(buildAgentListResult(this.viewDeps(), user, master, refreshResult));
+        return json(buildAgentListResult(this.viewDeps(), user, master, refreshResult, {
+          engine: input.engine, slot: input.slot, includeModels: input.includeModels,
+        }));
       }
       case 'start_agent': {
         this.assertNotInMaintenance('派生新的子智能体');
@@ -243,22 +248,14 @@ export class Orchestrator implements OrchestrationHost {
       }
       case 'read_discussion': {
         const input = toolInputs.read_discussion.parse(args);
-        return json(this.discussions.read(master.id, input.discussion, input.round, input.participant));
+        return json(this.discussions.read(master.id, input.discussion, input.round, input.participant, {
+          charOffset: input.charOffset, maxChars: input.maxChars,
+        }));
       }
       case 'memory': {
-        const input = toolInputs.memory.parse(args);
-        if (input.action === 'list') return json({ memories: this.memory.view(master.project_id) });
-        if (!input.key) throw new HttpError(400, `memory(action="${input.action}") 需要指定 key`);
-        if (input.action === 'read') return json(this.memory.read(master.project_id, input.key));
-        if (input.action === 'delete') {
-          const deleted = this.memory.remove(master.project_id, input.key);
-          this.publish(master.id);
-          return json({ key: input.key, deleted });
-        }
-        if (!input.content) throw new HttpError(400, 'memory(action="write") 需要提供 content');
-        const saved = this.memory.write(master.project_id, input.key, input.content);
-        this.publish(master.id);
-        return json(saved);
+        const { result, changed } = this.memory.execute(master.project_id, toolInputs.memory.parse(args));
+        if (changed) this.publish(master.id);
+        return json(result);
       }
       case 'discard_agent': {
         const input = toolInputs.discard_agent.parse(args);
@@ -310,7 +307,9 @@ export class Orchestrator implements OrchestrationHost {
       case 'read_agent': {
         const input = toolInputs.read_agent.parse(args);
         const target = this.child(master, input.agent, true);
-        const result = this.tasks.read(target, input.turns, input.includeTools, superAgent);
+        const result = this.tasks.read(target, input.turns, input.includeTools, superAgent, {
+          charOffset: input.charOffset, maxChars: input.maxChars,
+        });
         if (!target.archived_at && target.agent_ephemeral === 1) {
           void this.retireEphemeralIfSettled(user, master.id, target.id);
         }

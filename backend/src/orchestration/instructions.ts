@@ -118,7 +118,7 @@ export interface OrchestrationBriefingData {
   roster: { name: string; engine: AgentEngine; access: string; builtIn?: boolean; role?: string | null }[];
   memoryLines: string[];
   boardLines: string[];
-  children: { name: string; engine: AgentEngine; access: string; status: string; running: boolean; worktree?: { state: string } | null }[];
+  children: { name: string; engine: AgentEngine; access: string; status: string; running: boolean; pendingReports?: number; worktree?: { state: string } | null }[];
   monitors?: { name: string; status: string; intervalSeconds: number; checksRun: number; maxChecks: number; lastStatus: string }[];
 }
 
@@ -136,7 +136,8 @@ export function formatOrchestrationBriefing(data: OrchestrationBriefingData): st
     lines.push('- Existing children in this conversation:');
     for (const child of data.children.slice(-12)) {
       const worktree = child.worktree?.state && child.worktree.state !== 'clean' ? `, worktree:${child.worktree.state}` : '';
-      lines.push(`  - \`${child.name}\` [${child.engine}, ${child.access}, ${child.running ? 'running' : child.status}${worktree}]`);
+      const pending = child.pendingReports ? `, pendingReports:${child.pendingReports}` : '';
+      lines.push(`  - \`${child.name}\` [${child.engine}, ${child.access}, ${child.running ? 'running' : child.status}${worktree}${pending}]`);
     }
   }
   const activeMonitors = (data.monitors ?? []).filter(monitor => monitor.status === 'running');

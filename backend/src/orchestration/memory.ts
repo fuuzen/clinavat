@@ -41,6 +41,21 @@ export class ProjectMemory {
     ).map(row => ({ key: row.key, content: row.content, updatedAt: row.updated_at }));
   }
 
+  /** Compact index for tool callers so listing all keys stays well below CLI truncation thresholds. */
+  listSummaries(projectId: string) {
+    return this.view(projectId).map(entry => {
+      const normalized = entry.content.replace(/\s+/g, ' ').trim();
+      const truncated = normalized.length > 200;
+      return {
+        key: entry.key,
+        updatedAt: entry.updatedAt,
+        chars: entry.content.length,
+        preview: truncated ? `${normalized.slice(0, 200)}…` : normalized,
+        ...(truncated ? { truncated: true } : {}),
+      };
+    });
+  }
+
   read(projectId: string, key: string): MemoryView {
     const rootId = this.rootProjectId(projectId);
     const normalized = memoryKeySchema.parse(key);
@@ -80,6 +95,17 @@ export class ProjectMemory {
     const normalized = memoryKeySchema.parse(key);
     const result = this.store.run('DELETE FROM project_memories WHERE project_id=? AND key=?', rootId, normalized);
     return Number(result.changes) > 0;
+  }
+
+  execute(projectId: string, input: { action: 'list' | 'read' | 'write' | 'delete'; key?: string; content?: string }): { result: unknown; changed: boolean } {
+    if (input.action === 'list') {
+      return { result: { memories: this.listSummaries(projectId), hint: 'Call memory(action="read", key="...") for the full content of any entry.' }, changed: false };
+    }
+    if (!input.key) throw new HttpError(400, `memory(action="${input.action}") 需要指定 key`);
+    if (input.action === 'read') return { result: this.read(projectId, input.key), changed: false };
+    if (input.action === 'delete') return { result: { key: input.key, deleted: this.remove(projectId, input.key) }, changed: true };
+    if (!input.content) throw new HttpError(400, 'memory(action="write") 需要提供 content');
+    return { result: this.write(projectId, input.key, input.content), changed: true };
   }
 
   briefingLines(projectId: string): string[] {

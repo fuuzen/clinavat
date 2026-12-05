@@ -20,7 +20,7 @@ import type { ReportDelivery } from './reports.js';
 import type { AgentRoster } from './profiles/roster.js';
 import type { MonitorView } from './monitors/service.js';
 import type { LoopView } from './review/loops.js';
-import { buildEngineSlotSummaries, type SlotUsageRefreshResult } from './slot-usage.js';
+import { buildEngineSlotSummaries, type EngineSlotFilter, type SlotUsageRefreshResult } from './slot-usage.js';
 import type { toolInputs } from './tools.js';
 import type { AgentTasks } from './tasks.js';
 
@@ -412,25 +412,48 @@ export function buildAgentListResult<TDiscussions>(
   user: User,
   master: Session,
   refreshResult?: SlotUsageRefreshResult,
+  filter?: EngineSlotFilter,
 ) {
   const view = buildOrchestratorView(deps, master.id);
+  const board = deps.board.list(master.id);
+  const counts: Record<string, number> = {};
+  for (const item of board.tasks) counts[item.status] = (counts[item.status] ?? 0) + 1;
+  const openTasks = board.tasks
+    .filter(item => item.status !== 'completed' && item.status !== 'cancelled')
+    .slice(0, 20)
+    .map(({ code, status, title, assignedAgent }) => ({
+      code, status, title: title.slice(0, 100), ...(assignedAgent ? { assignedAgent } : {}),
+    }));
   return {
-    engines: buildEngineSlotSummaries(deps.context, user.id),
+    engines: buildEngineSlotSummaries(deps.context, user.id, Date.now(), filter),
     ...(refreshResult ? { refreshResult } : {}),
     // Start one with start_agent's profile; the master may still override any field.
     roster: deps.roster.effective(master, availableEngines(deps.context, user.id)),
     children: view.agents.filter(child => !child.archived)
-      .map(({ name, engine, slotId, model, access, status, running, ephemeral, worktree, review }) => ({
+      .map(({ name, engine, slotId, model, access, status, running, ephemeral, pendingReports, worktree, review }) => ({
         name, engine, slotId, model, access, status, running, ...(ephemeral ? { ephemeral: true } : {}),
+        ...(pendingReports > 0 ? { pendingReports } : {}),
         ...(worktree && worktree.state !== 'clean' ? { worktree: worktree.state } : {}),
         ...(review?.status === 'running' ? { review: `${review.level}: ${review.phase}${review.rounds ? `, round ${review.round}/${review.rounds}` : ''}` } : {}),
       })),
     archivedChildren: view.agents.filter(child => child.archived).length,
+    ...(view.pendingReports > 0 ? {
+      pendingReports: view.pendingReports,
+      ...(view.reportsPaused ? { reportsPaused: true } : {}),
+      pendingHint: 'Some finished children have undelivered reports; call read_agent(agent="...") to inspect their reply directly.',
+    } : {}),
     monitors: view.monitors.filter(monitor => monitor.status === 'running')
       .map(({ id, name, intervalSeconds, checksRun, maxChecks, alertCount, lastStatus, lastSummary, monitorAgent, nextCheckAt }) => ({
         id, name, intervalSeconds, checksRun, maxChecks, alertCount, lastStatus, lastSummary, monitorAgent, nextCheckAt,
       })),
-    ...deps.board.list(master.id),
+    taskBoard: {
+      currentStage: board.currentStage,
+      activeTotal: board.tasks.length,
+      archivedCount: board.archivedCount,
+      counts,
+      open: openTasks,
+      hint: 'Use task_board(action="list") or task_board(action="get", task="T1") for full task details.',
+    },
     limits: {
       ...deps.context.orchestrationSettings.view(),
       waitSeconds: orchestrationConstants.waitSeconds,

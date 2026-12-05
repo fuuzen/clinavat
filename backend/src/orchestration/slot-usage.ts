@@ -1,6 +1,6 @@
 import type { Context } from '../context.js';
 import type { Slot } from '../models.js';
-import { agentEngines, engineProfiles } from '../agent/engines.js';
+import { agentEngines, engineProfiles, type AgentEngine } from '../agent/engines.js';
 import { availableSlots } from '../accounts/access.js';
 import { sameUsageAccount, type SlotUsage, type SlotUsageView } from '../accounts/usage.js';
 import { engineSlots } from './children.js';
@@ -197,14 +197,22 @@ export function buildSlotUsageSummary(context: Context, slot: Slot, nowMs = Date
   };
 }
 
-/** Builds the `engines` section of `list_agents` with per-slot quota visibility and VM exclusivity hints. */
-export function buildEngineSlotSummaries(context: Context, userId: string, nowMs = Date.now()) {
+export interface EngineSlotFilter {
+  engine?: AgentEngine;
+  slot?: string;
+  includeModels?: boolean;
+}
+
+/** Builds the `engines` section of `list_agents` with per-slot quota visibility, optional filtering and compact model catalogs. */
+export function buildEngineSlotSummaries(context: Context, userId: string, nowMs = Date.now(), filter?: EngineSlotFilter) {
   const isVmMode = context.config.execution.kind === 'vm';
-  return agentEngines.map(engine => {
-    const entries = engineSlots(context, userId, engine);
+  const targetEngines = filter?.engine ? [filter.engine] : agentEngines;
+  return targetEngines.map(engine => {
+    const allEntries = engineSlots(context, userId, engine);
+    const entries = filter?.slot ? allEntries.filter(({ slot }) => slot.id === filter.slot) : allEntries;
     if (!entries.length) return null;
     const singleMachinePerUser = isVmMode && engineProfiles[engine].sessionFiles.length > 0;
-    const activeSlotByYou = entries.find(({ slot }) => context.config.credentials.activeUserId(slot.id) === userId)?.slot.id ?? null;
+    const activeSlotByYou = allEntries.find(({ slot }) => context.config.credentials.activeUserId(slot.id) === userId)?.slot.id ?? null;
     return {
       engine,
       label: engineProfiles[engine].label,
@@ -216,6 +224,8 @@ export function buildEngineSlotSummaries(context: Context, userId: string, nowMs
       slots: entries.map(({ slot, usable, inUseByOther }) => {
         const inUseByYou = context.config.credentials.activeUserId(slot.id) === userId;
         const vmExclusiveBlockedBy = singleMachinePerUser && activeSlotByYou && activeSlotByYou !== slot.id ? activeSlotByYou : null;
+        const showModels = filter?.includeModels ?? (slot.status !== 'DISABLED' || !!filter?.slot);
+        const catalog = showModels ? context.config.catalogs.read(slot.id) : undefined;
         return {
           id: slot.id,
           label: slot.label,
@@ -228,12 +238,16 @@ export function buildEngineSlotSummaries(context: Context, userId: string, nowMs
           } : {}),
           ...(slot.status !== 'IDLE' ? { status: slot.status } : {}),
           usage: buildSlotUsageSummary(context, slot, nowMs),
-          models: context.config.catalogs.read(slot.id)?.models.map(model => ({
-            id: model.id,
-            efforts: model.reasoningEfforts.map(effort => effort.value),
-            ...(model.serviceTiers?.length ? { serviceTiers: model.serviceTiers.map(tier => tier.id) } : {}),
-            ...(model.isDefault ? { default: true } : {}),
-          })) ?? 'not read yet: omit model to use the default',
+          ...(showModels ? {
+            models: catalog?.models.map(model => ({
+              id: model.id,
+              ...(model.reasoningEfforts.length ? { efforts: model.reasoningEfforts.map(effort => effort.value) } : {}),
+              ...(model.serviceTiers?.length ? { serviceTiers: model.serviceTiers.map(tier => tier.id) } : {}),
+              ...(model.isDefault ? { default: true } : {}),
+            })) ?? 'not read yet: omit model to use the default',
+          } : {
+            modelsOmitted: slot.status === 'DISABLED' ? 'disabled slot (pass slot="..." or includeModels=true to inspect)' : 'omitted (pass includeModels=true or slot="..." to inspect)',
+          }),
         };
       }),
     };

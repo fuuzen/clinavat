@@ -4,83 +4,19 @@ import { HttpError, type Session } from '../models.js';
 import { orchestrationConstants } from './limits.js';
 import { orchestrationModeOf } from '../agent/orchestration-tools.js';
 import type { Context } from '../context.js';
+import {
+  compactWorkItem, workItemStatuses,
+  type NewWorkItem, type TaskBoardToolInput, type WorkBoardArchiveResult, type WorkBoardListView,
+  type WorkItemPatch, type WorkItemRow, type WorkItemStatus, type WorkItemView,
+} from './board-types.js';
 
-export const workItemStatuses = ['pending', 'in_progress', 'verifying', 'blocked', 'completed', 'cancelled'] as const;
-export type WorkItemStatus = typeof workItemStatuses[number];
+export {
+  workItemStatuses,
+  type NewWorkItem, type TaskBoardToolInput, type WorkBoardArchiveResult, type WorkBoardListView,
+  type WorkItemPatch, type WorkItemRow, type WorkItemStatus, type WorkItemView,
+};
+
 const archivableStatuses = new Set<WorkItemStatus>(['completed', 'cancelled']);
-
-export interface WorkItemRow {
-  id: string;
-  master_session_id: string;
-  stage: number;
-  seq: number;
-  title: string;
-  description: string | null;
-  acceptance: string | null;
-  status: WorkItemStatus;
-  assigned_agent: string | null;
-  depends_on: string | null;
-  summary: string | null;
-  review_rounds: number;
-  archived_at: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface WorkItemView {
-  id: string;
-  code: string;
-  stage: number;
-  title: string;
-  description: string | null;
-  acceptance: string | null;
-  status: WorkItemStatus;
-  assignedAgent: string | null;
-  dependsOn: string[];
-  summary: string | null;
-  reviewRounds: number;
-  archivedAt: string | null;
-  updatedAt: string;
-}
-
-export interface WorkBoardListView {
-  tasks: WorkItemView[];
-  archivedCount: number;
-  currentStage: number;
-  archivedTasks?: WorkItemView[];
-}
-
-export interface WorkBoardArchiveResult {
-  archived: WorkItemView[];
-  tasks: WorkItemView[];
-  archivedCount: number;
-  currentStage: number;
-}
-
-export interface NewWorkItem {
-  title: string;
-  description?: string;
-  acceptance?: string;
-  assignedAgent?: string;
-  dependsOn?: string[];
-}
-
-export interface WorkItemPatch {
-  task: string;
-  title?: string;
-  status?: WorkItemStatus;
-  assignedAgent?: string | null;
-  acceptance?: string | null;
-  summary?: string | null;
-}
-
-export interface TaskBoardToolInput {
-  action: 'list' | 'add' | 'update' | 'archive';
-  tasks?: NewWorkItem[];
-  updates?: WorkItemPatch[];
-  codes?: string[];
-  includeArchived?: boolean;
-}
 
 const codeOf = (seq: number) => `T${seq}`;
 
@@ -290,22 +226,64 @@ export class WorkBoard {
     };
   }
 
+  get(masterId: string, reference: string): WorkItemView {
+    const active = this.find(masterId, reference);
+    if (active) return this.serialize(active);
+    const seq = normalizeCode(reference);
+    const archived = seq !== undefined
+      ? this.store.get<WorkItemRow>(
+        'SELECT * FROM work_items WHERE master_session_id=? AND seq=? ORDER BY stage DESC LIMIT 1',
+        masterId, seq,
+      )
+      : this.store.get<WorkItemRow>(
+        'SELECT * FROM work_items WHERE master_session_id=? AND id=?',
+        masterId, reference.trim(),
+      );
+    if (!archived) throw new HttpError(404, `任务看板中没有任务 ${reference}`);
+    return this.serialize(archived);
+  }
+
+  private compactBoard(masterId: string, options?: { includeArchived?: boolean; verbose?: boolean }) {
+    const full = this.list(masterId, { includeArchived: options?.includeArchived });
+    if (options?.verbose) return full;
+    const tasks = full.tasks.map(compactWorkItem);
+    const archivedTasks = full.archivedTasks?.map(compactWorkItem);
+    const anyTruncated = tasks.some(item => 'truncated' in item) || !!archivedTasks?.some(item => 'truncated' in item);
+    return {
+      tasks,
+      archivedCount: full.archivedCount,
+      currentStage: full.currentStage,
+      ...(archivedTasks ? { archivedTasks } : {}),
+      ...(anyTruncated ? { hint: 'Some fields are truncated; call task_board(action="get", task="T1") for full untruncated details.' } : {}),
+    };
+  }
+
   execute(masterId: string, input: TaskBoardToolInput): { result: unknown; changed: boolean } {
     if (input.action === 'list') {
-      return { result: this.list(masterId, { includeArchived: input.includeArchived }), changed: false };
+      return { result: this.compactBoard(masterId, { includeArchived: input.includeArchived, verbose: input.verbose }), changed: false };
+    }
+    if (input.action === 'get') {
+      if (!input.task?.trim()) throw new HttpError(400, 'task_board(action="get") 需要指定 task（如 "T1"）');
+      return { result: this.get(masterId, input.task), changed: false };
     }
     if (input.action === 'add') {
       if (!input.tasks?.length) throw new HttpError(400, 'task_board(action="add") 需要提供 tasks 列表');
-      const created = this.add(masterId, input.tasks);
-      return { result: { created, ...this.list(masterId) }, changed: true };
+      const created = this.add(masterId, input.tasks).map(compactWorkItem);
+      return { result: { created, ...this.compactBoard(masterId) }, changed: true };
     }
     if (input.action === 'archive') {
       const outcome = this.archive(masterId, input.codes);
-      return { result: outcome, changed: outcome.archived.length > 0 };
+      return {
+        result: {
+          archived: outcome.archived.map(compactWorkItem),
+          ...this.compactBoard(masterId),
+        },
+        changed: outcome.archived.length > 0,
+      };
     }
     if (!input.updates?.length) throw new HttpError(400, 'task_board(action="update") 需要提供 updates 列表');
-    const updated = this.update(masterId, input.updates);
-    return { result: { updated, ...this.list(masterId) }, changed: true };
+    const updated = this.update(masterId, input.updates).map(compactWorkItem);
+    return { result: { updated, ...this.compactBoard(masterId) }, changed: true };
   }
 
   /** Links a task to a newly started child agent and moves pending tasks to in_progress. */

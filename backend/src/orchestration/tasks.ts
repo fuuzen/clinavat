@@ -64,11 +64,15 @@ export class AgentTasks {
       WHERE child_session_id=? AND work_item_id IS NOT NULL ORDER BY rowid DESC LIMIT 1`, childId)?.work_item_id;
   }
 
-  read(child: Session, count: number, includeTools: boolean, superAgent: boolean) {
+  read(child: Session, count: number, includeTools: boolean, superAgent: boolean, options?: { charOffset?: number; maxChars?: number }) {
     const task = this.store.get<{ created_at: string; elapsed_seconds: number }>(`SELECT created_at,
       MAX(0,unixepoch('now')-unixepoch(created_at)) AS elapsed_seconds
       FROM agent_tasks WHERE child_session_id=? AND status='running' ORDER BY rowid LIMIT 1`, child.id);
-    const identity = { agent: child.agent_name, engine: child.engine, status: child.status, running: !!task };
+    const pendingReports = child.parent_session_id ? this.pending(child.parent_session_id, [child.id]).length : 0;
+    const identity = {
+      agent: child.agent_name, engine: child.engine, status: child.status, running: !!task,
+      ...(pendingReports > 0 ? { pendingReports } : {}),
+    };
     if (superAgent && task) {
       const recent = this.store.all<{ name: string }>(`SELECT json_extract(value,'$.tool.name') AS name FROM json_each(
         (SELECT items FROM session_turns WHERE session_id=? ORDER BY rowid DESC LIMIT 1))
@@ -82,12 +86,26 @@ export class AgentTasks {
       LEFT JOIN messages asked ON asked.id=session_turns.user_message_id
       LEFT JOIN messages answered ON answered.id=session_turns.assistant_message_id
       WHERE session_turns.session_id=? ORDER BY session_turns.rowid DESC LIMIT ?`, child.id, count).reverse();
-    return { ...identity, model: child.model ?? 'default', turns: turns.map(turn => ({
-      status: turn.status, message: turn.task?.slice(0, 4000) ?? null, reply: turn.answer ?? null,
-      ...(includeTools ? { tools: activityTools(turn.items).slice(-80).map(tool => ({
-        name: tool.name, status: tool.status, ...(typeof tool.input?.file_path === 'string' ? { file: tool.input.file_path } : {}),
-      })) } : {}),
-    })) };
+    const charOffset = Math.max(0, options?.charOffset ?? 0);
+    const maxChars = Math.max(500, Math.min(16_000, options?.maxChars ?? 8_000));
+    const perTurnBudget = Math.max(500, Math.floor(maxChars / Math.max(1, turns.length)));
+    return { ...identity, model: child.model ?? 'default', turns: turns.map((turn, index) => {
+      const isLatest = index === turns.length - 1;
+      const rawReply = turn.answer ?? '';
+      const applyOffset = isLatest ? charOffset : 0;
+      const sliced = rawReply ? rawReply.slice(applyOffset, applyOffset + perTurnBudget) : null;
+      const truncated = rawReply.length > applyOffset + perTurnBudget;
+      return {
+        status: turn.status,
+        message: turn.task ? (turn.task.length > 1200 ? `${turn.task.slice(0, 1200)}…` : turn.task) : null,
+        reply: sliced,
+        ...(rawReply.length ? { replyChars: rawReply.length } : {}),
+        ...(truncated ? { truncated: true, ...(isLatest ? { nextOffset: applyOffset + perTurnBudget } : {}) } : {}),
+        ...(includeTools ? { tools: activityTools(turn.items).slice(-80).map(tool => ({
+          name: tool.name, status: tool.status, ...(typeof tool.input?.file_path === 'string' ? { file: tool.input.file_path } : {}),
+        })) } : {}),
+      };
+    }) };
   }
 
   children(masterId: string): Session[] {

@@ -19,8 +19,11 @@ READ_PATH_FIELDS = {
 }
 WRITE_PATH_FIELDS = ('Path', 'TargetFile', 'AbsolutePath', 'FilePath', 'DirectoryPath')
 DIRECT_BRAIN_READ_TOOLS = {'read_file', 'view_file', 'view_file_outline'}
+OWN_STEP_READ_TOOLS = {'read_file', 'view_file'}
 DIRECT_BRAIN_WRITE_TOOLS = {'write_file', 'edit_file', 'write_to_file', 'replace_file_content', 'multi_replace_file_content'}
 PROTECTED = {'.bin', '.git', '.claude', '.codex', '.gemini', '.clinavat', '.system_generated'}
+CONV_ID_RE = re.compile(r'^[A-Za-z0-9_-]{8,128}$')
+STEP_OUTPUT_REL_RE = re.compile(r'^[0-9]+/output\.txt$')
 SHORT_NAME_RE = re.compile(r'^\.?(?:git|bin)~\d+(?:\..*)?$', re.IGNORECASE)
 INVISIBLE_RE = re.compile(r'[\u200b-\u200f\u202a-\u202e\u2060\u206a-\u206f\ufeff]')
 WIN_DRIVE_RE = re.compile(r'^([A-Za-z]):[\\/](.*)$')
@@ -133,7 +136,48 @@ def validate_path(root, cwd, value, allow_brain=False, write_root=None):
         assert_safe_relative_segments(os.path.relpath(target, root), win_mode)
     return (mapped, rewritten)
 
+def is_own_step_output(payload, value):
+    conv_id = payload.get('conversationId')
+    brain = os.environ.get('CLINAVAT_AGY_BRAIN_ROOT')
+    if not isinstance(conv_id, str) or not CONV_ID_RE.match(conv_id) or not brain:
+        return False
+    lexical_brain = os.path.abspath(brain)
+    if os.path.islink(lexical_brain):
+        return False
+    try:
+        assert_basic_path(value)
+        real_brain = os.path.realpath(lexical_brain)
+        lexical_steps = os.path.join(lexical_brain, conv_id, '.system_generated', 'steps')
+        expected_steps = os.path.join(real_brain, conv_id, '.system_generated', 'steps')
+        real_steps = os.path.realpath(expected_steps)
+        if real_steps != expected_steps or os.path.commonpath((real_brain, real_steps)) != real_brain:
+            return False
+        cwd = payload.get('cwd') or os.environ.get('CLINAVAT_AGY_CWD') or '/'
+        lexical, real = path_targets(cwd, value)
+        if os.path.commonpath((real_steps, real)) != real_steps:
+            return False
+        real_rel = os.path.relpath(real, real_steps).replace('\\', '/')
+        if not STEP_OUTPUT_REL_RE.match(real_rel):
+            return False
+        lex_rel = None
+        if os.path.commonpath((lexical_steps, lexical)) == lexical_steps:
+            lex_rel = os.path.relpath(lexical, lexical_steps).replace('\\', '/')
+        elif os.path.commonpath((real_steps, lexical)) == real_steps:
+            lex_rel = os.path.relpath(lexical, real_steps).replace('\\', '/')
+        return bool(lex_rel and STEP_OUTPUT_REL_RE.match(lex_rel))
+    except Exception:
+        return False
+
+def all_own_step_outputs(payload, tool, arguments):
+    if tool not in OWN_STEP_READ_TOOLS:
+        return False
+    paths = [arguments[key] for key in READ_PATH_FIELDS[tool] if key in arguments and arguments[key] is not None]
+    return bool(paths) and all(is_own_step_output(payload, p) for p in paths)
+
 def validate_read(payload, tool, arguments):
+    # Allow every Super Agent read mode to inspect its own spilled CLI step output file (and nothing else outside the project).
+    if all_own_step_outputs(payload, tool, arguments):
+        return {}
     mode = os.environ['CLINAVAT_AGY_MODE']
     if mode in ('off', 'overview'):
         raise ValueError(os.environ['CLINAVAT_AGY_READ_DENIAL'])
@@ -213,6 +257,8 @@ def direct_decision(payload, call):
         return {'decision': 'allow'}
     arguments = call.get('args') or {}
     access = os.environ.get('CLINAVAT_AGY_ACCESS') or 'write'
+    if all_own_step_outputs(payload, name, arguments):
+        return {'decision': 'allow'}
     if name in DIRECT_BRAIN_READ_TOOLS and access != 'super':
         paths = [arguments[key] for key in READ_PATH_FIELDS[name] if key in arguments and arguments[key] is not None]
         if direct_paths_in_brain(payload, paths):

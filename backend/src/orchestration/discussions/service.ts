@@ -273,7 +273,7 @@ export class Discussions {
   }
 
   /** Full statements of a discussion hosted by this master, optionally filtered by round or participant. */
-  read(hostId: string, reference: string, round?: number, participant?: string) {
+  read(hostId: string, reference: string, round?: number, participant?: string, options?: { charOffset?: number; maxChars?: number }) {
     const discussion = reference.trim().toLowerCase() === 'latest'
       ? this.context.store.get<DiscussionRow>('SELECT * FROM discussions WHERE host_session_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1', hostId)
       : this.context.store.get<DiscussionRow>('SELECT * FROM discussions WHERE id=? AND host_session_id=?', reference.trim(), hostId);
@@ -288,17 +288,45 @@ export class Discussions {
       const name = (members.get(entry.session_id)?.agent_name ?? '').toLowerCase();
       return name === filterName || name.replace(/^d\d+-/, '') === filterName;
     });
+    const charOffset = Math.max(0, options?.charOffset ?? 0);
+    const maxChars = Math.max(500, Math.min(16_000, options?.maxChars ?? 8_000));
+    const totalChars = statements.reduce((sum, entry) => sum + entry.content.length, 0);
+    let cursor = 0;
+    let remaining = maxChars;
+    const paged: {
+      round: number; participant: string; engine: string; model: string; stance: string | null; status: string;
+      text: string; textChars: number; truncated?: true;
+    }[] = [];
+    for (const entry of statements) {
+      const start = cursor;
+      const end = cursor + entry.content.length;
+      cursor = end;
+      if (end <= charOffset || remaining <= 0) continue;
+      const localStart = Math.max(0, charOffset - start);
+      const take = Math.min(entry.content.length - localStart, remaining);
+      const member = members.get(entry.session_id);
+      const slice = entry.content.slice(localStart, localStart + take);
+      remaining -= slice.length;
+      paged.push({
+        round: entry.round,
+        participant: member?.agent_name ?? entry.session_id,
+        engine: member?.engine ?? 'unknown',
+        model: member?.model ?? 'default',
+        stance: member?.discussion_stance ?? null,
+        status: entry.status,
+        text: slice,
+        textChars: entry.content.length,
+        ...(localStart > 0 || localStart + take < entry.content.length ? { truncated: true } : {}),
+      });
+    }
+    const nextOffset = charOffset + (maxChars - remaining);
+    const truncated = nextOffset < totalChars;
     return {
       id: discussion.id, topic: discussion.topic, format: discussion.format, status: discussion.status,
       round: discussion.round, rounds: discussion.rounds, detail: discussion.detail,
-      statements: statements.map(entry => {
-        const member = members.get(entry.session_id);
-        return {
-          round: entry.round, participant: member?.agent_name ?? entry.session_id,
-          engine: member?.engine ?? 'unknown', model: member?.model ?? 'default',
-          stance: member?.discussion_stance ?? null, status: entry.status, text: entry.content,
-        };
-      }),
+      totalChars,
+      ...(truncated ? { truncated: true, nextOffset } : {}),
+      statements: paged,
     };
   }
 
