@@ -15,6 +15,8 @@
     "allow-disconnect-all",
     "allow-sync-known-hubs",
     "allow-confirm-host-fingerprint",
-    "allow-reject-host-fingerprint"
+    "allow-reject-host-fingerprint",
+    "allow-get-desktop-preferences",
+    "allow-set-close-to-tray"
   ]
 }

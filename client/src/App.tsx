@@ -13,12 +13,16 @@ import {
   disconnectHubDaemon,
   errorMessage,
   getDaemonStatus,
+  getDesktopPreferences,
   openHub,
   reconnectHubDaemon,
   rejectHostFingerprint,
+  setCloseToTray,
   setHubDaemonEnabled,
+  subscribeDesktopPreferences,
   syncKnownHubs,
   type DaemonBridgeSnapshot,
+  type DesktopPreferences,
   type PendingFingerprintInfo,
 } from "./native";
 
@@ -35,6 +39,8 @@ export default function App() {
   const [slow, setSlow] = useState(false);
   const [daemon, setDaemon] = useState<DaemonBridgeSnapshot | null>(null);
   const [daemonBusyKey, setDaemonBusyKey] = useState<string | null>(null);
+  const [desktopPrefs, setDesktopPrefs] = useState<DesktopPreferences | null>(null);
+  const [prefsBusy, setPrefsBusy] = useState(false);
   const [fpDialog, setFpDialog] = useState<PendingFingerprintInfo | null>(null);
   const [fpError, setFpError] = useState("");
   const [fpBusy, setFpBusy] = useState(false);
@@ -99,8 +105,11 @@ export default function App() {
     // Persists a packaged default that loadBook just added, then reconciles known Hubs with the daemon store.
     update(book);
     void syncHubsWithDaemon(book.hubs);
+    void getDesktopPreferences().then(setDesktopPrefs).catch(() => {});
+    const unsubscribePrefs = subscribeDesktopPreferences(setDesktopPrefs);
     const last = book.hubs.find((hub) => hub.id === book.lastHubId);
     if (claimLaunch() && book.openLastOnLaunch && last) void open(last, book);
+    return unsubscribePrefs;
   }, []);
 
   useEffect(() => {
@@ -126,6 +135,19 @@ export default function App() {
       setError(errorMessage(cause));
     } finally {
       setDaemonBusyKey(null);
+    }
+  }
+
+  async function handleCloseToTrayChange(enabled: boolean) {
+    setError("");
+    setPrefsBusy(true);
+    try {
+      const next = await setCloseToTray(enabled);
+      setDesktopPrefs(next);
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setPrefsBusy(false);
     }
   }
 
@@ -215,11 +237,14 @@ export default function App() {
               book={book}
               daemon={daemon}
               daemonBusyKey={daemonBusyKey}
+              desktopPrefs={desktopPrefs}
+              prefsBusy={prefsBusy}
               onOpen={(hub) => void open(hub, book)}
               onAdd={() => setScreen({ kind: "form", hub: null })}
               onEdit={(hub) => setScreen({ kind: "form", hub })}
               onRemove={remove}
               onLaunchChange={(openLastOnLaunch) => update({ ...book, openLastOnLaunch })}
+              onCloseToTrayChange={(enabled) => void handleCloseToTrayChange(enabled)}
               onToggleDaemon={(hub, enabled) =>
                 void runDaemonAction(hubKeyFromUrl(hub.url), () => setHubDaemonEnabled(hub.url, enabled))
               }

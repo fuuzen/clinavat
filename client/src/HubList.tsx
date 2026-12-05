@@ -1,17 +1,20 @@
 import { useState } from "react";
 import { Pencil, Plus, RefreshCw, Server, ShieldAlert, Trash2, Unplug, X } from "lucide-react";
 import { hubKeyFromUrl, type Hub, type HubBook } from "./hubs";
-import type { DaemonBridgeSnapshot, HubDaemonStatus, PendingFingerprintInfo } from "./native";
+import type { DaemonBridgeSnapshot, DesktopPreferences, HubDaemonStatus, PendingFingerprintInfo } from "./native";
 
 interface Props {
   book: HubBook;
   daemon: DaemonBridgeSnapshot | null;
   daemonBusyKey: string | null;
+  desktopPrefs: DesktopPreferences | null;
+  prefsBusy: boolean;
   onOpen: (hub: Hub) => void;
   onAdd: () => void;
   onEdit: (hub: Hub) => void;
   onRemove: (hub: Hub) => void;
   onLaunchChange: (openLastOnLaunch: boolean) => void;
+  onCloseToTrayChange: (enabled: boolean) => void;
   onToggleDaemon: (hub: Hub, enabled: boolean) => void;
   onReconnectDaemon: (hub: Hub) => void;
   onDisconnectDaemon: (hub: Hub) => void;
@@ -51,11 +54,14 @@ export default function HubList({
   book,
   daemon,
   daemonBusyKey,
+  desktopPrefs,
+  prefsBusy,
   onOpen,
   onAdd,
   onEdit,
   onRemove,
   onLaunchChange,
+  onCloseToTrayChange,
   onToggleDaemon,
   onReconnectDaemon,
   onDisconnectDaemon,
@@ -173,10 +179,23 @@ export default function HubList({
         <Plus size={16} />
         添加 Hub
       </button>
-      <label className="hub-launch">
-        <input type="checkbox" checked={book.openLastOnLaunch} onChange={(event) => onLaunchChange(event.target.checked)} />
-        启动时自动打开上次使用的 Hub
-      </label>
+      <div className="hub-options">
+        <label className="hub-launch">
+          <input type="checkbox" checked={book.openLastOnLaunch} onChange={(event) => onLaunchChange(event.target.checked)} />
+          启动时自动打开上次使用的 Hub
+        </label>
+        {desktopPrefs?.supported && (
+          <label className="hub-launch">
+            <input
+              type="checkbox"
+              checked={desktopPrefs.closeToTray}
+              disabled={prefsBusy}
+              onChange={(event) => onCloseToTrayChange(event.target.checked)}
+            />
+            关闭窗口时最小化到托盘
+          </label>
+        )}
+      </div>
     </>
   );
 }

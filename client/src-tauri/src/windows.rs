@@ -4,40 +4,19 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Manager, Runtime, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use crate::hub::HubState;
+pub use crate::window_spec::has_window_param;
+use crate::window_spec::{parse_window_request, rejection_key};
 use crate::{downloads, navigation, zoom, MAIN_WINDOW};
 
 /// Caps concurrent detached Hub windows to prevent runaway popup creation from a remote page.
 const MAX_CHILD_WINDOWS: usize = 16;
 
-const SETTINGS_TABS: &[&str] = &[
-  "account",
-  "usage",
-  "conversation",
-  "roster",
-  "archived",
-  "appearance",
-  "system",
-];
-
-const INSPECTOR_TABS: &[&str] = &["files", "changes", "terminal"];
-
-const ADMIN_TABS: &[&str] = &[
-  "overview",
-  "site",
-  "host",
-  "gateway",
-  "workspaces",
-  "connections",
-  "users",
-  "slots",
-  "usage",
-  "questions",
-];
-
 #[derive(Default)]
 struct ManagerState {
   in_flight: HashSet<String>,
   hub_epoch: u64,
+  hidden_children: Vec<String>,
+  hidden_to_tray: bool,
 }
 
 #[derive(Default)]
@@ -75,9 +54,46 @@ impl WindowManager {
     0
   }
 
-  fn bump_epoch(&self) {
+  fn record_hidden_children(&self, labels: Vec<String>) {
+    if let Ok(mut guard) = self.state.lock() {
+      if guard.hidden_to_tray {
+        for label in labels {
+          if !guard.hidden_children.contains(&label) {
+            guard.hidden_children.push(label);
+          }
+        }
+      } else {
+        guard.hidden_children = labels;
+        guard.hidden_to_tray = true;
+      }
+    }
+  }
+
+  fn note_hidden_child(&self, label: String) {
+    if let Ok(mut guard) = self.state.lock() {
+      if guard.hidden_to_tray && !guard.hidden_children.contains(&label) {
+        guard.hidden_children.push(label);
+      }
+    }
+  }
+
+  fn take_hidden_children(&self) -> Vec<String> {
+    if let Ok(mut guard) = self.state.lock() {
+      guard.hidden_to_tray = false;
+      return std::mem::take(&mut guard.hidden_children);
+    }
+    Vec::new()
+  }
+
+  fn is_hidden_to_tray(&self) -> bool {
+    self.state.lock().map(|guard| guard.hidden_to_tray).unwrap_or(false)
+  }
+
+  fn reset_for_hub_change(&self) {
     if let Ok(mut guard) = self.state.lock() {
       guard.hub_epoch = guard.hub_epoch.wrapping_add(1);
+      guard.hidden_children.clear();
+      guard.hidden_to_tray = false;
     }
   }
 }
@@ -103,201 +119,6 @@ impl<R: Runtime> Drop for InFlightGuard<R> {
       }
     }
   }
-}
-
-#[derive(Debug, Clone)]
-pub struct WindowSpec {
-  pub key: String,
-  pub label: String,
-  pub title: String,
-  pub width: f64,
-  pub height: f64,
-  pub min_width: f64,
-  pub min_height: f64,
-}
-
-/// Returns true when the URL explicitly targets the detached multi-window query protocol.
-pub fn has_window_param(url: &Url) -> bool {
-  url.query_pairs().any(|(key, _)| key == "window")
-}
-
-/// Parses and validates a same-origin detached window URL against the strict `?window=` allowlist.
-pub fn parse_window_request(url: &Url) -> Option<WindowSpec> {
-  let mut kind_param: Option<String> = None;
-  let mut project_id: Option<String> = None;
-  let mut project_name: Option<String> = None;
-  let mut session_id: Option<String> = None;
-  let mut title_param: Option<String> = None;
-  let mut file_path: Option<String> = None;
-  let mut tab: Option<String> = None;
-
-  for (k, v) in url.query_pairs() {
-    match k.as_ref() {
-      "window" => kind_param = Some(v.into_owned()),
-      "projectId" => project_id = Some(v.into_owned()),
-      "projectName" => project_name = Some(v.into_owned()),
-      "sessionId" => session_id = Some(v.into_owned()),
-      "title" => title_param = Some(v.into_owned()),
-      "path" => file_path = Some(v.into_owned()),
-      "tab" => tab = Some(v.into_owned()),
-      _ => {}
-    }
-  }
-
-  match kind_param.as_deref()? {
-    "settings" => {
-      if let Some(ref value) = tab {
-        let trimmed = value.trim();
-        if !trimmed.is_empty() && !SETTINGS_TABS.contains(&trimmed) {
-          return None;
-        }
-      }
-      Some(WindowSpec {
-        key: "settings".into(),
-        label: "win-settings".into(),
-        title: "工作台设置 — Clinavat".into(),
-        width: 980.0,
-        height: 680.0,
-        min_width: 680.0,
-        min_height: 500.0,
-      })
-    }
-    "admin" => {
-      if let Some(ref value) = tab {
-        let trimmed = value.trim();
-        if !trimmed.is_empty() && !ADMIN_TABS.contains(&trimmed) {
-          return None;
-        }
-      }
-      Some(WindowSpec {
-        key: "admin".into(),
-        label: "win-admin".into(),
-        title: "管理面板 — Clinavat".into(),
-        width: 1200.0,
-        height: 780.0,
-        min_width: 720.0,
-        min_height: 520.0,
-      })
-    }
-    "memory" => {
-      let pid = clean_param(project_id.as_deref(), 128)?;
-      let key = format!("memory:{pid}");
-      let title = clean_param(project_name.as_deref(), 120)
-        .map(|name| format!("项目记忆 · {name}"))
-        .unwrap_or_else(|| "项目记忆 — Clinavat".into());
-      Some(WindowSpec {
-        label: format!("win-mem-{:016x}", fnv1a_64(&key)),
-        key,
-        title,
-        width: 880.0,
-        height: 660.0,
-        min_width: 560.0,
-        min_height: 440.0,
-      })
-    }
-    "preview" => {
-      let pid = clean_param(project_id.as_deref(), 128)?;
-      let path = clean_param(file_path.as_deref(), 1024)?;
-      let key = format!("preview:{pid}:{path}");
-      let name = path.rsplit('/').next().filter(|segment| !segment.is_empty()).unwrap_or(&path);
-      Some(WindowSpec {
-        label: format!("win-prv-{:016x}", fnv1a_64(&key)),
-        key,
-        title: format!("{name} — 文件预览"),
-        width: 1120.0,
-        height: 760.0,
-        min_width: 560.0,
-        min_height: 440.0,
-      })
-    }
-    "session" => {
-      let sid = clean_param(session_id.as_deref(), 128)?;
-      if let Some(ref raw_pid) = project_id {
-        if !raw_pid.trim().is_empty() {
-          clean_param(Some(raw_pid.as_str()), 128)?;
-        }
-      }
-      let key = format!("session:{sid}");
-      let title = clean_param(title_param.as_deref(), 160)
-        .map(|name| format!("{name} — Clinavat"))
-        .unwrap_or_else(|| "对话 — Clinavat".into());
-      Some(WindowSpec {
-        label: format!("win-ses-{:016x}", fnv1a_64(&key)),
-        key,
-        title,
-        width: 1120.0,
-        height: 780.0,
-        min_width: 520.0,
-        min_height: 480.0,
-      })
-    }
-    "inspector" => {
-      let pid = clean_param(project_id.as_deref(), 128)?;
-      if let Some(ref value) = tab {
-        let trimmed = value.trim();
-        if !trimmed.is_empty() && !INSPECTOR_TABS.contains(&trimmed) {
-          return None;
-        }
-      }
-      let key = format!("inspector:{pid}");
-      let title = clean_param(project_name.as_deref(), 120)
-        .map(|name| format!("工作区 · {name}"))
-        .unwrap_or_else(|| "工作区 — Clinavat".into());
-      Some(WindowSpec {
-        label: format!("win-ins-{:016x}", fnv1a_64(&key)),
-        key,
-        title,
-        width: 920.0,
-        height: 720.0,
-        min_width: 420.0,
-        min_height: 440.0,
-      })
-    }
-    _ => None,
-  }
-}
-
-/// Best-effort logical key used to deliver an immediate `ok: false` ack when `?window=` validation fails.
-fn rejection_key(url: &Url) -> String {
-  let mut kind = String::new();
-  let mut pid = String::new();
-  let mut sid = String::new();
-  let mut path = String::new();
-  for (k, v) in url.query_pairs() {
-    match k.as_ref() {
-      "window" => kind = v.trim().to_string(),
-      "projectId" => pid = v.trim().to_string(),
-      "sessionId" => sid = v.trim().to_string(),
-      "path" => path = v.trim().to_string(),
-      _ => {}
-    }
-  }
-  match kind.as_str() {
-    "settings" => "settings".into(),
-    "admin" => "admin".into(),
-    "memory" => format!("memory:{pid}"),
-    "preview" => format!("preview:{pid}:{path}"),
-    "session" => format!("session:{sid}"),
-    "inspector" => format!("inspector:{pid}"),
-    _ => kind,
-  }
-}
-
-fn clean_param(raw: Option<&str>, max_bytes: usize) -> Option<String> {
-  let trimmed = raw?.trim();
-  if trimmed.is_empty() || trimmed.len() > max_bytes || trimmed.chars().any(|ch| ch.is_control()) {
-    return None;
-  }
-  Some(trimmed.to_string())
-}
-
-fn fnv1a_64(input: &str) -> u64 {
-  let mut hash: u64 = 0xcbf29ce484222325;
-  for byte in input.as_bytes() {
-    hash ^= u64::from(*byte);
-    hash = hash.wrapping_mul(0x100000001b3);
-  }
-  hash
 }
 
 /// Validates and asynchronously opens or focuses a detached Hub window.
@@ -387,7 +208,12 @@ pub fn open_if_allowed<R: Runtime>(app: &AppHandle<R>, source_label: &str, url: 
           let _ = window.destroy();
         } else {
           zoom::apply_initial_zoom(&window);
-          let _ = window.set_focus();
+          if manager.is_hidden_to_tray() {
+            let _ = window.hide();
+            manager.note_hidden_child(spec.label.clone());
+          } else {
+            let _ = window.set_focus();
+          }
         }
       }
       Err(err) => {
@@ -434,10 +260,61 @@ pub fn focus_main<R: Runtime>(app: &AppHandle<R>) {
   });
 }
 
-/// Bumps the Hub epoch before releasing locks, then destroys all non-main child windows outside any mutex.
+/// Hides all currently visible detached child windows and the main window to the tray without destroying them.
+pub fn hide_all_to_tray<R: Runtime>(app: &AppHandle<R>) {
+  let visible_children: Vec<(String, WebviewWindow<R>)> = app
+    .webview_windows()
+    .into_iter()
+    .filter(|(label, window)| label != MAIN_WINDOW && matches!(window.is_visible(), Ok(true)))
+    .collect();
+  let labels: Vec<String> = visible_children.iter().map(|(label, _)| label.clone()).collect();
+  if let Some(manager) = app.try_state::<WindowManager>() {
+    manager.record_hidden_children(labels);
+  }
+  for (_, child) in visible_children {
+    let _ = child.hide();
+  }
+  if let Some(main) = app.get_webview_window(MAIN_WINDOW) {
+    let _ = main.hide();
+  }
+}
+
+/// Restores the main window and any detached child windows that were hidden alongside it.
+pub fn restore_from_tray<R: Runtime>(app: &AppHandle<R>) {
+  let hidden_children = app
+    .try_state::<WindowManager>()
+    .map(|manager| manager.take_hidden_children())
+    .unwrap_or_default();
+  if let Some(main) = app.get_webview_window(MAIN_WINDOW) {
+    let _ = main.unminimize();
+    let _ = main.show();
+    let _ = main.set_focus();
+  }
+  for label in hidden_children {
+    if let Some(child) = app.get_webview_window(&label) {
+      let _ = child.unminimize();
+      let _ = child.show();
+    }
+  }
+}
+
+/// Returns true when the main window is hidden in the tray or currently not visible.
+pub fn is_main_hidden<R: Runtime>(app: &AppHandle<R>) -> bool {
+  let hidden_flag = app
+    .try_state::<WindowManager>()
+    .is_some_and(|manager| manager.is_hidden_to_tray());
+  if hidden_flag {
+    return true;
+  }
+  app
+    .get_webview_window(MAIN_WINDOW)
+    .is_some_and(|window| matches!(window.is_visible(), Ok(false)))
+}
+
+/// Bumps the Hub epoch and clears tray-hide bookkeeping before destroying all non-main child windows.
 pub fn close_all_children_now<R: Runtime>(app: &AppHandle<R>) {
   if let Some(manager) = app.try_state::<WindowManager>() {
-    manager.bump_epoch();
+    manager.reset_for_hub_change();
   }
   let children: Vec<WebviewWindow<R>> = app
     .webview_windows()

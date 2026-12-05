@@ -98,6 +98,30 @@ export function rejectHostFingerprint(hubUrl: string) {
   return invoke<DaemonBridgeSnapshot>("reject_host_fingerprint", { hubUrl });
 }
 
+export interface DesktopPreferences {
+  supported: boolean;
+  closeToTray: boolean;
+}
+
+export function getDesktopPreferences() {
+  return invoke<DesktopPreferences>("get_desktop_preferences");
+}
+
+export function setCloseToTray(enabled: boolean) {
+  return invoke<DesktopPreferences>("set_close_to_tray", { enabled });
+}
+
+export function subscribeDesktopPreferences(listener: (prefs: DesktopPreferences) => void) {
+  const handler = (event: Event) => {
+    const detail = (event as CustomEvent<DesktopPreferences>).detail;
+    if (detail && typeof detail.supported === "boolean" && typeof detail.closeToTray === "boolean") {
+      listener(detail);
+    }
+  };
+  window.addEventListener("clinavat:preferences", handler);
+  return () => window.removeEventListener("clinavat:preferences", handler);
+}
+
 export function errorMessage(error: unknown) {
   if (typeof error === "string") return error;
   return error instanceof Error ? error.message : "操作失败，请重试";

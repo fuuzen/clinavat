@@ -12,6 +12,8 @@ fn main() {
     "sync_known_hubs",
     "confirm_host_fingerprint",
     "reject_host_fingerprint",
+    "get_desktop_preferences",
+    "set_close_to_tray",
   ]);
   tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
     .expect("failed to run the Tauri build script");

@@ -34,6 +34,8 @@ mod imp {
     config_path: Option<PathBuf>,
     init_error: Option<String>,
     state: Mutex<BridgeState>,
+    app: Mutex<Option<tauri::AppHandle>>,
+    notified_fingerprints: Arc<Mutex<HashSet<(String, String)>>>,
   }
 
   impl DaemonBridge {
@@ -54,6 +56,8 @@ mod imp {
             config_path: Some(config_path),
             init_error: None,
             state: Mutex::new(BridgeState { hubs, config_error: loaded.load_error, config_corrupted: loaded.corrupted }),
+            app: Mutex::new(None),
+            notified_fingerprints: Arc::new(Mutex::new(HashSet::new())),
           }
         }
         Err(err) => Self {
@@ -61,7 +65,37 @@ mod imp {
           config_path: None,
           init_error: Some(err.to_string()),
           state: Mutex::new(BridgeState { hubs: BTreeMap::new(), config_error: None, config_corrupted: false }),
+          app: Mutex::new(None),
+          notified_fingerprints: Arc::new(Mutex::new(HashSet::new())),
         },
+      }
+    }
+
+    pub fn attach_app(&self, app: tauri::AppHandle) {
+      if let Ok(mut guard) = self.app.lock() {
+        *guard = Some(app);
+      }
+    }
+
+    fn app_handle(&self) -> Option<tauri::AppHandle> {
+      self.app.lock().ok().and_then(|guard| guard.clone())
+    }
+
+    fn notify_tray(&self) {
+      if let Some(app) = self.app_handle() {
+        crate::tray::refresh_daemon_status(&app);
+      }
+    }
+
+    fn clear_notified_fingerprint(&self, hub_key: &str) {
+      if let Ok(mut guard) = self.notified_fingerprints.lock() {
+        guard.retain(|(key, _)| key != hub_key);
+      }
+    }
+
+    fn clear_all_notified_fingerprints(&self) {
+      if let Ok(mut guard) = self.notified_fingerprints.lock() {
+        guard.clear();
       }
     }
 
@@ -76,15 +110,18 @@ mod imp {
     /// Starts supervisors for every persisted Hub that has `enabled = true` (must run inside async runtime).
     pub fn start_enabled(&self) {
       let Some(identity) = self.identity.as_ref() else { return };
-      let Ok(mut guard) = self.state.lock() else { return };
-      for rt in guard.hubs.values_mut() {
-        if rt.enabled && rt.supervisor.is_none() {
-          match spawn_supervisor(&rt.hub_url, Arc::clone(identity)) {
-            Ok(sup) => { rt.supervisor = Some(sup); rt.last_error = None; }
-            Err(err) => rt.last_error = Some(err),
+      {
+        let Ok(mut guard) = self.state.lock() else { return };
+        for (hub_key, rt) in guard.hubs.iter_mut() {
+          if rt.enabled && rt.supervisor.is_none() {
+            match self.spawn_supervisor(hub_key, &rt.hub_url, Arc::clone(identity)) {
+              Ok(sup) => { rt.supervisor = Some(sup); rt.last_error = None; }
+              Err(err) => rt.last_error = Some(err),
+            }
           }
         }
       }
+      self.notify_tray();
     }
 
     pub fn stop_all(&self) {
@@ -130,7 +167,7 @@ mod imp {
       if enabled {
         let needs_spawn = guard.hubs.get(&hub_key).is_none_or(|rt| rt.supervisor.is_none());
         let spawned = if needs_spawn {
-          match spawn_supervisor(&hub_url, Arc::clone(identity)) {
+          match self.spawn_supervisor(&hub_key, &hub_url, Arc::clone(identity)) {
             Ok(sup) => Some(sup),
             Err(err) => {
               let _ = persist_map(self.config_path.as_deref(), &old_map);
@@ -140,7 +177,7 @@ mod imp {
         } else {
           None
         };
-        let entry = guard.hubs.entry(hub_key).or_insert_with(|| HubRuntime {
+        let entry = guard.hubs.entry(hub_key.clone()).or_insert_with(|| HubRuntime {
           hub_url: hub_url.clone(), enabled: true, supervisor: None, last_error: None,
         });
         entry.hub_url = hub_url;
@@ -148,7 +185,7 @@ mod imp {
         entry.last_error = None;
         if let Some(sup) = spawned { entry.supervisor = Some(sup); }
       } else {
-        let entry = guard.hubs.entry(hub_key).or_insert_with(|| HubRuntime {
+        let entry = guard.hubs.entry(hub_key.clone()).or_insert_with(|| HubRuntime {
           hub_url: hub_url.clone(), enabled: false, supervisor: None, last_error: None,
         });
         entry.hub_url = hub_url;
@@ -158,6 +195,10 @@ mod imp {
       guard.config_error = None;
       guard.config_corrupted = false;
       drop(guard);
+      if !enabled {
+        self.clear_notified_fingerprint(&hub_key);
+      }
+      self.notify_tray();
       Ok(self.snapshot())
     }
 
@@ -175,7 +216,7 @@ mod imp {
       let spawned = if can_wake {
         None
       } else {
-        match spawn_supervisor(&hub_url, Arc::clone(identity)) {
+        match self.spawn_supervisor(&hub_key, &hub_url, Arc::clone(identity)) {
           Ok(sup) => Some(sup),
           Err(err) => {
             let _ = persist_map(self.config_path.as_deref(), &old_map);
@@ -197,6 +238,7 @@ mod imp {
       guard.config_error = None;
       guard.config_corrupted = false;
       drop(guard);
+      self.notify_tray();
       Ok(self.snapshot())
     }
 
@@ -212,6 +254,8 @@ mod imp {
         guard.config_corrupted = false;
       }
       drop(guard);
+      self.clear_all_notified_fingerprints();
+      self.notify_tray();
       Ok(self.snapshot())
     }
 
@@ -223,8 +267,8 @@ mod imp {
       let mut guard = self.state.lock().map_err(|_| "守护进程状态锁异常".to_string())?;
       let orphans: Vec<String> = guard.hubs.keys().filter(|k| !known_keys.contains(*k)).cloned().collect();
       if !orphans.is_empty() {
-        for key in orphans {
-          if let Some(mut rt) = guard.hubs.remove(&key) {
+        for key in &orphans {
+          if let Some(mut rt) = guard.hubs.remove(key) {
             if let Some(sup) = rt.supervisor.take() { sup.stop(); }
           }
         }
@@ -233,6 +277,10 @@ mod imp {
         }
       }
       drop(guard);
+      for key in orphans {
+        self.clear_notified_fingerprint(&key);
+      }
+      self.notify_tray();
       Ok(self.snapshot())
     }
 
@@ -242,6 +290,8 @@ mod imp {
         .hubs.get(&hub_key).and_then(|rt| rt.supervisor.clone())
         .ok_or_else(|| "当前 Hub 没有待确认指纹的守护进程".to_string())?;
       sup.confirm_host_fingerprint(fingerprint).map_err(|e| e.to_string())?;
+      self.clear_notified_fingerprint(&hub_key);
+      self.notify_tray();
       Ok(self.snapshot())
     }
 
@@ -257,6 +307,8 @@ mod imp {
         guard.config_corrupted = false;
       }
       drop(guard);
+      self.clear_notified_fingerprint(&hub_key);
+      self.notify_tray();
       Ok(self.snapshot())
     }
 
@@ -265,16 +317,46 @@ mod imp {
         self.init_error.clone().unwrap_or_else(|| "守护进程身份初始化失败".into())
       })
     }
+
+    fn spawn_supervisor(&self, hub_key: &str, hub_url: &str, identity: Arc<DeviceIdentity>) -> Result<Arc<DaemonSupervisor>, String> {
+      let sup = Arc::new(DaemonSupervisor::with_identity(DaemonConfig::new(hub_url), identity).map_err(|e| e.to_string())?);
+      let rx = sup.subscribe_state();
+      let _ = sup.start();
+      if let Some(app) = self.app_handle() {
+        spawn_state_watcher(app, Arc::clone(&self.notified_fingerprints), hub_key.to_string(), rx);
+      }
+      Ok(sup)
+    }
   }
 
   impl Drop for DaemonBridge {
     fn drop(&mut self) { self.stop_all(); }
   }
 
-  fn spawn_supervisor(hub_url: &str, identity: Arc<DeviceIdentity>) -> Result<Arc<DaemonSupervisor>, String> {
-    let sup = Arc::new(DaemonSupervisor::with_identity(DaemonConfig::new(hub_url), identity).map_err(|e| e.to_string())?);
-    let _ = sup.start();
-    Ok(sup)
+  fn spawn_state_watcher(
+    app: tauri::AppHandle,
+    notified: Arc<Mutex<HashSet<(String, String)>>>,
+    hub_key: String,
+    mut rx: tokio::sync::watch::Receiver<DaemonState>,
+  ) {
+    tauri::async_runtime::spawn(async move {
+      loop {
+        let state = rx.borrow_and_update().clone();
+        crate::tray::refresh_daemon_status(&app);
+        if let DaemonState::AwaitingFingerprint(pending) = state {
+          let dedup_key = (hub_key.clone(), pending.host_key_fingerprint);
+          let is_first = notified.lock().map(|mut set| set.insert(dedup_key)).unwrap_or(false);
+          if is_first && crate::windows::is_main_hidden(&app) {
+            crate::windows::restore_from_tray(&app);
+            crate::hub::return_home(&app);
+          }
+        }
+        if rx.changed().await.is_err() {
+          break;
+        }
+      }
+      crate::tray::refresh_daemon_status(&app);
+    });
   }
 
   fn to_persisted_map(hubs: &BTreeMap<String, HubRuntime>) -> BTreeMap<String, PersistedHubDaemon> {

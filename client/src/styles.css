@@ -56,6 +56,7 @@ body { background: var(--bg); }
 .hub-label small,
 .hub-url { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .hub-add { align-self: flex-start; }
+.hub-options { display: flex; flex-direction: column; gap: 10px; }
 .hub-launch { flex-direction: row; align-items: center; gap: 9px; font-size: 13px; font-weight: 400; }
 .hub-launch input,
 .daemon-switch input { width: 15px; height: 15px; margin: 0; padding: 0; accent-color: var(--accent); }
