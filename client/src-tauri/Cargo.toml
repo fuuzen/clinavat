@@ -1,6 +1,6 @@
 [package]
 name = "clinavat-client"
-version = "0.1.0"
+version = "0.1.1"
 description = "Clinavat desktop and mobile client"
 edition = "2021"
 publish = false

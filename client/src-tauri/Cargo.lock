@@ -640,7 +640,7 @@ dependencies = [
 
 [[package]]
 name = "clinavat-client"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clinavat-daemon",
  "serde",
@@ -655,7 +655,7 @@ dependencies = [
 
 [[package]]
 name = "clinavat-daemon"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "bytes",
