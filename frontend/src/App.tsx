@@ -185,7 +185,14 @@ export default function App() {
       const targetProject = overviewRef.current?.projects.find((item) => item.id === message.projectId);
       if (targetProject && selectedProjectRef.current !== targetProject.id) select(targetProject);
       setInspectorOpen(true);
-      setInspectorRequest({ tab: "files", path: message.path, id: Date.now() });
+      setInspectorRequest({
+        tab: "files",
+        path: message.path,
+        kind: message.kind,
+        line: message.line,
+        endLine: message.endLine,
+        id: Date.now() + Math.random(),
+      });
     }
   }), [refresh, openSession, select, selectedProjectRef]);
 
@@ -282,6 +289,22 @@ export default function App() {
       onFallback: () => setDialog({ type: "memory", project: target }),
     });
   }, []);
+  const locateInInspector = useCallback(
+    (targetPath: string, kind: "file" | "directory", line?: number, endLine?: number) => {
+      if (!project) return;
+      setInspectorOpen(true);
+      setInspectorRequest({ tab: "files", path: targetPath, kind, line, endLine, id: Date.now() + Math.random() });
+      broadcastWindowEvent({
+        type: "locate-file",
+        projectId: project.id,
+        path: targetPath,
+        kind,
+        ...(line !== undefined ? { line } : {}),
+        ...(endLine !== undefined ? { endLine } : {}),
+      });
+    },
+    [project],
+  );
   const createProject = (host?: DevHost) => {
     if (!overview?.hosts.length) setDialog({ type: "host" });
     else setDialog({ type: "project", host });
@@ -387,6 +410,7 @@ export default function App() {
           onQuestionsChange={changeQuestions}
           onNotice={notify}
           onDiff={() => { setInspectorRequest({ tab: "changes", id: Date.now() }); setInspectorOpen(true); }}
+          onLocatePath={locateInInspector}
           onSlotChange={changeSlot}
           onPause={runControl.pause}
           onResume={runControl.resume}

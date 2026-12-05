@@ -34,6 +34,9 @@ interface Props {
   projectId: string;
   projectName?: string;
   path: string;
+  line?: number;
+  endLine?: number;
+  locateKey?: number;
   refresh: number;
   standalone?: boolean;
   onBack: () => void;
@@ -58,6 +61,9 @@ export default function FilePreview({
   projectId,
   projectName,
   path,
+  line,
+  endLine,
+  locateKey,
   refresh,
   standalone = false,
   onBack,
@@ -67,6 +73,11 @@ export default function FilePreview({
   onDetach,
   onLocateInMain,
 }: Props) {
+  const validLine = typeof line === "number" && Number.isSafeInteger(line) && line >= 1 ? line : undefined;
+  const validEndLine =
+    validLine !== undefined && typeof endLine === "number" && Number.isSafeInteger(endLine) && endLine >= validLine
+      ? endLine
+      : undefined;
   const [meta, setMeta] = useState<FileMeta | null>(null);
   // A metadata request still in flight when a save lands would otherwise bring back the version before it.
   const localWrites = useRef(0);
@@ -79,7 +90,7 @@ export default function FilePreview({
   const unsaved = editing.editing && editing.dirty;
   const [error, setError] = useState("");
   const [expanded, setExpanded] = useState(false);
-  const [showSource, setShowSource] = useState(false);
+  const [showSource, setShowSource] = useState(() => validLine !== undefined && !!kindInfo[detectKind(path)].hasSource);
   const [wrap, setWrap] = useState(() => localStorage.getItem(wrapPreference) === "1");
   const [heavyConfirmed, setHeavyConfirmed] = useState(false);
   // The viewer lives in a detached node that is moved between the sidebar and the modal, so expanding never remounts it.
@@ -92,6 +103,12 @@ export default function FilePreview({
     setShowSource(false);
     setHeavyConfirmed(false);
   }, [projectId, path]);
+  useEffect(() => {
+    // Switch rich preview kinds with a source view into source mode so line highlighting is visible.
+    if (validLine !== undefined && kindInfo[detectKind(path)].hasSource) {
+      setShowSource(true);
+    }
+  }, [projectId, path, validLine, locateKey]);
   useEffect(() => {
     let cancelled = false;
     const writes = localWrites.current;
@@ -212,7 +229,16 @@ export default function FilePreview({
     body = (
       <RendererBoundary key={`${path}:${source.mtime}`} fallback={<PreviewMessage source={source} title="预览出现问题" detail="渲染这个文件时发生错误，可以下载后查看。" />}>
         <Suspense fallback={<PreviewLoading />}>
-          <Renderer source={source} expanded={effectiveExpanded} showSource={sourceVisible} wrap={wrap} onOpen={onOpen} />
+          <Renderer
+            source={source}
+            expanded={effectiveExpanded}
+            showSource={sourceVisible}
+            wrap={wrap}
+            line={validLine}
+            endLine={validEndLine}
+            locateKey={locateKey}
+            onOpen={onOpen}
+          />
         </Suspense>
       </RendererBoundary>
     );

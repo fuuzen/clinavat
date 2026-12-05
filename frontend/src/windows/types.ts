@@ -39,6 +39,8 @@ export interface PreviewWindowTarget {
   projectId: string;
   path: string;
   projectName?: string;
+  line?: number;
+  endLine?: number;
 }
 
 export interface SettingsWindowTarget {
@@ -91,7 +93,23 @@ export type WindowSyncMessage =
   | { type: "memory-changed"; projectId: string; sender: string }
   | { type: "open-session"; sessionId: string; projectId?: string; sender: string }
   | { type: "open-project"; projectId: string; sender: string }
-  | { type: "locate-file"; projectId: string; path: string; sender: string }
+  | {
+      type: "locate-file";
+      projectId: string;
+      path: string;
+      kind?: "file" | "directory";
+      line?: number;
+      endLine?: number;
+      sender: string;
+    }
+  | {
+      type: "preview-locate";
+      projectId: string;
+      path: string;
+      line?: number;
+      endLine?: number;
+      sender: string;
+    }
   | { type: "settings-tab"; tab: SettingsTab; sender: string }
   | { type: "admin-tab"; tab: AdminTab; sender: string }
   | { type: "window-ready"; key: string; sender: string }
@@ -108,7 +126,21 @@ export type WindowSyncPayload =
   | { type: "memory-changed"; projectId: string }
   | { type: "open-session"; sessionId: string; projectId?: string }
   | { type: "open-project"; projectId: string }
-  | { type: "locate-file"; projectId: string; path: string }
+  | {
+      type: "locate-file";
+      projectId: string;
+      path: string;
+      kind?: "file" | "directory";
+      line?: number;
+      endLine?: number;
+    }
+  | {
+      type: "preview-locate";
+      projectId: string;
+      path: string;
+      line?: number;
+      endLine?: number;
+    }
   | { type: "settings-tab"; tab: SettingsTab }
   | { type: "admin-tab"; tab: AdminTab }
   | { type: "window-ready"; key: string }
@@ -140,6 +172,27 @@ export function isValidAdminTab(value: string | null | undefined): value is Admi
 export function isValidInspectorTab(value: string | null | undefined): value is InspectorTab {
   if (typeof value !== "string") return false;
   return (INSPECTOR_TABS as readonly string[]).includes(value.trim());
+}
+
+function parsePositiveLine(value: string | null | undefined): number | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (!/^[1-9]\d*$/.test(trimmed)) return undefined;
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : undefined;
+}
+
+export function normalizeLineRange(
+  line?: number,
+  endLine?: number,
+): { line?: number; endLine?: number } {
+  if (typeof line !== "number" || !Number.isSafeInteger(line) || line < 1) {
+    return {};
+  }
+  if (typeof endLine === "number" && Number.isSafeInteger(endLine) && endLine >= line) {
+    return { line, endLine };
+  }
+  return { line };
 }
 
 function cleanParam(value: string | null | undefined, maxBytes: number): string | null {
@@ -189,9 +242,17 @@ export function parseDetachedWindowFromSearch(search: string): DetachedWindowTar
     const path = cleanParam(params.get("path"), MAX_PREVIEW_PATH_BYTES);
     if (!projectId || !path) return null;
     const projectName = cleanParam(params.get("projectName"), MAX_PROJECT_NAME_BYTES) ?? undefined;
-    return projectName
-      ? { kind: "preview", projectId, path, projectName }
-      : { kind: "preview", projectId, path };
+    const range = normalizeLineRange(
+      parsePositiveLine(params.get("line")),
+      parsePositiveLine(params.get("endLine")),
+    );
+    return {
+      kind: "preview",
+      projectId,
+      path,
+      ...(projectName ? { projectName } : {}),
+      ...range,
+    };
   }
   if (kind === "session") {
     const sessionId = cleanParam(params.get("sessionId"), MAX_PROJECT_ID_BYTES);
@@ -276,6 +337,13 @@ export function buildDetachedWindowUrl(
       const safeName = truncateUtf8(target.projectName, MAX_PROJECT_NAME_BYTES);
       if (safeName && !CONTROL_CHAR_RE.test(safeName)) {
         url.searchParams.set("projectName", safeName);
+      }
+    }
+    const range = normalizeLineRange(target.line, target.endLine);
+    if (range.line !== undefined) {
+      url.searchParams.set("line", String(range.line));
+      if (range.endLine !== undefined) {
+        url.searchParams.set("endLine", String(range.endLine));
       }
     }
   }

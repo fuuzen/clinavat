@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { AlertCircle } from "lucide-react";
 import { useSiteSettings } from "../site/store";
 import type { Overview } from "../types";
-import Inspector from "../components/Inspector";
+import Inspector, { type InspectorTabRequest } from "../components/Inspector";
 import { subscribeWindowEvents } from "./channel";
 import { closeCurrentWindow, focusMainWindow } from "./launcher";
 import type { InspectorWindowTarget } from "./types";
@@ -16,6 +16,7 @@ interface Props {
 export default function InspectorWindow({ target, overview, onRefresh }: Props) {
   const siteSettings = useSiteSettings();
   const [refreshTick, setRefreshTick] = useState(0);
+  const [tabRequest, setTabRequest] = useState<InspectorTabRequest>();
 
   const project = overview.projects.find((item) => item.id === target.projectId);
   const host = overview.hosts.find((item) => item.id === project?.dev_host_id);
@@ -29,6 +30,15 @@ export default function InspectorWindow({ target, overview, onRefresh }: Props) 
     return subscribeWindowEvents((message) => {
       if (message.type === "file-saved" && message.projectId === target.projectId) {
         setRefreshTick((value) => value + 1);
+      } else if (message.type === "locate-file" && message.projectId === target.projectId) {
+        setTabRequest({
+          tab: "files",
+          path: message.path,
+          kind: message.kind,
+          line: message.line,
+          endLine: message.endLine,
+          id: Date.now() + Math.random(),
+        });
       } else if (message.type === "overview-changed") {
         void onRefresh().catch(() => undefined);
       }
@@ -58,6 +68,7 @@ export default function InspectorWindow({ target, overview, onRefresh }: Props) 
       <Inspector
         standalone
         initialTab={target.tab}
+        tabRequest={tabRequest}
         project={project}
         host={host}
         refresh={refreshTick}

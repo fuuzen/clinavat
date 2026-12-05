@@ -111,7 +111,7 @@ const TurnProcess = memo(function TurnProcess({ turn, segment }: { turn: Turn; s
             <div key={group.id} className={`activity-text activity-${group.kind}`}>
               {group.kind === "reasoning" && <span className="reasoning-label">思考摘要</span>}
               {group.kind === "notice" && <span className="reasoning-label">API 重试</span>}
-              {group.text && <Markdown text={group.text} />}
+              {group.text && <Markdown text={group.text} streaming={live && !group.final} />}
             </div>
           ))}
           {items.length === 0 && <p className="activity-placeholder">{paused ? "任务已暂停，点击继续即可恢复。" : running ? "智能体正在处理任务…" : "本轮没有额外的执行记录。"}</p>}

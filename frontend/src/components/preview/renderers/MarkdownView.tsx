@@ -43,7 +43,7 @@ function outline(markdown: string): Heading[] {
   return headings;
 }
 
-export default function MarkdownView({ source, expanded, showSource, wrap, onOpen }: RendererProps) {
+export default function MarkdownView({ source, expanded, showSource, wrap, line, endLine, locateKey, onOpen }: RendererProps) {
   const markdown = source.content ?? "";
   const { meta, body } = useMemo(() => splitFrontMatter(markdown), [markdown]);
   const headings = useMemo(() => outline(body), [body]);
@@ -139,7 +139,15 @@ export default function MarkdownView({ source, expanded, showSource, wrap, onOpe
   if (showSource) {
     return (
       <div className="preview-scroll">
-        <CodeBlock code={markdown} language="markdown" numbered wrap={wrap} />
+        <CodeBlock
+          code={markdown}
+          language="markdown"
+          numbered
+          wrap={wrap}
+          line={line}
+          endLine={endLine}
+          locateKey={locateKey}
+        />
       </div>
     );
   }

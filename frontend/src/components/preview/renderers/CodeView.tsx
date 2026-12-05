@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { FileX2 } from "lucide-react";
 import { highlight, languageFor } from "../highlight";
 import type { RendererProps } from "../fileKinds";
@@ -9,10 +9,22 @@ interface CodeBlockProps {
   language?: string;
   numbered?: boolean;
   wrap?: boolean;
+  line?: number;
+  endLine?: number;
+  locateKey?: number;
 }
 
-export function CodeBlock({ code, language, numbered = false, wrap = false }: CodeBlockProps) {
+export function CodeBlock({
+  code,
+  language,
+  numbered = false,
+  wrap = false,
+  line,
+  endLine,
+  locateKey,
+}: CodeBlockProps) {
   const [html, setHtml] = useState<string>();
+  const containerRef = useRef<HTMLDivElement>(null);
   const trimmed = code.replace(/\n$/, "");
   useEffect(() => {
     let cancelled = false;
@@ -27,16 +39,34 @@ export function CodeBlock({ code, language, numbered = false, wrap = false }: Co
   }, [trimmed, language]);
   const lines = useMemo(() => trimmed.split("\n"), [trimmed]);
   const lineCount = lines.length;
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const lineNodes = container.querySelectorAll<HTMLElement>(".line");
+    for (const node of lineNodes) {
+      node.classList.remove("line-highlighted");
+    }
+    if (typeof line !== "number" || !Number.isSafeInteger(line) || line < 1 || lineNodes.length === 0) {
+      return;
+    }
+    const start = Math.min(Math.max(1, line), lineNodes.length);
+    const rawEnd = typeof endLine === "number" && Number.isSafeInteger(endLine) && endLine >= line ? endLine : line;
+    const end = Math.min(Math.max(start, rawEnd), lineNodes.length);
+    for (let index = start; index <= end; index++) {
+      lineNodes[index - 1]?.classList.add("line-highlighted");
+    }
+    lineNodes[start - 1]?.scrollIntoView({ block: "center" });
+  }, [html, lines.length, line, endLine, locateKey]);
   const className = `code-block${numbered ? " numbered" : ""}${wrap ? " wrap" : ""}`;
   const style = { "--gutter": `${String(lineCount).length + 2.4}ch` } as CSSProperties;
-  if (html) return <div className={className} style={style} dangerouslySetInnerHTML={{ __html: html }} />;
+  if (html) return <div ref={containerRef} className={className} style={style} dangerouslySetInnerHTML={{ __html: html }} />;
   return (
-    <div className={className} style={style}>
+    <div ref={containerRef} className={className} style={style}>
       <pre className="shiki">
         <code>
-          {lines.map((line, index) => (
+          {lines.map((lineText, index) => (
             <span className="line" key={index}>
-              {line}
+              {lineText}
             </span>
           ))}
         </code>
@@ -45,12 +75,20 @@ export function CodeBlock({ code, language, numbered = false, wrap = false }: Co
   );
 }
 
-export default function CodeView({ source, wrap }: RendererProps) {
+export default function CodeView({ source, wrap, line, endLine, locateKey }: RendererProps) {
   const code = source.content ?? "";
   if (!code) return <PreviewMessage source={source} icon={FileX2} title="这是一个空文件" />;
   return (
     <div className="preview-scroll">
-      <CodeBlock code={code} language={languageFor(source.path)} numbered wrap={wrap} />
+      <CodeBlock
+        code={code}
+        language={languageFor(source.path)}
+        numbered
+        wrap={wrap}
+        line={line}
+        endLine={endLine}
+        locateKey={locateKey}
+      />
     </div>
   );
 }

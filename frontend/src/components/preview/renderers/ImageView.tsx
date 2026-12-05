@@ -9,7 +9,7 @@ const minScale = 0.05;
 const maxScale = 16;
 const clamp = (value: number) => Math.min(maxScale, Math.max(minScale, value));
 
-export default function ImageView({ source, showSource, wrap }: RendererProps) {
+export default function ImageView({ source, showSource, wrap, line, endLine, locateKey }: RendererProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number; originX: number; originY: number } | null>(null);
   const [natural, setNatural] = useState<{ width: number; height: number } | null>(null);
@@ -45,7 +45,7 @@ export default function ImageView({ source, showSource, wrap }: RendererProps) {
   if (showSource) {
     return (
       <div className="preview-scroll">
-        <CodeBlock code={source.content ?? ""} language="xml" numbered wrap={wrap} />
+        <CodeBlock code={source.content ?? ""} language="xml" numbered wrap={wrap} line={line} endLine={endLine} locateKey={locateKey} />
       </div>
     );
   }

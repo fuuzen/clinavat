@@ -49,7 +49,7 @@ function OutputView({ output }: { output: Output }) {
   return null;
 }
 
-export default function NotebookView({ source, showSource, wrap }: RendererProps) {
+export default function NotebookView({ source, showSource, wrap, line, endLine, locateKey }: RendererProps) {
   const content = source.content ?? "";
   const notebook = useMemo(() => {
     try {
@@ -61,7 +61,7 @@ export default function NotebookView({ source, showSource, wrap }: RendererProps
   if (showSource) {
     return (
       <div className="preview-scroll">
-        <CodeBlock code={content} language="json" numbered wrap={wrap} />
+        <CodeBlock code={content} language="json" numbered wrap={wrap} line={line} endLine={endLine} locateKey={locateKey} />
       </div>
     );
   }

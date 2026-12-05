@@ -1,25 +1,14 @@
 import { memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { Check, ChevronDown, ChevronUp, Copy, GitBranch, Workflow } from "lucide-react";
 import { formatTime } from "../../api";
 import type { Message, Turn } from "../../types";
-import DiagramBlock from "../diagrams/DiagramBlock";
-import { diagramFence } from "../diagrams/fence";
 import { messageImageIds } from "./composer/imageAttachments";
 import type { AgentEngine } from "../../engines";
 import AgentReports from "./agents/AgentReports";
+import { ChatMarkdownBody } from "./markdown/MarkdownElements";
 
-const markdownRemarkPlugins = [remarkGfm];
-const components: Components = {
-  pre({ children }) {
-    const diagram = diagramFence(children);
-    return diagram ? <DiagramBlock {...diagram} /> : <pre>{children}</pre>;
-  },
-};
-
-export const Markdown = memo(function Markdown({ text }: { text: string }) {
-  return <div className="markdown"><ReactMarkdown remarkPlugins={markdownRemarkPlugins} components={components}>{text}</ReactMarkdown></div>;
+export const Markdown = memo(function Markdown({ text, streaming = false }: { text: string; streaming?: boolean }) {
+  return <ChatMarkdownBody text={text} streaming={streaming} />;
 });
 
 // A pasted log or spec would otherwise push the rest of the conversation off screen.

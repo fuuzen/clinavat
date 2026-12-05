@@ -443,6 +443,23 @@
 .code-block.numbered .line:hover::before {
   color: var(--text-secondary);
 }
+.code-block .line.line-highlighted {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.code-block.numbered .line.line-highlighted:hover {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.code-block.numbered .line.line-highlighted::before {
+  color: var(--accent);
+  font-weight: 600;
+}
+:root[data-theme-mode="light"] .code-block .line.line-highlighted {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+:root[data-theme-mode="light"] .code-block.numbered .line.line-highlighted:hover {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+}
 .code-block.wrap .shiki {
   width: auto;
 }

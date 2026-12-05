@@ -195,7 +195,7 @@ const ConversationTurns = memo(function ConversationTurns(props: Props) {
             <strong>{agentName}</strong>
             <span className="stream-indicator">正在生成</span>
           </div>
-          <Markdown text={props.streaming} />
+          <Markdown text={props.streaming} streaming />
         </article>
       )}
       {props.turns.length === 0 && props.tools.length > 0 && (

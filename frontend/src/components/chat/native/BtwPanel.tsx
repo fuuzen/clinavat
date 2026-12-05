@@ -68,7 +68,7 @@ const BtwExchangeCard = memo(function BtwExchangeCard({ item, readOnly, onCancel
       </div>
       <div className="btw-answer">
         {item.answer ? (
-          <Markdown text={item.answer} />
+          <Markdown text={item.answer} streaming={item.status === "running"} />
         ) : item.status === "running" ? (
           <div className="btw-thinking">
             <span className="thinking-dots"><i /><i /><i /></span>

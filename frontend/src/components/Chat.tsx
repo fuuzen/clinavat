@@ -29,6 +29,7 @@ import AgentPanel from "./chat/agents/AgentPanel";
 import { useCodexGoal } from "./chat/native/useCodexGoal";
 import { useAgentBehavior, useChatPermissionMode } from "./chat/native/useAgentBehavior";
 import { useChatCommands } from "./chat/native/useChatCommands";
+import { MarkdownLinkProvider, type LocateProjectPathHandler } from "./chat/markdown/MarkdownLinkContext";
 import { isClientHost, isProjectWorkspaceReady } from "./hosts/client-device";
 import type {
   AccountSelection,
@@ -78,6 +79,7 @@ interface Props {
   onQuestionsChange: (sessionId: string, value: QuestionPreference) => Promise<void>;
   onNotice: (message: string, kind?: "error" | "success") => void;
   onDiff: () => void;
+  onLocatePath?: LocateProjectPathHandler;
   onSlotChange: (sessionId: string, selection: AccountSelection) => Promise<void>;
   onPermissionChange: (sessionId: string, mode: PermissionMode) => Promise<void>;
   onStop: () => void;
@@ -272,58 +274,65 @@ export default function Chat(props: Props) {
               onNotice={props.onNotice}
             />
           ) : (
-            <div className="conversation">
-              {props.loading ? (
-                <div className="loading-state">
-                  <LoaderCircle className="spin" size={22} />
-                  <span>正在加载对话…</span>
-                </div>
-              ) : props.messages.length === 0 && props.turns.length === 0 && btw.exchanges.length === 0 && !props.streaming ? (
-                <ProjectWelcome
-                  project={project}
-                  host={host}
-                  syncProgress={props.syncProgress}
-                  maintenance={maintenance}
-                  onPickPrompt={(text) => {
-                    writeComposerDraft(getComposerDraftKey(overview.user.id, project.id, session?.id), text);
-                    composerRef.current?.focus();
-                  }}
-                />
-              ) : (
-                <>
-                  {session && <ForkOrigin session={session} sessions={overview.sessions} onOpen={props.onOpenSession} />}
-                  {session && <AgentOrigin session={session} sessions={overview.sessions} onOpen={props.onOpenSession} />}
-                  <ConversationTurns
-                    messages={props.messages}
-                    turns={props.turns}
-                    btwExchanges={btw.exchanges}
-                    btwReadOnly={maintenance || !!session?.archived_at}
-                    onCancelBtw={(id) => void btw.cancel(id)}
-                    onRemoveBtw={(id) => void btw.remove(id)}
-                    streaming={props.streaming}
-                    tools={props.tools}
-                    username={overview.user.username}
-                    engine={session?.engine}
-                    onFork={session && !maintenance ? props.onFork : undefined}
+            <MarkdownLinkProvider
+              project={project}
+              session={session}
+              host={host}
+              onLocatePath={props.onLocatePath}
+            >
+              <div className="conversation">
+                {props.loading ? (
+                  <div className="loading-state">
+                    <LoaderCircle className="spin" size={22} />
+                    <span>正在加载对话…</span>
+                  </div>
+                ) : props.messages.length === 0 && props.turns.length === 0 && btw.exchanges.length === 0 && !props.streaming ? (
+                  <ProjectWelcome
+                    project={project}
+                    host={host}
+                    syncProgress={props.syncProgress}
+                    maintenance={maintenance}
+                    onPickPrompt={(text) => {
+                      writeComposerDraft(getComposerDraftKey(overview.user.id, project.id, session?.id), text);
+                      composerRef.current?.focus();
+                    }}
                   />
-                </>
-              )}
-              <GoalPanel control={goal} />
-              <ActionInbox
-                session={session}
-                sessions={overview.sessions}
-                approvals={props.approvals}
-                connected={props.streamConnected}
-                onApproval={props.onApproval}
-                onOpenSession={props.onOpenSession}
-              />
-              {active && runStatus !== "paused" && runStatus !== "pausing" && !props.streaming && !currentTurn && (
-                <div className="agent-working">
-                  <span className="thinking-dots"><i /><i /><i /></span>
-                  <span>智能体正在处理任务</span>
-                </div>
-              )}
-            </div>
+                ) : (
+                  <>
+                    {session && <ForkOrigin session={session} sessions={overview.sessions} onOpen={props.onOpenSession} />}
+                    {session && <AgentOrigin session={session} sessions={overview.sessions} onOpen={props.onOpenSession} />}
+                    <ConversationTurns
+                      messages={props.messages}
+                      turns={props.turns}
+                      btwExchanges={btw.exchanges}
+                      btwReadOnly={maintenance || !!session?.archived_at}
+                      onCancelBtw={(id) => void btw.cancel(id)}
+                      onRemoveBtw={(id) => void btw.remove(id)}
+                      streaming={props.streaming}
+                      tools={props.tools}
+                      username={overview.user.username}
+                      engine={session?.engine}
+                      onFork={session && !maintenance ? props.onFork : undefined}
+                    />
+                  </>
+                )}
+                <GoalPanel control={goal} />
+                <ActionInbox
+                  session={session}
+                  sessions={overview.sessions}
+                  approvals={props.approvals}
+                  connected={props.streamConnected}
+                  onApproval={props.onApproval}
+                  onOpenSession={props.onOpenSession}
+                />
+                {active && runStatus !== "paused" && runStatus !== "pausing" && !props.streaming && !currentTurn && (
+                  <div className="agent-working">
+                    <span className="thinking-dots"><i /><i /><i /></span>
+                    <span>智能体正在处理任务</span>
+                  </div>
+                )}
+              </div>
+            </MarkdownLinkProvider>
           )}
         </div>
         {project && !props.loading && (

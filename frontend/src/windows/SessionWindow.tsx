@@ -220,6 +220,23 @@ export default function SessionWindow({ target, overview, setOverview, onRefresh
       });
   }, [project, session, setOverview, switchSession, onNotice]);
 
+  const locateInInspector = useCallback(
+    (targetPath: string, kind: "file" | "directory", line?: number, endLine?: number) => {
+      if (!resolvedProjectId) return;
+      setInspectorOpen(true);
+      setInspectorRequest({ tab: "files", path: targetPath, kind, line, endLine, id: Date.now() + Math.random() });
+      broadcastWindowEvent({
+        type: "locate-file",
+        projectId: resolvedProjectId,
+        path: targetPath,
+        kind,
+        ...(line !== undefined ? { line } : {}),
+        ...(endLine !== undefined ? { endLine } : {}),
+      });
+    },
+    [resolvedProjectId],
+  );
+
   if (missing || (!session && !loadingMessages && fetchedSession === null && !activeSession)) {
     return (
       <div className="detached-window-state">
@@ -274,6 +291,7 @@ export default function SessionWindow({ target, overview, setOverview, onRefresh
         onQuestionsChange={changeQuestions}
         onNotice={onNotice}
         onDiff={() => { setInspectorRequest({ tab: "changes", id: Date.now() }); setInspectorOpen(true); }}
+        onLocatePath={locateInInspector}
         onSlotChange={changeSlot}
         onPause={runControl.pause}
         onResume={runControl.resume}

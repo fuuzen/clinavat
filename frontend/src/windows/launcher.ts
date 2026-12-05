@@ -5,6 +5,7 @@ import {
   detachedWindowKey,
   isValidAdminTab,
   isValidSettingsTab,
+  normalizeLineRange,
   windowNameForTarget,
   type DetachedWindowTarget,
 } from "./types";
@@ -56,11 +57,19 @@ export function openDetachedWindow(
   const windowName = windowNameForTarget(target);
   const key = detachedWindowKey(target);
 
-  // If the settings/admin window is already open, switch its active tab smoothly without forcing a reload.
+  // If the settings/admin/preview window is already open, sync its tab or target line smoothly without forcing a reload.
   if (target.kind === "settings" && target.tab && isValidSettingsTab(target.tab)) {
     broadcastWindowEvent({ type: "settings-tab", tab: target.tab });
   } else if (target.kind === "admin" && target.tab && isValidAdminTab(target.tab)) {
     broadcastWindowEvent({ type: "admin-tab", tab: target.tab });
+  } else if (target.kind === "preview") {
+    const range = normalizeLineRange(target.line, target.endLine);
+    broadcastWindowEvent({
+      type: "preview-locate",
+      projectId: target.projectId.trim(),
+      path: target.path.trim(),
+      ...range,
+    });
   }
 
   const fallback = options.onFallback;

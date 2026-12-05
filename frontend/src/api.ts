@@ -118,6 +118,27 @@ export function fetchSessionById(
   return api<{ session: Session }>(`/sessions/${sessionId}`, { signal });
 }
 
+export interface ProjectFileStatEntry {
+  exists: boolean;
+  kind?: "file" | "directory";
+}
+
+export interface ProjectFilesStatResponse {
+  entries: Record<string, ProjectFileStatEntry>;
+}
+
+export function statProjectFiles(
+  projectId: string,
+  paths: string[],
+  signal?: AbortSignal,
+): Promise<ProjectFilesStatResponse> {
+  return api<ProjectFilesStatResponse>(`/projects/${projectId}/files/stat`, {
+    method: "POST",
+    body: JSON.stringify({ paths }),
+    signal,
+  });
+}
+
 export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : "操作未完成，请重试。";
 }

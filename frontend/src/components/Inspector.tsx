@@ -16,7 +16,7 @@ import { hasMultiWindowSupport, useClientShell } from "../client";
 import type { DevHost, FileEntry, GitState, Project } from "../types";
 import { broadcastWindowEvent } from "../windows/channel";
 import { openDetachedWindow, openWorkspaceWindow } from "../windows/launcher";
-import type { InspectorTab } from "../windows/types";
+import { normalizeLineRange, type InspectorTab } from "../windows/types";
 import { isClientDirectProject, isClientHost, isClientHostOnline } from "./hosts/client-device";
 import FileBrowser from "./workspace/FileBrowser";
 import UploadStatus from "./workspace/UploadStatus";
@@ -26,7 +26,14 @@ const FilePreview = lazy(() => import("./preview/FilePreview"));
 
 export type InspectorTabRequest =
   | { tab: "changes"; id: number }
-  | { tab: "files"; path: string; id: number };
+  | {
+      tab: "files";
+      path: string;
+      kind?: "file" | "directory";
+      line?: number;
+      endLine?: number;
+      id: number;
+    };
 
 interface Props {
   tabRequest?: InspectorTabRequest;
@@ -57,6 +64,9 @@ export default function Inspector({
   const [path, setPath] = useState("");
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
+  const [selectedLocation, setSelectedLocation] = useState<{ line?: number; endLine?: number; locateKey: number }>({
+    locateKey: 0,
+  });
   const [previewReloads, setPreviewReloads] = useState(0);
   const [git, setGit] = useState<GitState | null>(null);
   const [busy, setBusy] = useState(false);
@@ -72,6 +82,7 @@ export default function Inspector({
   useEffect(() => {
     setPath("");
     setSelected(null);
+    setSelectedLocation({ locateKey: 0 });
     setGit(null);
   }, [project?.id]);
   const load = useCallback(async () => {
@@ -111,8 +122,18 @@ export default function Inspector({
     if (!tabRequest || !confirmDiscard()) return;
     setTab(tabRequest.tab);
     if (tabRequest.tab === "files") {
-      setPath(tabRequest.path.split("/").slice(0, -1).join("/"));
-      setSelected(tabRequest.path);
+      const cleaned = tabRequest.path.trim().replace(/^\/+|\/+$/g, "");
+      const normalized = cleaned === "." ? "" : cleaned;
+      if (tabRequest.kind === "directory" || !normalized) {
+        setPath(normalized);
+        setSelected(null);
+        setSelectedLocation((prev) => ({ locateKey: prev.locateKey + 1 }));
+      } else {
+        setPath(normalized.split("/").slice(0, -1).join("/"));
+        setSelected(normalized);
+        const range = normalizeLineRange(tabRequest.line, tabRequest.endLine);
+        setSelectedLocation((prev) => ({ ...range, locateKey: prev.locateKey + 1 }));
+      }
     }
   }, [tabRequest]);
   const close = () => {
@@ -121,16 +142,18 @@ export default function Inspector({
   function openFile(entry: FileEntry) {
     if (entry.type === "directory") setPath(entry.path);
     setSelected(entry.type === "file" ? entry.path : null);
+    setSelectedLocation((prev) => ({ locateKey: prev.locateKey + 1 }));
   }
   const openLinkedFile = useCallback((target: string) => {
     setPath(target.split("/").slice(0, -1).join("/"));
     setSelected(target);
+    setSelectedLocation((prev) => ({ locateKey: prev.locateKey + 1 }));
   }, []);
   const openDetachedPreview = useCallback(
-    (filePath: string, fallback: () => void) => {
+    (filePath: string, fallback: () => void, range?: { line?: number; endLine?: number }) => {
       if (!project) return;
       openDetachedWindow(
-        { kind: "preview", projectId: project.id, path: filePath, projectName: project.name },
+        { kind: "preview", projectId: project.id, path: filePath, projectName: project.name, ...range },
         { shell: clientShell, onFallback: fallback },
       );
     },
@@ -273,8 +296,14 @@ export default function Inspector({
                     projectId={project.id}
                     projectName={project.name}
                     path={selected}
+                    line={selectedLocation.line}
+                    endLine={selectedLocation.endLine}
+                    locateKey={selectedLocation.locateKey}
                     refresh={refresh + previewReloads}
-                    onBack={() => setSelected(null)}
+                    onBack={() => {
+                      setSelected(null);
+                      setSelectedLocation((prev) => ({ locateKey: prev.locateKey + 1 }));
+                    }}
                     onOpen={openLinkedFile}
                     onDirtyChange={setEditorDirty}
                     onSaved={(saved) => {
@@ -287,7 +316,11 @@ export default function Inspector({
                     }}
                     onDetach={
                       multiWindow
-                        ? (fallback) => openDetachedPreview(selected, fallback)
+                        ? (fallback) =>
+                            openDetachedPreview(selected, fallback, {
+                              line: selectedLocation.line,
+                              endLine: selectedLocation.endLine,
+                            })
                         : undefined
                     }
                   />

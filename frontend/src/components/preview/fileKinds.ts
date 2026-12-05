@@ -151,5 +151,8 @@ export interface RendererProps {
   expanded: boolean;
   showSource: boolean;
   wrap: boolean;
+  line?: number;
+  endLine?: number;
+  locateKey?: number;
   onOpen: (path: string) => void;
 }

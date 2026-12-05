@@ -98,12 +98,12 @@ function TextSheet({ source }: Pick<RendererProps, "source">) {
   return <SheetTable workbook={workbook} />;
 }
 
-export default function SheetView({ source, showSource, wrap }: RendererProps) {
+export default function SheetView({ source, showSource, wrap, line, endLine, locateKey }: RendererProps) {
   if (source.content === undefined) return <BinarySheet source={source} />;
   if (showSource) {
     return (
       <div className="preview-scroll">
-        <CodeBlock code={source.content} numbered wrap={wrap} />
+        <CodeBlock code={source.content} numbered wrap={wrap} line={line} endLine={endLine} locateKey={locateKey} />
       </div>
     );
   }

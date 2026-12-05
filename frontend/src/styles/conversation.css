@@ -301,6 +301,68 @@
 .markdown a {
   color: var(--accent);
 }
+.markdown a.md-file-link {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  text-underline-offset: 3px;
+}
+.markdown a.md-file-link:hover {
+  color: var(--accent-hover);
+  text-decoration-color: currentColor;
+}
+.markdown a.md-file-link code {
+  color: inherit;
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--line));
+}
+.markdown .md-file-link-outside {
+  color: var(--muted);
+  text-decoration: underline dotted color-mix(in srgb, var(--muted) 65%, transparent);
+  text-underline-offset: 3px;
+  cursor: not-allowed;
+}
+.markdown .md-file-link-outside code {
+  color: var(--muted);
+  border-style: dashed;
+}
+.markdown .md-link-blocked {
+  color: var(--muted);
+}
+.markdown .md-path-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 1px 6px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent-dim) 42%, var(--surface));
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  vertical-align: baseline;
+  text-align: left;
+  overflow-wrap: anywhere;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+.markdown .md-path-chip:hover {
+  background: color-mix(in srgb, var(--accent-dim) 70%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line-strong));
+  color: var(--accent-hover);
+}
+.markdown .md-path-chip-icon {
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+.markdown .md-path-chip-dir {
+  border-color: color-mix(in srgb, var(--info) 32%, var(--line));
+  background: color-mix(in srgb, var(--info-bg) 55%, var(--surface));
+  color: var(--info);
+}
+.markdown .md-path-chip-dir:hover {
+  border-color: color-mix(in srgb, var(--info) 55%, var(--line-strong));
+  background: color-mix(in srgb, var(--info-bg) 85%, var(--surface));
+}
 .stream-indicator {
   font-size: 11px;
   color: var(--muted);
