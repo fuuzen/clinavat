@@ -28,10 +28,11 @@ const DIFF_TRUNCATED_MARKER: &str = "\n... [diff truncated to fit RPC frame limi
 struct GitOutput { code: i32, stdout: String, stderr: String }
 
 async fn run_git(cwd: &Path, args: &[&str], extra_env: &[(&str, &str)], max_out: usize, platform: ClientPlatform) -> Result<GitOutput, RpcCallError> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::shell::resolve_git_binary());
     ProcessTree::configure_command(&mut cmd);
     cmd.current_dir(clean_native_path(platform, cwd)).args(args)
         .env("GIT_TERMINAL_PROMPT", "0").env("GIT_OPTIONAL_LOCKS", "0")
+        .env("LANG", "C.UTF-8").env("LC_ALL", "C.UTF-8")
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     for (k, v) in extra_env { cmd.env(k, v); }
     let mut child = cmd.spawn().map_err(|e| RpcCallError::new(RpcErrorCode::InternalError, format!("failed to spawn git: {e}")))?;

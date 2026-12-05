@@ -203,6 +203,8 @@ where
     let router = Arc::new(RpcRouter::new(
         params.identity.device_id.clone(),
         params.identity.homedir.clone(),
+        params.identity.default_shell.clone(),
+        params.identity.os_version.clone(),
         params.identity.state_dir().to_path_buf(),
         ClientPlatform::parse(&params.identity.platform),
         outbound_tx,

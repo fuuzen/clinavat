@@ -62,6 +62,10 @@ export function mapClientRpcError(error: unknown, fallbackStatus = 502): Error {
 export class ClientWorkspaceAdapter {
   constructor(private readonly registry: ClientHostRegistry) {}
 
+  getSessionDefaultShell(hostId: string): string | undefined {
+    return this.registry.getSession(hostId)?.defaultShell;
+  }
+
   async listDirectories(hostId: string, path?: string): Promise<ClientDirectoryListing> {
     const session = this.registry.getSession(hostId);
     const params: { path?: string } = {};

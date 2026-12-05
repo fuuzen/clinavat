@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
-import { Check, Moon, Palette, RotateCcw, Sun } from "lucide-react";
+import { Check, Minus, Moon, Palette, Plus, RotateCcw, Sun, ZoomIn } from "lucide-react";
+import { useClientZoom } from "../../client";
 import {
   defaultThemePreferences,
   resolveTheme,
@@ -8,6 +9,8 @@ import {
   type ThemeMode,
   type ThemePreset,
 } from "../../theme";
+
+const ZOOM_PRESETS = [0.8, 0.9, 1, 1.1, 1.25, 1.5] as const;
 
 function ThemePreview({ preset }: { preset: ThemePreset }) {
   const style = {
@@ -34,9 +37,12 @@ function ThemePreview({ preset }: { preset: ThemePreset }) {
 
 export default function AppearanceSettings() {
   const { preferences, setPreferences, storageAvailable } = useTheme();
+  const zoom = useClientZoom();
   const currentTheme = resolveTheme(preferences);
   const customTheme = resolveTheme({ ...preferences, presetId: "custom" });
   const customSelected = preferences.presetId === "custom";
+  const zoomPercent = Math.round(zoom.level * 100);
+  const zoomShortcutHint = zoom.platform === "macos" ? "⌘ + / - / 0" : "Ctrl + / - / 0";
 
   function changeCustomMode(mode: ThemeMode) {
     setPreferences((current) => ({
@@ -56,8 +62,73 @@ export default function AppearanceSettings() {
         <h3>外观与配色</h3>
       </div>
       <p className="appearance-description">
-        选择适合你的工作环境的配色，修改即时生效。
+        {zoom.supported
+          ? "选择适合你的工作环境的配色与客户端界面缩放，修改即时生效。"
+          : "选择适合你的工作环境的配色，修改即时生效。"}
       </p>
+      {zoom.supported && (
+        <section className="appearance-zoom" aria-labelledby="client-zoom-heading">
+          <div className="appearance-zoom-heading">
+            <h4 id="client-zoom-heading">
+              <ZoomIn size={15} aria-hidden="true" />
+              界面缩放
+            </h4>
+            <span className="appearance-zoom-shortcut">快捷键 {zoomShortcutHint}</span>
+          </div>
+          <div className="appearance-zoom-controls">
+            <div className="appearance-zoom-stepper" role="group" aria-label="调整界面缩放比例">
+              <button
+                type="button"
+                className="button button-small button-secondary"
+                onClick={zoom.zoomOut}
+                disabled={zoom.level <= zoom.min + 0.005}
+                aria-label="缩小"
+                title="缩小"
+              >
+                <Minus size={14} aria-hidden="true" />
+              </button>
+              <span className="appearance-zoom-value" aria-live="polite">{zoomPercent}%</span>
+              <button
+                type="button"
+                className="button button-small button-secondary"
+                onClick={zoom.zoomIn}
+                disabled={zoom.level >= zoom.max - 0.005}
+                aria-label="放大"
+                title="放大"
+              >
+                <Plus size={14} aria-hidden="true" />
+              </button>
+            </div>
+            <button
+              type="button"
+              className="button button-small button-ghost"
+              onClick={zoom.zoomReset}
+              disabled={zoomPercent === 100}
+            >
+              <RotateCcw size={13} aria-hidden="true" />
+              实际大小
+            </button>
+          </div>
+          <div className="appearance-zoom-presets" role="group" aria-label="快捷缩放比例">
+            {ZOOM_PRESETS.map((preset) => {
+              const presetPercent = Math.round(preset * 100);
+              const active = zoomPercent === presetPercent;
+              return (
+                <button
+                  key={presetPercent}
+                  type="button"
+                  className={active ? "active" : ""}
+                  aria-pressed={active}
+                  onClick={() => zoom.setZoom(preset)}
+                >
+                  {presetPercent}%
+                </button>
+              );
+            })}
+          </div>
+          <p className="appearance-hint">缩放将同步应用到全部已打开的客户端窗口并自动记住。</p>
+        </section>
+      )}
       <div className="appearance-current" role="status">
         <span className="appearance-color-dot" style={{ background: currentTheme.accent }} />
         <span>当前配色：{currentTheme.name}</span>

@@ -9,6 +9,7 @@ import { closeCurrentWindow } from "./launcher";
 import { detachedWindowKey, type DetachedWindowTarget } from "./types";
 import PreviewWindow from "./PreviewWindow";
 import SettingsWindow from "./SettingsWindow";
+import AdminWindow from "./AdminWindow";
 import MemoryWindow from "./MemoryWindow";
 import InspectorWindow from "./InspectorWindow";
 import SessionWindow from "./SessionWindow";
@@ -148,6 +149,14 @@ export default function DetachedWindowRoot({ target }: Props) {
       )}
       {target.kind === "settings" && (
         <SettingsWindow
+          target={target}
+          overview={overview}
+          onRefresh={refreshOverview}
+          onNotice={notify}
+        />
+      )}
+      {target.kind === "admin" && (
+        <AdminWindow
           target={target}
           overview={overview}
           onRefresh={refreshOverview}

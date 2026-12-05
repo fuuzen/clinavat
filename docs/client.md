@@ -23,17 +23,17 @@ Clinavat 客户端把网页版工作台装进 macOS、Windows、Android 和 iOS 
 
 - 启动时显示 Hub 列表，选中后窗口直接导航到 Hub 地址。页面来自 Hub 本身，所以 Cookie、来源校验和内容安全策略都与浏览器访问相同。
 - **远端 Hub 页面零原生权限。** 客户端命令通过 `client/src-tauri/capabilities/hub-list.json`（`local: true`）严格限定在随应用打包的本地 Hub 列表页，远端 Hub 页面即使出现 XSS 也调用不到任何 Tauri 命令。
-- 窗口只会停留在 Hub 列表和当前打开的 Hub。指向其他网站的链接、普通 `target="_blank"`（含非 `?window=` 的同源链接，如「查看原图」）、`mailto:` 和 `tel:` 都交给系统浏览器或默认程序打开；仅携带白名单 `?window=preview|settings|memory` 的同源多窗口请求由桌面客户端拦截并在应用内拉起独立窗口。
+- 窗口只会停留在 Hub 列表和当前打开的 Hub。指向其他网站的链接、普通 `target="_blank"`（含非 `?window=` 的同源链接，如「查看原图」）、`mailto:` 和 `tel:` 都交给系统浏览器或默认程序打开；仅携带白名单 `?window=preview|settings|admin|memory|session|inspector` 的同源多窗口请求由桌面客户端拦截并在应用内拉起独立窗口。
 - 客户端会向每个页面注入冻结只读的 `window.__CLINAVAT_CLIENT__`（`Object.freeze` + 不可写属性），约定见 `frontend/src/client.ts`：
   - **所有平台（主窗口）**：`platform`、`version`、`switchHubUrl`（用于展示「切换 Hub」入口）。
-  - **仅桌面端主窗口**：额外注入多窗口能力与哨兵地址 `multiWindow: true`、`closeWindowUrl`（`https://close-window.clinavat.invalid/`）、`focusMainUrl`（`https://focus-main.clinavat.invalid/`），以及只读设备配对元数据 `deviceId`、`publicKey`、`deviceName`（主机名）、`arch`、`osVersion`、`defaultShell`、`homedir`，以支持登录工作台后一键启用「此电脑」。**隐私提示：请仅在客户端中添加并打开受信任的 Hub。**
-  - **桌面端独立子窗口**：遵循最小权限原则，仅注入 `platform`、`version`、`multiWindow: true`、`closeWindowUrl`、`focusMainUrl`，**不注入 `switchHubUrl` 与本机守护进程设备配对字段**；子窗口导航钩子也禁止访问本地 Hub 列表页或触发 `switch-hub` 切走主窗口。
+  - **仅桌面端主窗口**：额外注入多窗口能力、全局缩放配置与哨兵地址 `multiWindow: true`、`closeWindowUrl`（`https://close-window.clinavat.invalid/`）、`focusMainUrl`（`https://focus-main.clinavat.invalid/`）、`zoom`（`zoom-in/zoom-out/zoom-reset/zoom-set.clinavat.invalid`，经 `on_new_window` 零导航拦截），以及只读设备配对元数据 `deviceId`、`publicKey`、`deviceName`（主机名）、`arch`、`osVersion`、`defaultShell`、`homedir`，以支持登录工作台后一键启用「此电脑」。**隐私提示：请仅在客户端中添加并打开受信任的 Hub。**
+  - **桌面端独立子窗口**：遵循最小权限原则，仅注入 `platform`、`version`、`multiWindow: true`、`closeWindowUrl`、`focusMainUrl`、`zoom`，**不注入 `switchHubUrl` 与本机守护进程设备配对字段**；子窗口导航钩子也禁止访问本地 Hub 列表页或触发 `switch-hub` 切走主窗口。
 
 ### 桌面端原生多窗口与无 SSE 状态同步
 
-桌面端（macOS / Windows / Linux）支持将**文件预览**、**工作台设置**与**项目记忆**作为独立原生窗口打开，同时继续保持远端页面零 Tauri IPC 权限：
+桌面端（macOS / Windows / Linux）支持将**文件预览**、**工作台设置**、**管理面板**、**项目记忆**、**对话**与**工作区侧栏**作为独立原生窗口打开，同时继续保持远端页面零 Tauri IPC 权限：
 
-- **白名单受控建窗与去重聚焦**：前端在检测到 `window.__CLINAVAT_CLIENT__.multiWindow === true` 时，通过同源 URL 查询参数 `?window=preview|settings|memory` 拉起独立窗口；Tauri 在 `on_new_window` 中严格校验请求 URL 与当前受信任 Hub **同源**（`scheme + host + port` 完全一致）且参数合法（UTF-8 字节长度与 Unicode C0/C1 控制字符前后端一致校验），在锁内以 `in_flight` 占位原子限制最大并发子窗口数（默认 `16`），同步回调始终返回 `NewWindowResponse::Deny`，预检通过后即刻发送前置 ack 再异步通过 `WebviewWindowBuilder` 建窗或聚焦已有窗口（避免 Windows WebView2 同步建窗死锁及慢建窗误回退）；参数非法或达到上限时立即返回拒绝回执并回退页内弹窗，不跳外部浏览器。同一逻辑键（`settings`、`memory:<projectId>`、`preview:<projectId>:<path>`）会自动去重并聚焦提升已有窗口（已有 `settings` 窗通过 `BroadcastChannel` `settings-tab` 平滑切页，不整页刷新）。
+- **白名单受控建窗与去重聚焦**：前端在检测到 `window.__CLINAVAT_CLIENT__.multiWindow === true` 时，通过同源 URL 查询参数 `?window=preview|settings|admin|memory|session|inspector` 拉起独立窗口；Tauri 在 `on_new_window` 中严格校验请求 URL 与当前受信任 Hub **同源**（`scheme + host + port` 完全一致）且参数合法（UTF-8 字节长度与 Unicode C0/C1 控制字符前后端一致校验），在锁内以 `in_flight` 占位原子限制最大并发子窗口数（默认 `16`），同步回调始终返回 `NewWindowResponse::Deny`，预检通过后即刻发送前置 ack 再异步通过 `WebviewWindowBuilder` 建窗或聚焦已有窗口（避免 Windows WebView2 同步建窗死锁及慢建窗误回退）；参数非法或达到上限时立即返回拒绝回执并回退页内弹窗/视图，不跳外部浏览器。同一逻辑键（`settings`、`admin`、`memory:<projectId>`、`preview:<projectId>:<path>` 等）会自动去重并聚焦提升已有窗口（已有 `settings`/`admin` 窗通过 `BroadcastChannel` `settings-tab`/`admin-tab` 平滑切页，不整页刷新）。
 - **哨兵 URL 生命周期控制**：子窗口关闭（`close-window.clinavat.invalid`，仅非 `"main"` 子窗口可用）与聚焦主窗口（`focus-main.clinavat.invalid`）均通过 `.invalid` 哨兵导航在 `on_navigation` 中拦截并异步执行，无需向远端页面暴露任何 Tauri 命令；切换 Hub、返回 Hub 列表或关闭主窗口时，客户端会先递增世代号（`hub_epoch`）再在锁外级联销毁全部子窗口，并发建窗若在切 Hub 后完成也会因世代号不匹配立即销毁，杜绝跨 Hub 串源或孤儿窗口阻塞退出。
 - **无额外 SSE 连接的跨窗同步**：子窗口由 `frontend/src/main.tsx` 直接挂载 `DetachedWindowRoot`，不挂载主工作台 `App` 也不建立 `/api/events` SSE 长连接。主窗口与子窗口通过同源 `BroadcastChannel`（`clinavat-windows`）双向同步主题切换、设置/账号/归档变更、文件保存刷新、项目记忆更新、从预览窗定位主窗口文件、打开归档会话以及登出自动关闭子窗口。
 - **向后兼容降级**：浏览器端、移动端以及未注入 `multiWindow` 的旧版桌面客户端会自动回退为原有的页内弹窗；即使桌面端建窗被限流或 `window.open` 失败，前端也会平滑回退为页内弹窗。
@@ -66,6 +66,7 @@ CLI 与模型账号凭据始终留在 Hub 侧，不会下发到个人电脑：
   - **任何已信任 Hub 指纹变更**：无论协议类型，一旦引导结果与 `trusted_hubs.json` 记录不一致，立即阻断连接并弹出高危警告，同时展示原指纹与新指纹，禁止静默覆盖；若 SSH 握手阶段实际出示的主机密钥指纹与刚从引导接口声明的指纹不一致，则直接进入 `error` 连接异常状态并按退避策略处理，绝不弹出确认框诱导写入信任库。
 - **一键断开**：桌面端 Hub 列表页支持按单个 Hub 一键断开或「一键断开全部」，立即终止 SSH 会话与后台重连；编辑或删除 Hub 时自动清理不再被任何条目引用的孤儿守护进程与配置；同时 Hub 侧也支持在开发机卡片中随时断开或移除设备吊销公钥。
 - **文件与路径防护**：macOS/Linux 启动读取私钥及配置文件（`id_ed25519`、`device_id`、`trusted_hubs.json`、`daemon_hubs.json`）时校验非软链、属主为当前 `euid` 并自动将宽权限收敛为 `0600`（目录 `0700`）；Windows 下存储于当前用户配置目录并使用 `MoveFileExW` 原子替换写入；首次建钥使用不可覆盖原子发布避免并发竞态；所有工作区文件/Git/Worktree 清理操作均经过路径包含与符号链接校验。
+- **Windows 默认 Shell 与内置 Git Bash 兜底**：Windows 守护进程按「`CLINAVAT_WINDOWS_SHELL` 覆盖 → 本机已安装的 Git for Windows（Git Bash）→ 客户端内置 MinGit（Git Bash）→ `pwsh.exe` → `powershell.exe` → `cmd.exe`」顺序选择执行环境，并统一注入 UTF-8 环境变量与心跳元数据同步。GitHub Actions Windows 发行构建通过 `client/prepare-mingit.mjs` 将 SHA-256 校验后的官方 MinGit 单归档随包分发；若本机已安装 Git for Windows 则跳过解压，未安装时首次启动按需原子解压至用户本地应用数据目录并物化 `usr\bin\bash.exe`。PowerShell 回退采用 UTF-16LE `-EncodedCommand` 预置 UTF-8 输出编码，`cmd.exe` 回退采用 `raw_arg` 避免双引号二次转义，并对非 UTF-8 管道字节提供 Windows OEM/ANSI 代码页解码兜底。
 
 ## 独立守护进程 CLI（`clinavat-agent`）
 
@@ -117,8 +118,8 @@ CLINAVAT_CLIENT_HUB_URL=https://clinavat.example.com CLINAVAT_CLIENT_HUB_NAME=�
 
 | 位置 | 方式 |
 | --- | --- |
-| 桌面菜单 | 「Hub → 切换 Hub…」，页面打不开时也能用。同一菜单的「重新加载」与缩放项（放大/缩小/实际大小）会作用于当前聚焦窗口（macOS 支持 ⌘R / ⌘= / ⌘- / ⌘0） |
-| 网页版 | 登录页底部、侧栏用户信息旁的切换按钮，以及“无法连接服务”页面 |
+| macOS 顶部菜单 | 「Hub → 切换 Hub…」，页面打不开时也能用。同一菜单的「重新加载」（⌘R）与缩放项（⌘= / ⌘- / ⌘0）位于系统顶部菜单栏；Windows / Linux 不挂载窗口内菜单栏以避免出现双重标题栏 |
+| 网页版 | 登录页底部、侧栏用户信息旁的切换按钮，以及“无法连接服务”页面；桌面端缩放可在「个人设置 → 外观与配色」中调整，也支持快捷键 `Ctrl/⌘ + = / - / 0`（含小键盘），并自动持久化与跨窗口同步 |
 | Android | 系统返回键 |
 | 启动时 | 正在自动打开 Hub 时显示「取消」 |
 
@@ -214,7 +215,7 @@ iOS 工程不需要额外补丁。构建时会自动合并 `src-tauri/Info.plist
 | 原生多窗口（预览/设置/记忆） | 支持 | 支持 | 支持 | 页内弹窗 | 页内弹窗 |
 | 本机开发机守护进程 | 支持 | 支持 | 支持 | 不包含（目标隔离） | 不包含（目标隔离） |
 | 下载文件 | 保存到「下载」并在访达中显示 | 保存到「下载」并在资源管理器中显示 | 保存到「下载」并在文件管理器中显示 | 不支持 | 保存到「文件」App 的 Clinavat 目录 |
-| 回到 Hub 列表 | 菜单、网页入口 | 菜单、网页入口 | 菜单、网页入口 | 返回键、网页入口 | 网页入口 |
+| 回到 Hub 列表 | 顶部菜单、网页入口 | 网页入口 | 网页入口 | 返回键、网页入口 | 网页入口 |
 
 - 网页版用到了 `color-mix()` 等较新的 CSS，要求 WebKit 16.2 或更高版本。因此 iOS 最低 16.4，macOS 最低 12 且需要把 Safari 更新到 16.2 以上。Windows 的 WebView2 和 Android WebView 会随系统自动更新。
 - Android WebView 不支持下载文件，需要下载时请用浏览器访问 Hub。
@@ -238,10 +239,11 @@ client/
     src/daemon_bridge.rs      桌面守护进程多 Hub 生命周期管理、孤儿清理与 Tauri 命令（移动端为空桩）
     src/daemon_store.rs       桌面端 daemon_hubs.json 安全读取、URL 校验与原子持久化
     src/hub.rs                Hub 地址规则、当前 Hub，以及打开和关闭 Hub 的命令
-    src/navigation.rs         导航策略、外部链接、哨兵拦截与注入冻结只读 window.__CLINAVAT_CLIENT__
-    src/windows.rs            桌面端原生多窗口白名单校验、按键去重聚焦、聚焦窗口缩放与级联销毁
+    src/navigation.rs         导航策略、外部链接、哨兵拦截（含零导航缩放）与注入冻结只读 window.__CLINAVAT_CLIENT__
+    src/windows.rs            桌面端原生多窗口白名单校验、按键去重聚焦与级联销毁
+    src/zoom.rs               桌面端全局缩放状态、本地持久化、页面加载复原与跨窗口实时同步
     src/downloads.rs          按窗口隔离的下载位置与系统文件管理器定位
-    src/menu.rs               桌面菜单（切换 Hub、聚焦窗口重新加载与缩放）
+    src/menu.rs               macOS 顶部菜单（切换 Hub、聚焦窗口重新加载与缩放）
   daemon/                     纯 Rust 本机开发机守护进程库与独立 CLI（clinavat-agent）
     src/lib.rs                DaemonSupervisor 运行循环、指纹确认/拒绝控制与重连退避
     src/state.rs              DaemonConfig、DaemonState（含 awaiting_fingerprint / error）与事件类型
@@ -251,6 +253,8 @@ client/
     src/transport.rs          WSS/TCP SSH2 传输（支持 IPv6）、主机指纹校验与会话管理
     src/framing.rs            Layer-1/Layer-2 多路复用帧编解码
     src/router.rs             RPC / 流式请求路由与取消传播
+    src/shell.rs              跨平台默认 Shell 探测（Windows 优先 Git Bash）、UTF-8 编码与安全命令构造
+    src/bundled_shell.rs      Windows 内置 MinGit 归档 SHA-256 校验与按需原子解压注册
     src/path_guard.rs         跨平台路径规范化、边界 containment 与软链/重解析点防护
     src/ops/                  fs、search、patch、git/worktree、exec/pty 与增量 mirror sync 实现
   vite.config.ts              读取 CLINAVAT_CLIENT_HUB_URL 和 CLINAVAT_CLIENT_HUB_NAME

@@ -2,6 +2,7 @@
 import { randomBytes } from "node:crypto";
 import {
   appendFileSync,
+  existsSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -251,10 +252,30 @@ function cmdWriteTauriConfig(outputPath) {
     const timestampUrl =
       (process.env.WINDOWS_TIMESTAMP_URL ?? "").trim() || "http://timestamp.digicert.com";
     config.bundle = {
+      ...(config.bundle ?? {}),
       windows: {
         certificateThumbprint: winThumbprint,
         digestAlgorithm: "sha256",
         timestampUrl,
+      },
+    };
+  }
+
+  if (parseBool(process.env.WINDOWS_BUNDLED_MINGIT, false)) {
+    const winResDir = join(tauriDir, "resources", "windows");
+    const required = ["mingit.zip", "mingit.json", "THIRD_PARTY_NOTICES.txt"];
+    for (const file of required) {
+      const fullPath = join(winResDir, file);
+      if (!existsSync(fullPath)) {
+        fail(`WINDOWS_BUNDLED_MINGIT is enabled, but missing required resource: ${fullPath}`);
+      }
+    }
+    config.bundle = {
+      ...(config.bundle ?? {}),
+      resources: {
+        "resources/windows/mingit.zip": "runtime/mingit.zip",
+        "resources/windows/mingit.json": "runtime/mingit.json",
+        "resources/windows/THIRD_PARTY_NOTICES.txt": "runtime/THIRD_PARTY_NOTICES.txt",
       },
     };
   }
@@ -298,6 +319,7 @@ function cmdWriteReleaseNotes(assetsDir, outputFile) {
   const sha = (process.env.GITHUB_SHA ?? "").slice(0, 7);
 
   const hasMac = files.some((f) => f.endsWith(".dmg"));
+  const hasWindowsInstaller = files.some((f) => f.endsWith(".msi") || f.endsWith("-setup.exe"));
   const hasSelfSignedAndroid = files.some((f) => f.endsWith("_selfsigned.apk"));
   const hasUnsignedIos = files.some((f) => f.endsWith("_unsigned.ipa"));
 
@@ -323,6 +345,11 @@ function cmdWriteReleaseNotes(assetsDir, outputFile) {
     "- 使用 `SHA256SUMS.txt` 校验文件完整性：`sha256sum -c SHA256SUMS.txt`（macOS 可使用 `shasum -a 256 -c SHA256SUMS.txt`）。",
   ].filter((line) => line !== null);
 
+  if (hasWindowsInstaller) {
+    lines.push(
+      "- **Windows**：桌面安装包内置官方 MinGit（Git Bash）运行环境；若本机已安装 Git for Windows 将优先使用本机版本，未安装时自动按需解压内置版本以提供 UTF-8 POSIX Shell。",
+    );
+  }
   if (hasMac) {
     lines.push(
       "- **macOS**：若未配置 Developer ID 公证证书，安装包为 ad-hoc 签名；首次打开时请在「系统设置 → 隐私与安全性」中点击「仍要打开」。",

@@ -3,7 +3,7 @@ import { quoteShell } from './environment.js';
 import type { AgentEngine } from './engines.js';
 import type { AgentContext, AgentWorkspaceBridge } from './types.js';
 import { isClientDirect, isClientMirrored, isClientProject, isSuperAgent, orchestrates } from './orchestration-tools.js';
-import { normalizePlatform } from '../client-host/path-utils.js';
+import { detectClientShellFlavor, normalizePlatform, windowsClientToPosixRoot } from '../client-host/path-utils.js';
 import { childInstructions, masterInstructions, superAgentInstructions } from '../orchestration/instructions.js';
 
 interface EngineInstructions {
@@ -46,13 +46,27 @@ function clientOsOverride(context: AgentContext): string {
   const platform = normalizePlatform(host.platform ?? (context.project.remote_path.match(/^[A-Za-z]:[\\/]/) ? 'windows' : 'linux'));
   const osLabel = platform === 'windows' ? 'Windows' : platform === 'macos' ? 'macOS' : 'Linux';
   const shell = host.default_shell || (platform === 'windows' ? 'powershell' : platform === 'macos' ? 'zsh' : 'bash');
+  const shellFlavor = detectClientShellFlavor(platform, shell);
   const workspaceDir = context.session.agent_directory
     ? (platform === 'windows'
       ? `${context.project.remote_path.replace(/[\\/]+$/, '')}\\${context.session.agent_directory.replace(/\//g, '\\')}`
       : `${context.project.remote_path.replace(/\/+$/, '')}/${context.session.agent_directory}`)
     : context.project.remote_path;
+  const posixWorkspaceDir = platform === 'windows' && shellFlavor === 'git-bash' && /^[A-Za-z]:[\\/]/.test(workspaceDir)
+    ? windowsClientToPosixRoot(workspaceDir)
+    : undefined;
+  const shellLine = platform === 'windows' && shellFlavor === 'git-bash'
+    ? `- Default shell: ${shell} (Git Bash / MSYS2, UTF-8)`
+    : `- Default shell: ${shell}`;
+  const pathLine = posixWorkspaceDir
+    ? `- Real client workspace path: ${JSON.stringify(workspaceDir)} (Git Bash POSIX path: ${JSON.stringify(posixWorkspaceDir)})`
+    : `- Real client workspace path: ${JSON.stringify(workspaceDir)}`;
   const shellHint = platform === 'windows'
-    ? 'Write commands compatible with Windows and its default shell (avoid POSIX-only syntax unless explicitly invoking bash).'
+    ? shellFlavor === 'git-bash'
+      ? `Write standard POSIX bash commands (UTF-8) and prefer project-relative paths (or ${JSON.stringify(posixWorkspaceDir)}). When passing Windows /flag arguments to native Windows tools (e.g. taskkill /F, cmd /c), prefix with MSYS_NO_PATHCONV=1.`
+      : shellFlavor === 'powershell'
+        ? 'Write PowerShell commands compatible with Windows (UTF-8 is preconfigured). Prefer project-relative paths.'
+        : 'Write commands compatible with Windows cmd.exe (avoid POSIX-only syntax unless explicitly invoking bash). Prefer project-relative paths.'
     : platform === 'macos'
       ? 'Write commands compatible with macOS / BSD userland tools (e.g. BSD sed/stat flags).'
       : 'Write commands compatible with Linux and the target shell.';
@@ -61,8 +75,8 @@ function clientOsOverride(context: AgentContext): string {
     'IMPORTANT: Although this CLI process runs inside a Linux sandbox, the user\'s project lives on their client device. Always target the client environment below:',
     `- Target OS: ${osLabel}${host.os_version ? ` (${host.os_version})` : ''}${host.arch ? ` [${host.arch}]` : ''}`,
     ...(host.device_name ? [`- Client device: ${host.device_name}`] : []),
-    `- Default shell: ${shell}`,
-    `- Real client workspace path: ${JSON.stringify(workspaceDir)}`,
+    shellLine,
+    pathLine,
     `- Command guidance: ${shellHint}`,
   ].join('\n');
 }
@@ -132,12 +146,15 @@ function clientDirectInstructions(context: AgentContext, engine: AgentEngine): s
 function clientMirroredInstructions(context: AgentContext, engine: AgentEngine): string {
   const vmRoot = context.project.vm_path || context.project.local_path;
   const platform = normalizePlatform(context.host?.platform ?? (context.project.remote_path.match(/^[A-Za-z]:[\\/]/) ? 'windows' : 'linux'));
+  const shellFlavor = detectClientShellFlavor(platform, context.host?.default_shell);
   const remoteShell = path.posix.join(vmRoot, '.bin', 'remote-shell');
   const { background, split } = instructions[engine];
   const winNotes = platform === 'windows'
     ? engine === 'codex'
       ? ` The mirror is mounted in this VM at ${JSON.stringify(vmRoot)}. For native apply_patch, ALWAYS use workspace-relative POSIX paths (never include ':' or '\\').`
-      : ` The mirror is mounted in this VM at ${JSON.stringify(vmRoot)} (native file tools also map Windows ${JSON.stringify(context.project.remote_path)} paths to ${JSON.stringify(vmRoot)} automatically).`
+      : shellFlavor === 'git-bash'
+        ? ` The mirror is mounted in this VM at ${JSON.stringify(vmRoot)}, matching Git Bash's POSIX drive path convention (native file tools also map Windows ${JSON.stringify(context.project.remote_path)} paths to ${JSON.stringify(vmRoot)} automatically). Prefer project-relative paths in commands.`
+        : ` The mirror is mounted in this VM at ${JSON.stringify(vmRoot)} (native file tools also map Windows ${JSON.stringify(context.project.remote_path)} paths to ${JSON.stringify(vmRoot)} automatically). Prefer project-relative paths in commands.`
     : ` The mirror is mounted in this VM at ${JSON.stringify(vmRoot)}.`;
   return [
     clientOsOverride(context),

@@ -32,6 +32,8 @@ struct ActiveRequest {
 pub struct RpcRouter {
     device_id: String,
     homedir: String,
+    default_shell: String,
+    os_version: String,
     platform: ClientPlatform,
     outbound_tx: mpsc::Sender<Bytes>,
     event_tx: Option<mpsc::UnboundedSender<RouterEvent>>,
@@ -44,9 +46,12 @@ pub struct RpcRouter {
 }
 
 impl RpcRouter {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         device_id: String,
         homedir: String,
+        default_shell: String,
+        os_version: String,
         state_dir: PathBuf,
         platform: ClientPlatform,
         outbound_tx: mpsc::Sender<Bytes>,
@@ -55,6 +60,8 @@ impl RpcRouter {
         Self {
             device_id,
             homedir,
+            default_shell,
+            os_version,
             platform,
             outbound_tx,
             event_tx,
@@ -156,7 +163,17 @@ impl RpcRouter {
     /// Sends a Client -> Hub `heartbeat` RPC using a high-bit client request ID and awaits the response.
     pub async fn send_heartbeat(&self) -> Result<String, String> {
         let id = self.id_alloc.allocate();
-        let frame_bytes = encode_heartbeat_request(id).map_err(|e| e.to_string())?;
+        let mut meta = serde_json::Map::new();
+        if !self.default_shell.is_empty() {
+            meta.insert("defaultShell".into(), Value::String(self.default_shell.clone()));
+        }
+        if !self.os_version.is_empty() {
+            meta.insert("osVersion".into(), Value::String(self.os_version.clone()));
+        }
+        if !self.homedir.is_empty() {
+            meta.insert("homedir".into(), Value::String(self.homedir.clone()));
+        }
+        let frame_bytes = encode_heartbeat_request(id, Some(Value::Object(meta))).map_err(|e| e.to_string())?;
         let (tx, rx) = oneshot::channel();
         if let Ok(mut guard) = self.pending_client_rpcs.lock() {
             guard.insert(id, tx);

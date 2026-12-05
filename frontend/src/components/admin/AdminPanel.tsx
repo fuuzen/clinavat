@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { BarChart3, Boxes, Globe2, LayoutDashboard, Menu, MessageCircleQuestion, Network, PanelLeftOpen, Server, ShieldCheck, Users, Waypoints } from "lucide-react";
+import { BarChart3, Boxes, Globe2, Home, LayoutDashboard, Menu, MessageCircleQuestion, Network, PanelLeftOpen, Server, ShieldCheck, Users, Waypoints, X } from "lucide-react";
 import { api, errorText } from "../../api";
 import { useSiteSettings } from "../../site/store";
 import type { DevHost, Overview, Project, Slot, User } from "../../types";
@@ -17,6 +17,12 @@ import type { AdminHealth, AdminTab } from "./types";
 
 interface Props {
   overview: Overview;
+  standalone?: boolean;
+  tab?: AdminTab;
+  initialTab?: AdminTab;
+  onTabChange?: (tab: AdminTab) => void;
+  onClose?: () => void;
+  onFocusMain?: () => void;
   sidebarCollapsed?: boolean;
   onRefresh: () => Promise<void>;
   onSidebar: () => void;
@@ -43,9 +49,10 @@ const tabs = [
 
 export default function AdminPanel(props: Props) {
   const siteSettings = useSiteSettings();
-  const [tab, setTab] = useState<AdminTab>("overview");
-  const [siteVisited, setSiteVisited] = useState(false);
-  const [gatewayVisited, setGatewayVisited] = useState(false);
+  const [internalTab, setInternalTab] = useState<AdminTab>(props.initialTab ?? "overview");
+  const tab = props.tab ?? internalTab;
+  const [siteVisited, setSiteVisited] = useState(tab === "site");
+  const [gatewayVisited, setGatewayVisited] = useState(tab === "gateway");
   const [resourceUserId, setResourceUserId] = useState(props.overview.user.id);
   const [health, setHealth] = useState<AdminHealth | null>(null);
   const [users, setUsers] = useState<User[] | null>(null);
@@ -75,6 +82,8 @@ export default function AdminPanel(props: Props) {
   }, []);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
+    if (tab === "site") setSiteVisited(true);
+    if (tab === "gateway") setGatewayVisited(true);
     contentRef.current?.scrollTo({ top: 0, behavior: "instant" });
     tabListRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')
       ?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
@@ -86,7 +95,8 @@ export default function AdminPanel(props: Props) {
   function selectTab(next: AdminTab) {
     if (next === "site") setSiteVisited(true);
     if (next === "gateway") setGatewayVisited(true);
-    setTab(next);
+    setInternalTab(next);
+    props.onTabChange?.(next);
   }
   function moveTab(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const offset = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
@@ -98,11 +108,13 @@ export default function AdminPanel(props: Props) {
     tabListRef.current?.querySelectorAll<HTMLButtonElement>("[role=tab]")[next]?.focus();
   }
 
-  return (
+  const panel = (
     <main className="admin-panel" aria-label="管理面板">
       <div className="admin-navigation">
-        <button className="icon-button mobile-only" onClick={props.onSidebar} aria-label="打开侧栏"><Menu size={18} /></button>
-        {props.sidebarCollapsed && props.onExpandSidebar && (
+        {!props.standalone && (
+          <button className="icon-button mobile-only" onClick={props.onSidebar} aria-label="打开侧栏"><Menu size={18} /></button>
+        )}
+        {!props.standalone && props.sidebarCollapsed && props.onExpandSidebar && (
           <button
             className="icon-button desktop-only admin-sidebar-expand"
             onClick={props.onExpandSidebar}
@@ -140,4 +152,33 @@ export default function AdminPanel(props: Props) {
       </div>
     </main>
   );
+
+  if (props.standalone) {
+    return (
+      <section className="detached-window-surface detached-admin-window" aria-label="管理面板">
+        <header className="detached-window-header">
+          <div>
+            <h1>管理面板</h1>
+            <p>管理站点个性化、宿主机、网关访问、工作区、用户权限、账号槽位与系统配置。</p>
+          </div>
+          <div className="detached-window-actions">
+            {props.onFocusMain && (
+              <button type="button" className="button button-ghost button-small" onClick={props.onFocusMain}>
+                <Home size={14} />
+                回到主窗口
+              </button>
+            )}
+            {props.onClose && (
+              <button type="button" className="icon-button" onClick={props.onClose} aria-label="关闭窗口" title="关闭窗口">
+                <X size={17} />
+              </button>
+            )}
+          </div>
+        </header>
+        {panel}
+      </section>
+    );
+  }
+
+  return panel;
 }

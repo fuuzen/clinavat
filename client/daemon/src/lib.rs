@@ -1,12 +1,16 @@
 pub mod bootstrap;
+pub mod bundled_shell;
 pub mod framing;
 pub mod identity;
 pub mod ops;
 pub mod path_guard;
 pub mod private_io;
 pub mod router;
+pub mod shell;
 pub mod state;
 pub mod transport;
+#[cfg(windows)]
+mod windows_shell;
 
 use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;

@@ -5,7 +5,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::hub::{self, HubState};
 #[cfg(desktop)]
-use crate::windows;
+use crate::{windows, zoom};
 
 /// Hub pages navigate here to return to the Hub list. The `.invalid` domain never resolves.
 const SWITCH_HUB_HOST: &str = "switch-hub.clinavat.invalid";
@@ -15,22 +15,20 @@ const CLOSE_WINDOW_HOST: &str = "close-window.clinavat.invalid";
 /// Detached child windows navigate here to bring the main workbench window to the front.
 #[cfg(desktop)]
 const FOCUS_MAIN_HOST: &str = "focus-main.clinavat.invalid";
-/// Desktop windows navigate here from keyboard shortcut listeners to adjust global zoom without IPC.
-#[cfg(desktop)]
-const ZOOM_IN_HOST: &str = "zoom-in.clinavat.invalid";
-#[cfg(desktop)]
-const ZOOM_OUT_HOST: &str = "zoom-out.clinavat.invalid";
-#[cfg(desktop)]
-const ZOOM_RESET_HOST: &str = "zoom-reset.clinavat.invalid";
 
 /// Desktop shortcut bridge covering Ctrl/Cmd + (=, +, -, 0, Numpad +/-/0) across all webviews.
+/// Uses `window.open` so `on_new_window` intercepts without firing WebView2 `NavigationStarting`
+/// (which cancels top-level navigations and suppresses live `SetZoomFactor` updates until reload).
 #[cfg(desktop)]
 const DESKTOP_ZOOM_SHORTCUTS: &str = r#"
 (() => {
   if (window.__CLINAVAT_ZOOM_SHORTCUTS__) return;
   Object.defineProperty(window, "__CLINAVAT_ZOOM_SHORTCUTS__", { value: true });
+  const isMac = window.__CLINAVAT_CLIENT__?.platform === "macos";
   window.addEventListener("keydown", (event) => {
-    if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+    if (event.isComposing || event.altKey) return;
+    const primary = isMac ? (event.metaKey && !event.ctrlKey) : (event.ctrlKey && !event.metaKey);
+    if (!primary) return;
     let host = "";
     if (event.key === "+" || event.key === "=" || event.code === "Equal" || event.code === "NumpadAdd") {
       host = "zoom-in.clinavat.invalid";
@@ -41,7 +39,8 @@ const DESKTOP_ZOOM_SHORTCUTS: &str = r#"
     }
     if (!host) return;
     event.preventDefault();
-    window.location.assign("https://" + host + "/");
+    event.stopPropagation();
+    window.open("https://" + host + "/", "_blank", "noopener");
   }, true);
 })();"#;
 
@@ -62,7 +61,7 @@ enum Route {
   #[cfg(desktop)]
   FocusMain,
   #[cfg(desktop)]
-  Zoom(windows::ZoomAction),
+  Zoom(zoom::ZoomAction),
   External,
   Blocked,
 }
@@ -81,7 +80,11 @@ pub fn home_url<R: Runtime>(app: &AppHandle<R>) -> Url {
 
 /// Lets Hub pages in the main window detect the client, switch Hubs, open detached windows, and read device metadata.
 pub fn client_script<R: Runtime>(app: &AppHandle<R>) -> String {
-  wrap_client_script(client_metadata(app))
+  wrap_client_script(
+    client_metadata(app),
+    #[cfg(desktop)]
+    zoom::current_zoom(app),
+  )
 }
 
 /// Minimal frozen metadata for detached child windows: omits `switchHubUrl` and local daemon pairing fields.
@@ -93,18 +96,26 @@ pub fn child_client_script<R: Runtime>(app: &AppHandle<R>) -> String {
     "multiWindow": true,
     "closeWindowUrl": format!("https://{CLOSE_WINDOW_HOST}/"),
     "focusMainUrl": format!("https://{FOCUS_MAIN_HOST}/"),
+    "zoom": zoom::client_zoom_config(),
   });
-  wrap_client_script(client)
+  wrap_client_script(client, zoom::current_zoom(app))
 }
 
-fn wrap_client_script(client: serde_json::Value) -> String {
+fn wrap_client_script(client: serde_json::Value, #[cfg(desktop)] initial_zoom: f64) -> String {
   let mut script = format!(
     "(() => {{ if (window.__CLINAVAT_CLIENT__) return; \
-     Object.defineProperty(window, '__CLINAVAT_CLIENT__', {{ value: Object.freeze({client}) }}); \
+     const client = {client}; \
+     if (client.zoom && typeof client.zoom === 'object') Object.freeze(client.zoom); \
+     Object.defineProperty(window, '__CLINAVAT_CLIENT__', {{ value: Object.freeze(client) }}); \
      window.dispatchEvent(new Event('clinavat:client')); }})();"
   );
   #[cfg(desktop)]
-  script.push_str(DESKTOP_ZOOM_SHORTCUTS);
+  {
+    script.push_str(&format!(
+      "(() => {{ if (typeof window.__CLINAVAT_ZOOM__ !== 'number') window.__CLINAVAT_ZOOM__ = {initial_zoom:.2}; }})();"
+    ));
+    script.push_str(DESKTOP_ZOOM_SHORTCUTS);
+  }
   if cfg!(target_os = "ios") {
     script.push_str(IOS_BLANK_TARGETS);
   }
@@ -124,6 +135,7 @@ fn client_metadata<R: Runtime>(app: &AppHandle<R>) -> serde_json::Value {
       obj.insert("multiWindow".into(), serde_json::Value::Bool(true));
       obj.insert("closeWindowUrl".into(), serde_json::Value::String(format!("https://{CLOSE_WINDOW_HOST}/")));
       obj.insert("focusMainUrl".into(), serde_json::Value::String(format!("https://{FOCUS_MAIN_HOST}/")));
+      obj.insert("zoom".into(), zoom::client_zoom_config());
       if let Some(meta) = app.try_state::<crate::daemon_bridge::DaemonBridge>().and_then(|b| b.client_device_meta()) {
         obj.insert("deviceId".into(), serde_json::Value::String(meta.device_id));
         obj.insert("publicKey".into(), serde_json::Value::String(meta.public_key));
@@ -159,7 +171,7 @@ pub fn policy<R: Runtime>(app: AppHandle<R>) -> impl Fn(&Url) -> bool + Send + '
       }
       #[cfg(desktop)]
       Route::Zoom(action) => {
-        windows::adjust_zoom(&app, action, windows::ZoomSource::Script);
+        zoom::apply_deferred(&app, action, zoom::ZoomSource::Script);
         false
       }
       Route::External => {
@@ -188,7 +200,7 @@ pub fn child_policy<R: Runtime>(app: AppHandle<R>, label: String) -> impl Fn(&Ur
         false
       }
       Route::Zoom(action) => {
-        windows::adjust_zoom(&app, action, windows::ZoomSource::Script);
+        zoom::apply_deferred(&app, action, zoom::ZoomSource::Script);
         false
       }
       Route::External => {
@@ -206,6 +218,10 @@ pub fn new_window<R: Runtime>(
   source_label: String,
 ) -> impl Fn(Url, NewWindowFeatures) -> NewWindowResponse<R> + Send + 'static {
   move |url, _features| {
+    if let Some(action) = zoom::parse_sentinel_url(&url) {
+      zoom::apply(&app, action, zoom::ZoomSource::Script);
+      return NewWindowResponse::Deny;
+    }
     let current_hub = app.try_state::<HubState>().and_then(|state| state.current());
     if let Some(hub) = current_hub.as_ref().filter(|hub| same_origin(&url, hub)) {
       if windows::has_window_param(&url) {
@@ -233,14 +249,8 @@ fn route(url: &Url, home: Option<&Url>, hub: Option<&Url>, is_child: bool) -> Ro
     if url.host_str() == Some(FOCUS_MAIN_HOST) {
       return Route::FocusMain;
     }
-    if url.host_str() == Some(ZOOM_IN_HOST) {
-      return Route::Zoom(windows::ZoomAction::In);
-    }
-    if url.host_str() == Some(ZOOM_OUT_HOST) {
-      return Route::Zoom(windows::ZoomAction::Out);
-    }
-    if url.host_str() == Some(ZOOM_RESET_HOST) {
-      return Route::Zoom(windows::ZoomAction::Reset);
+    if let Some(action) = zoom::parse_sentinel_url(url) {
+      return Route::Zoom(action);
     }
   }
   if url.host_str() == Some(SWITCH_HUB_HOST) {

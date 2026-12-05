@@ -23,7 +23,7 @@ import type { Notice } from "./components/AppNotices";
 import AppOverlays, { type AppDialog } from "./windows/AppOverlays";
 import { broadcastWindowEvent, subscribeWindowEvents } from "./windows/channel";
 import { openDetachedWindow } from "./windows/launcher";
-import type { SettingsTab } from "./windows/types";
+import type { AdminTab, SettingsTab } from "./windows/types";
 
 const AdminPanel = lazy(() => import("./components/admin/AdminPanel"));
 
@@ -169,6 +169,17 @@ export default function App() {
     else if (message.type === "open-session") {
       setAdminOpen(false);
       openSession(message.sessionId);
+    } else if (message.type === "open-project") {
+      setAdminOpen(false);
+      const targetProject = overviewRef.current?.projects.find((item) => item.id === message.projectId);
+      if (targetProject) {
+        select(targetProject);
+      } else {
+        void refresh().then(() => {
+          const refreshed = overviewRef.current?.projects.find((item) => item.id === message.projectId);
+          if (refreshed) select(refreshed);
+        }).catch(() => undefined);
+      }
     } else if (message.type === "locate-file") {
       setAdminOpen(false);
       const targetProject = overviewRef.current?.projects.find((item) => item.id === message.projectId);
@@ -256,6 +267,16 @@ export default function App() {
       onFallback: () => setDialog({ type: "settings", tab }),
     });
   }, []);
+  const openAdmin = useCallback((tab?: AdminTab) => {
+    if (overviewRef.current?.user.role !== "admin") return;
+    openDetachedWindow(tab ? { kind: "admin", tab } : { kind: "admin" }, {
+      onFallback: () => {
+        setAdminVisited(true);
+        setAdminOpen((current) => !current);
+      },
+    });
+    setSidebarOpen(false);
+  }, []);
   const openMemory = useCallback((target: Project) => {
     openDetachedWindow({ kind: "memory", projectId: target.id, projectName: target.name }, {
       onFallback: () => setDialog({ type: "memory", project: target }),
@@ -334,12 +355,7 @@ export default function App() {
         onSyncManage={(target, host) => setDialog({ type: "sync", project: target, host })}
         onSettings={() => openSettings()}
         adminOpen={showAdmin}
-        onAdmin={() => {
-          if (overview.user.role !== "admin") return;
-          setAdminVisited(true);
-          setAdminOpen((current) => !current);
-          setSidebarOpen(false);
-        }}
+        onAdmin={() => openAdmin()}
         onLogout={() => void logout()}
       />
       <div className="workbench-view" hidden={showAdmin}>

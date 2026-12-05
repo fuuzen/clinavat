@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 use crate::framing::{encode_stream_data, encode_stream_eof};
 use crate::ops::proc::{resolve_exec_cwd, validate_env};
 use crate::ops::{OpContext, RpcCallError, RpcErrorCode, StreamInbound};
-use crate::path_guard::ClientPlatform;
+use crate::shell::{build_shell_env, resolve_requested_shell, ShellKind};
 
 const MAX_ACTIVE_PTYS: usize = 32;
 const MAX_PTY_INBOUND_PENDING_BYTES: usize = 4 * 1024 * 1024;
@@ -144,17 +144,22 @@ pub async fn handle_pty_open(params: Option<Value>, ctx: &OpContext) -> Result<V
     let extra_env = validate_env(input.env.as_ref())?;
     let cols = input.cols.unwrap_or(100).clamp(1, 500);
     let rows = input.rows.unwrap_or(30).clamp(1, 500);
-    let shell = resolve_pty_shell(ctx.platform, input.shell.as_deref())?;
+    let resolved_shell = resolve_requested_shell(ctx.platform, input.shell.as_deref())
+        .map_err(RpcCallError::invalid)?;
 
     let pair = native_pty_system()
         .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
         .map_err(|e| RpcCallError::new(RpcErrorCode::InternalError, format!("openpty failed: {e}")))?;
 
-    let mut cmd = CommandBuilder::new(&shell);
+    let mut cmd = CommandBuilder::new(&resolved_shell.executable);
+    if resolved_shell.kind == ShellKind::GitBash {
+        // `--login` initializes MSYS2 profile/prompt; `CHERE_INVOKING=1` keeps the requested cwd.
+        cmd.arg("--login");
+    }
     cmd.cwd(&cwd);
-    if !extra_env.iter().any(|(k, _)| k.eq_ignore_ascii_case("TERM")) { cmd.env("TERM", "xterm-256color"); }
-    if !extra_env.iter().any(|(k, _)| k.eq_ignore_ascii_case("COLORTERM")) { cmd.env("COLORTERM", "truecolor"); }
-    for (k, v) in &extra_env { cmd.env(k, v); }
+    for (k, v) in build_shell_env(ctx.platform, &resolved_shell, &extra_env, true) {
+        cmd.env(k, v);
+    }
 
     let mut child = pair.slave.spawn_command(cmd)
         .map_err(|e| RpcCallError::new(RpcErrorCode::InternalError, format!("pty spawn failed: {e}")))?;
@@ -319,20 +324,6 @@ pub async fn handle_pty_close(params: Option<Value>, ctx: &OpContext) -> Result<
         ctx.unregister_stream(sid);
     }
     Ok(json!({ "ok": true }))
-}
-
-fn resolve_pty_shell(platform: ClientPlatform, requested: Option<&str>) -> Result<String, RpcCallError> {
-    if let Some(raw) = requested.map(str::trim).filter(|s| !s.is_empty()) {
-        if raw.contains(['\0', '\r', '\n']) { return Err(RpcCallError::invalid("invalid PTY shell")); }
-        return Ok(raw.to_string());
-    }
-    if platform == ClientPlatform::Windows {
-        return Ok(std::env::var("COMSPEC").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "powershell.exe".into()));
-    }
-    if let Ok(sh) = std::env::var("SHELL") {
-        if !sh.trim().is_empty() && std::path::Path::new(&sh).exists() { return Ok(sh); }
-    }
-    Ok(if std::path::Path::new("/bin/bash").exists() { "/bin/bash" } else { "/bin/sh" }.into())
 }
 
 fn generate_pty_id() -> String {

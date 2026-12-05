@@ -264,6 +264,17 @@ jobs:
             "WINDOWS_CERT_THUMBPRINT=$thumbprint" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           }
 
+      - name: Prepare bundled MinGit runtime (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          BUILD_ARCH: ${{ matrix.arch }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          node client/prepare-mingit.mjs --arch "$env:BUILD_ARCH"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "WINDOWS_BUNDLED_MINGIT=true" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       - name: Write Tauri config overrides
         env:
           CLINAVAT_CLIENT_IDENTIFIER: ${{ needs.prepare.outputs.identifier }}

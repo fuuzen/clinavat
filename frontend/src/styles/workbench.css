@@ -354,6 +354,12 @@
 .detached-settings-window .settings-body {
   overflow-y: auto;
 }
+.detached-admin-window {
+  background: var(--bg);
+}
+.detached-admin-window .admin-navigation {
+  background: var(--panel);
+}
 .detached-memory-window .memory-modal-body {
   max-height: none;
   flex: 1 1 auto;

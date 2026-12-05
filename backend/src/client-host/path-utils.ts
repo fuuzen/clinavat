@@ -1,6 +1,7 @@
 import { posix } from 'node:path';
 
 export type ClientPlatform = 'windows' | 'macos' | 'linux';
+export type ClientShellFlavor = 'git-bash' | 'powershell' | 'cmd' | 'posix';
 
 /** Linux system prefixes aligned with `execution/lxd-mounts.ts` that must never be shadowed inside a guest VM. */
 export const RESERVED_VM_PREFIXES = [
@@ -30,6 +31,31 @@ export function normalizePlatform(raw: string | undefined): ClientPlatform {
   if (lower === 'win32' || lower === 'windows' || lower.startsWith('win')) return 'windows';
   if (lower === 'darwin' || lower === 'macos' || lower === 'osx' || lower.startsWith('mac')) return 'macos';
   return 'linux';
+}
+
+/** Classifies the client's effective shell so command path rewriting and prompt guidance match runtime semantics. */
+export function detectClientShellFlavor(platform: string, defaultShell?: string | null): ClientShellFlavor {
+  if (normalizePlatform(platform) !== 'windows') return 'posix';
+  const raw = (defaultShell ?? '').trim().replace(/\\/g, '/').toLowerCase();
+  if (!raw) return 'powershell';
+  if (raw.includes('/windows/system32/bash') || raw.includes('/windows/sysnative/bash')) return 'cmd';
+  const leaf = raw.split('/').at(-1) ?? raw;
+  if (leaf === 'bash' || leaf === 'bash.exe' || leaf === 'git-bash' || leaf === 'sh' || leaf === 'sh.exe') {
+    return 'git-bash';
+  }
+  if (leaf === 'pwsh' || leaf === 'pwsh.exe' || leaf === 'powershell' || leaf === 'powershell.exe') {
+    return 'powershell';
+  }
+  if (leaf === 'cmd' || leaf === 'cmd.exe') return 'cmd';
+  return 'powershell';
+}
+
+/** Converts a Windows drive path (`C:\Users\name\proj`) into its MSYS2 / Git Bash POSIX path (`/c/Users/name/proj`). */
+export function windowsClientToPosixRoot(clientRoot: string): string {
+  const normalized = assertClientPath('windows', clientRoot);
+  const drive = normalized[0]!.toLowerCase();
+  const tail = normalized.slice(3).replace(/\\/g, '/').replace(/\/+$/, '');
+  return tail ? `/${drive}/${tail}` : `/${drive}`;
 }
 
 function stripTrailingPosixSlashes(value: string): string {
@@ -208,18 +234,46 @@ export function vmToClientPath(platform: string, vmRoot: string, clientRoot: str
   return joinClientPath(kind, clientRoot, rel);
 }
 
-/** Rewrites occurrences of a VM or local mirror root inside a shell command into the client host's root path. */
-export function rewriteCommandPaths(platform: string, roots: readonly string[], clientRoot: string, command: string): string {
+/**
+ * Rewrites occurrences of a VM or local mirror root inside a shell command into the client host's root path.
+ * - For Windows Git Bash (`bash.exe`/`sh.exe`), keeps `/c/...` POSIX paths intact and maps Hub mirror roots to `/c/...`
+ *   so unescaped backslashes are never injected into a bash command.
+ * - For Windows `cmd.exe` / PowerShell, converts both the root prefix and any trailing `/` path segments to `\`.
+ */
+export function rewriteCommandPaths(
+  platform: string,
+  roots: readonly string[],
+  clientRoot: string,
+  command: string,
+  options?: { shell?: string | null },
+): string {
   const kind = normalizePlatform(platform);
   const normalizedClient = assertClientPath(kind, clientRoot);
+  const shellFlavor = detectClientShellFlavor(kind, options?.shell);
+  const useGitBashPosix = kind === 'windows' && shellFlavor === 'git-bash';
+  const targetRoot = useGitBashPosix ? windowsClientToPosixRoot(normalizedClient) : normalizedClient;
   let output = command;
   const uniqueRoots = [...new Set(roots.filter(Boolean).map(stripTrailingPosixSlashes))]
     .sort((a, b) => b.length - a.length);
   for (const root of uniqueRoots) {
-    if (root === normalizedClient || root === '/') continue;
+    if (root === targetRoot || root === '/') continue;
     const escaped = root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const pattern = new RegExp(`${escaped}(?=/|[\\s"'\\x60;:,|&()<>]|$)`, 'g');
-    output = output.replace(pattern, () => normalizedClient);
+    if (kind === 'windows' && !useGitBashPosix) {
+      const joinWin = (tail: string) => {
+        if (!tail) return targetRoot;
+        const winTail = tail.replace(/\//g, '\\');
+        return targetRoot.endsWith('\\') ? `${targetRoot}${winTail.replace(/^\\+/, '')}` : `${targetRoot}${winTail}`;
+      };
+      // Quoted occurrences may contain spaces inside subdirectories; match until the closing quote.
+      output = output.replace(new RegExp(`"${escaped}(\\/[^"\\r\\n]*)?"`, 'g'), (_m, tail = '') => `"${joinWin(tail)}"`);
+      output = output.replace(new RegExp(`'${escaped}(\\/[^'\\r\\n]*)?'`, 'g'), (_m, tail = '') => `'${joinWin(tail)}'`);
+      output = output.replace(new RegExp(`${escaped}(\\/[^\\s"'\\x60;:,|&()<>]*)?(?=[\\s"'\\x60;:,|&()<>]|$)`, 'g'), (_m, tail = '') =>
+        joinWin(tail),
+      );
+    } else {
+      const pattern = new RegExp(`${escaped}(?=/|[\\s"'\\x60;:,|&()<>]|$)`, 'g');
+      output = output.replace(pattern, () => targetRoot);
+    }
   }
   return output;
 }

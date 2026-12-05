@@ -43,7 +43,7 @@ impl BoundedOutput {
         let mut raw = Vec::with_capacity(a.len() + b.len());
         raw.extend_from_slice(a);
         raw.extend_from_slice(b);
-        String::from_utf8_lossy(&raw).into_owned()
+        crate::shell::decode_process_output(&raw)
     }
 }
 

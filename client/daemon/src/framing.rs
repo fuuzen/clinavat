@@ -202,8 +202,8 @@ pub fn encode_stream_cancel(stream_id: u32, reason: Option<&str>) -> Result<Byte
     encode_frame(&Frame { frame_type: FrameType::StreamCancel, stream_id, payload })
 }
 
-pub fn encode_heartbeat_request(id: u32) -> Result<Bytes, FramingError> {
-    encode_rpc_request(id, "heartbeat", Some(serde_json::json!({})))
+pub fn encode_heartbeat_request(id: u32, meta: Option<Value>) -> Result<Bytes, FramingError> {
+    encode_rpc_request(id, "heartbeat", Some(meta.unwrap_or_else(|| serde_json::json!({}))))
 }
 
 /// One Layer-2 sync batch record: `[u32BE headerLen][UTF-8 JSON header][u32BE bodyLen][body]`.

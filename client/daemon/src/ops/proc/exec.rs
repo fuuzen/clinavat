@@ -7,7 +7,6 @@ use rand::RngCore;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
-use tokio::process::Command;
 use tokio::sync::mpsc;
 
 use crate::ops::fs_common::now_ms;
@@ -15,7 +14,7 @@ use crate::ops::proc::process_tree::{ProcessTree, RunningProcessGuard};
 use crate::ops::proc::task_store::{BoundedOutput, ManagedTask, TaskCompletion, TaskStatus};
 use crate::ops::proc::{extract_exit_info, resolve_exec_cwd, validate_env};
 use crate::ops::{OpContext, RpcCallError, RpcErrorCode};
-use crate::path_guard::ClientPlatform;
+use crate::shell::{build_exec_command, build_shell_env, resolve_requested_shell};
 
 const MAX_COMMAND_BYTES: usize = 64 * 1024;
 const MAX_INPUT_BYTES: usize = 64 * 1024;
@@ -68,14 +67,19 @@ pub async fn handle_exec_command(params: Option<Value>, ctx: &OpContext) -> Resu
         None
     };
 
-    let mut cmd = build_shell_command(ctx.platform, input.shell.as_deref(), &input.command)?;
+    let resolved_shell = resolve_requested_shell(ctx.platform, input.shell.as_deref())
+        .map_err(RpcCallError::invalid)?;
+    let mut cmd = build_exec_command(&resolved_shell, &input.command)
+        .map_err(RpcCallError::invalid)?;
     ProcessTree::configure_command(&mut cmd);
     cmd.current_dir(&cwd)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .stdin(if can_promote { Stdio::piped() } else { Stdio::null() })
         .kill_on_drop(true);
-    for (k, v) in &extra_env { cmd.env(k, v); }
+    for (k, v) in build_shell_env(ctx.platform, &resolved_shell, &extra_env, false) {
+        cmd.env(k, v);
+    }
 
     let mut child = cmd.spawn()?;
     let stdout_buf = Arc::new(Mutex::new(BoundedOutput::default()));
@@ -234,36 +238,6 @@ pub async fn handle_manage_task(params: Option<Value>, ctx: &OpContext) -> Resul
 
 fn require_task_id(raw: Option<&str>) -> Result<&str, RpcCallError> {
     raw.map(str::trim).filter(|s| !s.is_empty()).ok_or_else(|| RpcCallError::invalid("taskId is required"))
-}
-
-fn build_shell_command(platform: ClientPlatform, shell: Option<&str>, command: &str) -> Result<Command, RpcCallError> {
-    if let Some(raw_shell) = shell.map(str::trim).filter(|s| !s.is_empty()) {
-        if raw_shell.contains(['\0', '\r', '\n']) {
-            return Err(RpcCallError::invalid("invalid shell executable"));
-        }
-        let lower = raw_shell.to_ascii_lowercase();
-        let mut c = Command::new(raw_shell);
-        if lower == "cmd" || lower == "cmd.exe" || lower.ends_with("\\cmd.exe") {
-            c.args(["/C", command]);
-        } else if matches!(lower.as_str(), "pwsh" | "pwsh.exe" | "powershell" | "powershell.exe")
-            || lower.ends_with("\\pwsh.exe")
-            || lower.ends_with("\\powershell.exe")
-        {
-            c.args(["-NoLogo", "-NoProfile", "-Command", command]);
-        } else {
-            c.args(["-c", command]);
-        }
-        return Ok(c);
-    }
-    if platform == ClientPlatform::Windows {
-        let comspec = std::env::var("COMSPEC").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "cmd.exe".into());
-        let mut c = Command::new(comspec);
-        c.args(["/C", command]);
-        return Ok(c);
-    }
-    let mut c = Command::new(if std::path::Path::new("/bin/bash").exists() { "/bin/bash" } else { "/bin/sh" });
-    c.args(["-c", command]);
-    Ok(c)
 }
 
 async fn drain_pipe<R: AsyncRead + Unpin>(mut reader: R, target: Arc<Mutex<BoundedOutput>>) {

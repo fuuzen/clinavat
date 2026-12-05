@@ -16,9 +16,9 @@ export interface ActiveClientSession {
   readonly userId: string;
   readonly platform: string;
   readonly arch: string;
-  readonly osVersion: string;
-  readonly defaultShell: string;
-  readonly homedir: string;
+  osVersion: string;
+  defaultShell: string;
+  homedir: string;
   readonly connectedAt: string;
   lastSeenAt: string;
   readonly mux: Multiplexer;
@@ -83,10 +83,15 @@ export class ClientHostRegistry {
     private readonly store: Store,
     private readonly events: EventBus,
   ) {
-    this.registerRpcHandler('heartbeat', session => {
+    this.registerRpcHandler('heartbeat', (session, params) => {
       const now = new Date().toISOString();
       session.lastSeenAt = now;
-      this.safeUpdateLastSeen(session.deviceId, now);
+      const metaChanged = this.applyHeartbeatMeta(session, params);
+      if (metaChanged) {
+        this.safeUpdateDeviceMeta(session, now);
+      } else {
+        this.safeUpdateLastSeen(session.deviceId, now);
+      }
       return { ok: true, serverTime: now };
     });
   }
@@ -289,6 +294,43 @@ export class ClientHostRegistry {
       this.store.run("UPDATE dev_hosts SET status=? WHERE id=? AND kind='client'", status, hostId);
       this.store.run('UPDATE client_devices SET last_seen_at=? WHERE id=?', timestamp, deviceId);
     } catch { /* database may already be closing during shutdown */ }
+  }
+
+  private applyHeartbeatMeta(session: ActiveClientSession, params: unknown): boolean {
+    if (!params || typeof params !== 'object' || Array.isArray(params)) return false;
+    const raw = params as Record<string, unknown>;
+    const sanitize = (value: unknown, maxLen: number): string | undefined => {
+      if (typeof value !== 'string') return undefined;
+      const trimmed = value.trim();
+      if (!trimmed || trimmed.length > maxLen || /[\0\r\n]/.test(trimmed)) return undefined;
+      return trimmed;
+    };
+    let changed = false;
+    const nextShell = sanitize(raw.defaultShell, 256);
+    if (nextShell && nextShell !== session.defaultShell) {
+      session.defaultShell = nextShell;
+      changed = true;
+    }
+    const nextOsVersion = sanitize(raw.osVersion, 128);
+    if (nextOsVersion && nextOsVersion !== session.osVersion) {
+      session.osVersion = nextOsVersion;
+      changed = true;
+    }
+    const nextHomedir = sanitize(raw.homedir, 4096);
+    if (nextHomedir && nextHomedir !== session.homedir) {
+      session.homedir = nextHomedir;
+      changed = true;
+    }
+    return changed;
+  }
+
+  private safeUpdateDeviceMeta(session: ActiveClientSession, timestamp: string): void {
+    try {
+      this.store.run(
+        'UPDATE client_devices SET default_shell=?, os_version=?, homedir=?, last_seen_at=? WHERE id=?',
+        session.defaultShell, session.osVersion, session.homedir, timestamp, session.deviceId,
+      );
+    } catch { /* ignore during shutdown */ }
   }
 
   private safeUpdateLastSeen(deviceId: string, timestamp: string): void {

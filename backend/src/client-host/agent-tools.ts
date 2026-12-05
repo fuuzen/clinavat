@@ -167,10 +167,15 @@ export function resolveClientToolPath(
   }
 
   let relPath: string;
-  const isWinAbs = platform === 'windows' && /^[A-Za-z]:[\\/]/.test(value);
-  const isPosixAbs = platform !== 'windows' && value.startsWith('/');
+  // Also accept MSYS2 / Git Bash POSIX drive paths (e.g. `/c/Users/...`) on Windows client hosts.
+  const winPosixDrive = platform === 'windows' ? /^\/([A-Za-z])(?:\/(.*))?$/.exec(value) : null;
+  const effectiveValue = winPosixDrive
+    ? `${winPosixDrive[1]!.toUpperCase()}:\\${(winPosixDrive[2] ?? '').replace(/\//g, '\\')}`
+    : value;
+  const isWinAbs = platform === 'windows' && /^[A-Za-z]:[\\/]/.test(effectiveValue);
+  const isPosixAbs = platform !== 'windows' && effectiveValue.startsWith('/');
   if (isWinAbs || isPosixAbs) {
-    const target = parseAbsoluteSegments(platform, value);
+    const target = parseAbsoluteSegments(platform, effectiveValue);
     const base = parseAbsoluteSegments(platform, root);
     if (target.rootKey !== base.rootKey || target.segments.length < base.segments.length) {
       throw new Error('路径超出当前允许的工作目录范围');

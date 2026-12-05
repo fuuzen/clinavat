@@ -1,6 +1,7 @@
+import type { AdminTab } from "../components/admin/types";
 import type { ThemePreferences } from "../theme";
 
-export type DetachedWindowKind = "preview" | "settings" | "memory" | "session" | "inspector";
+export type DetachedWindowKind = "preview" | "settings" | "admin" | "memory" | "session" | "inspector";
 
 export const SETTINGS_TABS = [
   "account",
@@ -13,6 +14,21 @@ export const SETTINGS_TABS = [
 ] as const;
 
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
+
+export const ADMIN_TABS = [
+  "overview",
+  "site",
+  "host",
+  "gateway",
+  "workspaces",
+  "connections",
+  "users",
+  "slots",
+  "usage",
+  "questions",
+] as const satisfies readonly AdminTab[];
+
+export type { AdminTab };
 
 export const INSPECTOR_TABS = ["files", "changes", "terminal"] as const;
 
@@ -28,6 +44,11 @@ export interface PreviewWindowTarget {
 export interface SettingsWindowTarget {
   kind: "settings";
   tab?: SettingsTab;
+}
+
+export interface AdminWindowTarget {
+  kind: "admin";
+  tab?: AdminTab;
 }
 
 export interface MemoryWindowTarget {
@@ -53,6 +74,7 @@ export interface InspectorWindowTarget {
 export type DetachedWindowTarget =
   | PreviewWindowTarget
   | SettingsWindowTarget
+  | AdminWindowTarget
   | MemoryWindowTarget
   | SessionWindowTarget
   | InspectorWindowTarget;
@@ -68,8 +90,10 @@ export type WindowSyncMessage =
   | { type: "file-saved"; projectId: string; path: string; etag?: string; sender: string }
   | { type: "memory-changed"; projectId: string; sender: string }
   | { type: "open-session"; sessionId: string; projectId?: string; sender: string }
+  | { type: "open-project"; projectId: string; sender: string }
   | { type: "locate-file"; projectId: string; path: string; sender: string }
   | { type: "settings-tab"; tab: SettingsTab; sender: string }
+  | { type: "admin-tab"; tab: AdminTab; sender: string }
   | { type: "window-ready"; key: string; sender: string }
   | { type: "logout"; sender: string };
 
@@ -83,8 +107,10 @@ export type WindowSyncPayload =
   | { type: "file-saved"; projectId: string; path: string; etag?: string }
   | { type: "memory-changed"; projectId: string }
   | { type: "open-session"; sessionId: string; projectId?: string }
+  | { type: "open-project"; projectId: string }
   | { type: "locate-file"; projectId: string; path: string }
   | { type: "settings-tab"; tab: SettingsTab }
+  | { type: "admin-tab"; tab: AdminTab }
   | { type: "window-ready"; key: string }
   | { type: "logout" };
 
@@ -104,6 +130,11 @@ export function utf8ByteLength(value: string): number {
 export function isValidSettingsTab(value: string | null | undefined): value is SettingsTab {
   if (typeof value !== "string") return false;
   return (SETTINGS_TABS as readonly string[]).includes(value.trim());
+}
+
+export function isValidAdminTab(value: string | null | undefined): value is AdminTab {
+  if (typeof value !== "string") return false;
+  return (ADMIN_TABS as readonly string[]).includes(value.trim());
 }
 
 export function isValidInspectorTab(value: string | null | undefined): value is InspectorTab {
@@ -141,6 +172,11 @@ export function parseDetachedWindowFromSearch(search: string): DetachedWindowTar
     const rawTab = params.get("tab")?.trim() ?? "";
     if (!rawTab) return { kind: "settings" };
     return isValidSettingsTab(rawTab) ? { kind: "settings", tab: rawTab } : null;
+  }
+  if (kind === "admin") {
+    const rawTab = params.get("tab")?.trim() ?? "";
+    if (!rawTab) return { kind: "admin" };
+    return isValidAdminTab(rawTab) ? { kind: "admin", tab: rawTab } : null;
   }
   if (kind === "memory") {
     const projectId = cleanParam(params.get("projectId"), MAX_PROJECT_ID_BYTES);
@@ -198,6 +234,11 @@ export function buildDetachedWindowUrl(
     if (tab && isValidSettingsTab(tab)) {
       url.searchParams.set("tab", tab);
     }
+  } else if (target.kind === "admin") {
+    const tab = target.tab?.trim();
+    if (tab && isValidAdminTab(tab)) {
+      url.searchParams.set("tab", tab);
+    }
   } else if (target.kind === "memory") {
     url.searchParams.set("projectId", target.projectId.trim());
     if (target.projectName) {
@@ -244,6 +285,7 @@ export function buildDetachedWindowUrl(
 /** Logical deduplication key normalized with `.trim()` to match the native Tauri window manager byte-for-byte. */
 export function detachedWindowKey(target: DetachedWindowTarget): string {
   if (target.kind === "settings") return "settings";
+  if (target.kind === "admin") return "admin";
   if (target.kind === "memory") return `memory:${target.projectId.trim()}`;
   if (target.kind === "session") return `session:${target.sessionId.trim()}`;
   if (target.kind === "inspector") return `inspector:${target.projectId.trim()}`;

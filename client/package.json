@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "check": "tsc -b",
+    "prepare:mingit": "node prepare-mingit.mjs",
     "prepare:android": "node prepare-mobile.mjs android",
     "prepare:ios": "node prepare-mobile.mjs ios",
     "tauri": "tauri"

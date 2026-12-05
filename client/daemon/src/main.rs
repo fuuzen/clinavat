@@ -16,6 +16,15 @@ fn main() -> ExitCode {
     // Capture process umask before starting the multi-threaded Tokio runtime (L-a).
     init_process_umask();
     ensure_crypto_provider();
+    #[cfg(windows)]
+    if let (Ok(exe), Some(local_data)) = (std::env::current_exe(), dirs::data_local_dir()) {
+        if let Some(exe_dir) = exe.parent() {
+            let _ = clinavat_daemon::bundled_shell::prepare_bundled_git_bash(
+                exe_dir,
+                &local_data.join("clinavat").join("runtime"),
+            );
+        }
+    }
     let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(rt) => rt,
         Err(err) => {

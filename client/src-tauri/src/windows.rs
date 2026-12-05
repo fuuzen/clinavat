@@ -1,11 +1,10 @@
 use std::collections::HashSet;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Manager, Runtime, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use crate::hub::HubState;
-use crate::{downloads, navigation, MAIN_WINDOW};
+use crate::{downloads, navigation, zoom, MAIN_WINDOW};
 
 /// Caps concurrent detached Hub windows to prevent runaway popup creation from a remote page.
 const MAX_CHILD_WINDOWS: usize = 16;
@@ -22,38 +21,23 @@ const SETTINGS_TABS: &[&str] = &[
 
 const INSPECTOR_TABS: &[&str] = &["files", "changes", "terminal"];
 
-/// Deduplication window when both a native menu accelerator and webview keydown fire for one physical keypress.
-const ZOOM_DEDUP_WINDOW: Duration = Duration::from_millis(80);
+const ADMIN_TABS: &[&str] = &[
+  "overview",
+  "site",
+  "host",
+  "gateway",
+  "workspaces",
+  "connections",
+  "users",
+  "slots",
+  "usage",
+  "questions",
+];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ZoomSource {
-  Menu,
-  Script,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ZoomAction {
-  In,
-  Out,
-  Reset,
-}
-
+#[derive(Default)]
 struct ManagerState {
   in_flight: HashSet<String>,
   hub_epoch: u64,
-  zoom: f64,
-  last_zoom: Option<(ZoomSource, ZoomAction, Instant)>,
-}
-
-impl Default for ManagerState {
-  fn default() -> Self {
-    Self {
-      in_flight: HashSet::new(),
-      hub_epoch: 0,
-      zoom: 1.0,
-      last_zoom: None,
-    }
-  }
 }
 
 #[derive(Default)]
@@ -95,29 +79,6 @@ impl WindowManager {
     if let Ok(mut guard) = self.state.lock() {
       guard.hub_epoch = guard.hub_epoch.wrapping_add(1);
     }
-  }
-
-  fn current_zoom(&self) -> f64 {
-    self.state.lock().map(|guard| guard.zoom).unwrap_or(1.0)
-  }
-
-  fn next_zoom(&self, action: ZoomAction, source: ZoomSource) -> Option<f64> {
-    let Ok(mut guard) = self.state.lock() else { return None };
-    let now = Instant::now();
-    if let Some((prev_source, prev_action, prev_at)) = guard.last_zoom {
-      if prev_source != source && prev_action == action && now.duration_since(prev_at) < ZOOM_DEDUP_WINDOW {
-        return None;
-      }
-    }
-    let next = match action {
-      ZoomAction::In => ((guard.zoom + 0.1) * 100.0).round() / 100.0,
-      ZoomAction::Out => ((guard.zoom - 0.1) * 100.0).round() / 100.0,
-      ZoomAction::Reset => 1.0,
-    };
-    let clamped = next.clamp(0.5, 2.0);
-    guard.zoom = clamped;
-    guard.last_zoom = Some((source, action, now));
-    Some(clamped)
   }
 }
 
@@ -199,6 +160,23 @@ pub fn parse_window_request(url: &Url) -> Option<WindowSpec> {
         height: 680.0,
         min_width: 680.0,
         min_height: 500.0,
+      })
+    }
+    "admin" => {
+      if let Some(ref value) = tab {
+        let trimmed = value.trim();
+        if !trimmed.is_empty() && !ADMIN_TABS.contains(&trimmed) {
+          return None;
+        }
+      }
+      Some(WindowSpec {
+        key: "admin".into(),
+        label: "win-admin".into(),
+        title: "管理面板 — Clinavat".into(),
+        width: 1200.0,
+        height: 780.0,
+        min_width: 720.0,
+        min_height: 520.0,
       })
     }
     "memory" => {
@@ -296,6 +274,7 @@ fn rejection_key(url: &Url) -> String {
   }
   match kind.as_str() {
     "settings" => "settings".into(),
+    "admin" => "admin".into(),
     "memory" => format!("memory:{pid}"),
     "preview" => format!("preview:{pid}:{path}"),
     "session" => format!("session:{sid}"),
@@ -392,6 +371,7 @@ pub fn open_if_allowed<R: Runtime>(app: &AppHandle<R>, source_label: &str, url: 
       .on_navigation(navigation::child_policy(app.clone(), spec.label.clone()))
       .on_download(downloads::handle)
       .on_new_window(navigation::new_window(app.clone(), spec.label.clone()))
+      .on_page_load(zoom::handle_page_load)
       .build();
 
     let current_epoch = guard.release();
@@ -406,10 +386,7 @@ pub fn open_if_allowed<R: Runtime>(app: &AppHandle<R>, source_label: &str, url: 
         if current_epoch != reserved_epoch || !hub_unchanged || !main_alive {
           let _ = window.destroy();
         } else {
-          let level = app.try_state::<WindowManager>().map(|m| m.current_zoom()).unwrap_or(1.0);
-          if (level - 1.0).abs() >= f64::EPSILON {
-            let _ = window.set_zoom(level);
-          }
+          zoom::apply_initial_zoom(&window);
           let _ = window.set_focus();
         }
       }
@@ -473,23 +450,11 @@ pub fn close_all_children_now<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// Returns whichever webview window currently has focus, falling back to `"main"`.
+#[cfg(target_os = "macos")]
 pub fn focused_or_main<R: Runtime>(app: &AppHandle<R>) -> Option<WebviewWindow<R>> {
   let windows = app.webview_windows();
   if let Some(focused) = windows.values().find(|window| window.is_focused().unwrap_or(false)) {
     return Some(focused.clone());
   }
   windows.get(MAIN_WINDOW).cloned()
-}
-
-/// Adjusts global zoom across all open desktop windows (`ZoomAction::Reset` restores 100%).
-pub fn adjust_zoom<R: Runtime>(app: &AppHandle<R>, action: ZoomAction, source: ZoomSource) {
-  let Some(manager) = app.try_state::<WindowManager>() else { return };
-  let Some(level) = manager.next_zoom(action, source) else { return };
-  let app = app.clone();
-  // Callers include the webview's navigation hook, so set_zoom runs after the hook returns.
-  tauri::async_runtime::spawn(async move {
-    for window in app.webview_windows().values() {
-      let _ = window.set_zoom(level);
-    }
-  });
 }

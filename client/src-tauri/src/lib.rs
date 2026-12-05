@@ -2,11 +2,13 @@ mod daemon_bridge;
 mod daemon_store;
 mod downloads;
 mod hub;
-#[cfg(desktop)]
+#[cfg(target_os = "macos")]
 mod menu;
 mod navigation;
 #[cfg(desktop)]
 mod windows;
+#[cfg(desktop)]
+mod zoom;
 
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
@@ -17,12 +19,12 @@ pub fn run() {
   let builder = tauri::Builder::default()
     // Hub pages have no IPC access, so links go through the navigation policy rather than this plugin's script.
     .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
-    .manage(downloads::Downloads::default())
-    .manage(daemon_bridge::DaemonBridge::new());
+    .manage(downloads::Downloads::default());
 
   #[cfg(desktop)]
   let builder = builder
     .manage(windows::WindowManager::default())
+    .manage(zoom::ZoomState::default())
     .on_window_event(|window, event| {
       if window.label() == MAIN_WINDOW
         && matches!(event, tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed)
@@ -47,7 +49,16 @@ pub fn run() {
     ])
     .setup(|app| {
       let handle = app.handle();
+      #[cfg(target_os = "windows")]
+      if let (Ok(resource_dir), Ok(local_data_dir)) = (app.path().resource_dir(), app.path().app_local_data_dir()) {
+        if let Err(err) = clinavat_daemon::bundled_shell::prepare_bundled_git_bash(&resource_dir, &local_data_dir.join("runtime")) {
+          eprintln!("warning: failed to prepare bundled Git Bash runtime: {err}");
+        }
+      }
+      app.manage(daemon_bridge::DaemonBridge::new());
       app.manage(hub::HubState::new(navigation::home_url(handle)));
+      #[cfg(desktop)]
+      zoom::init(handle);
       #[cfg(not(any(target_os = "android", target_os = "ios")))]
       {
         let start_handle = handle.clone();
@@ -67,9 +78,12 @@ pub fn run() {
         .title(app.package_info().name.clone())
         .inner_size(1280.0, 820.0)
         .min_inner_size(420.0, 560.0)
-        .on_new_window(navigation::new_window(handle.clone(), MAIN_WINDOW.to_string()));
-      builder.build()?;
+        .on_new_window(navigation::new_window(handle.clone(), MAIN_WINDOW.to_string()))
+        .on_page_load(zoom::handle_page_load);
+      let _main_window = builder.build()?;
       #[cfg(desktop)]
+      zoom::apply_initial_zoom(&_main_window);
+      #[cfg(target_os = "macos")]
       menu::install(app)?;
       Ok(())
     })
@@ -81,7 +95,9 @@ pub fn run() {
     if matches!(_event, tauri::RunEvent::Exit) {
       #[cfg(desktop)]
       windows::close_all_children_now(_handle);
-      _handle.state::<daemon_bridge::DaemonBridge>().stop_all();
+      if let Some(bridge) = _handle.try_state::<daemon_bridge::DaemonBridge>() {
+        bridge.stop_all();
+      }
     }
   });
 }

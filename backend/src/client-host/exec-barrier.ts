@@ -147,9 +147,12 @@ export class ClientExecBarrier {
       }
       const device = this.store.get<ClientDevice>('SELECT * FROM client_devices WHERE dev_host_id=?', host.id);
       const platform = device?.platform ?? 'linux';
+      const defaultShell = this.adapter.getSessionDefaultShell(host.id) || device?.default_shell || null;
       const vmRoot = project.vm_path || project.local_path;
       const clientCwd = resolveContainedClientCwd(platform, vmRoot, project.local_path, project.remote_path, request.cwd);
-      const mappedCommand = rewriteCommandPaths(platform, [vmRoot, project.local_path], project.remote_path, request.command);
+      const mappedCommand = rewriteCommandPaths(platform, [vmRoot, project.local_path], project.remote_path, request.command, {
+        shell: defaultShell,
+      });
 
       if (request.background) {
         const release = await this.locks.acquire(project.sync_name, LOCK_TIMEOUT_MS);

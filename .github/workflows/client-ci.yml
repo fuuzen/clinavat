@@ -66,6 +66,7 @@ jobs:
       - name: Check helper scripts & version consistency
         run: |
           node --check client/prepare-mobile.mjs
+          node --check client/prepare-mingit.mjs
           node --check client/release-tools.mjs
           node --check client/mobile-release.mjs
           node client/release-tools.mjs check-versions

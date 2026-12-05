@@ -228,14 +228,8 @@ fn detect_os_version() -> String {
 }
 
 fn detect_default_shell() -> String {
-    #[cfg(target_os = "windows")]
-    { std::env::var("COMSPEC").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "powershell.exe".into()) }
-    #[cfg(not(target_os = "windows"))]
-    {
-        std::env::var("SHELL").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
-            if cfg!(target_os = "macos") { "/bin/zsh".into() } else { "/bin/bash".into() }
-        })
-    }
+    let platform = crate::path_guard::ClientPlatform::parse(detect_platform());
+    crate::shell::resolve_default_shell(platform).executable
 }
 
 fn detect_homedir() -> String {

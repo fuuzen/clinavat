@@ -3,6 +3,7 @@ import { broadcastWindowEvent, subscribeWindowEvents } from "./channel";
 import {
   buildDetachedWindowUrl,
   detachedWindowKey,
+  isValidAdminTab,
   isValidSettingsTab,
   windowNameForTarget,
   type DetachedWindowTarget,
@@ -55,9 +56,11 @@ export function openDetachedWindow(
   const windowName = windowNameForTarget(target);
   const key = detachedWindowKey(target);
 
-  // If the settings window is already open, switch its active tab smoothly without forcing a reload.
+  // If the settings/admin window is already open, switch its active tab smoothly without forcing a reload.
   if (target.kind === "settings" && target.tab && isValidSettingsTab(target.tab)) {
     broadcastWindowEvent({ type: "settings-tab", tab: target.tab });
+  } else if (target.kind === "admin" && target.tab && isValidAdminTab(target.tab)) {
+    broadcastWindowEvent({ type: "admin-tab", tab: target.tab });
   }
 
   const fallback = options.onFallback;
