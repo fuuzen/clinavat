@@ -312,7 +312,10 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
       tracker.observeStop(fullyIdle);
       // agy states that nothing runs any more, including commands an interrupt ended without a final update.
       if (fullyIdle) runningCommands.clear();
-      if (autonomous && turnActive && prompts === 0) endTurn('completed');
+      if (autonomous && turnActive && prompts === 0) {
+        await tracker.sync();
+        if (autonomous && turnActive && prompts === 0) endTurn('completed');
+      }
       services.activityChanged();
     }
   };

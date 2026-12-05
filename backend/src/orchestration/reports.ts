@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Context } from '../context.js';
-import type { Session, User } from '../models.js';
+import { HttpError, type Session, type User } from '../models.js';
 import { orchestrationModeOf } from '../agent/orchestration-tools.js';
 import type { RuntimeView } from '../agent/manager.js';
 import { isQuotaErrorMessage } from '../agent/resident-run.js';
@@ -21,7 +21,7 @@ const fallbackReports: Record<string, string> = {
 };
 
 /** A child whose turn ended while its CLI still ran work of its own; `idle` says whether that work has ended since. */
-interface DeferredReport { turnId?: string; idle: boolean; timer: NodeJS.Timeout }
+interface DeferredReport { turnId?: string; idle: boolean; timer: NodeJS.Timeout; mode: 'timeout' | 'idle' | 'exited' }
 
 const messageLimit = 90_000;
 
@@ -61,6 +61,7 @@ export class ReportDelivery {
   /** Tasks that finished while this process ran; earlier ones wait for the user to deliver them. */
   private deliverable = new Set<string>();
   private timers = new Map<string, Promise<void>>();
+  private deliveryRetries = new Map<string, number>();
   private rollovers = new Map<string, Promise<Session | null>>();
   private paused = new Set<string>();
   private quotaAnchor = new Map<string, string>();
@@ -103,7 +104,7 @@ export class ReportDelivery {
         this.context.events.emit(session.user_id, { type: 'notice', sessionId: session.id,
           payload: { message: `自动续接上下文失败：${error instanceof Error ? error.message : String(error)}` } });
       });
-    } else if (session.orchestration) this.schedule(session.id);
+    } else if (orchestrationModeOf(session) !== 'off') this.schedule(session.id);
     if (session.parent_session_id) this.childTurnEnded(session, payload!.status as 'completed' | 'interrupted' | 'error', payload!.turnId);
   }
 
@@ -160,8 +161,18 @@ export class ReportDelivery {
   }
 
   private finishChild(child: Session, status: 'completed' | 'interrupted' | 'error', turnId?: string, note = ''): void {
-    const answer = turnId ? this.context.store.get<{ content: string }>(`SELECT messages.content FROM session_turns
+    let answer = turnId ? this.context.store.get<{ content: string }>(`SELECT messages.content FROM session_turns
       JOIN messages ON messages.id=session_turns.assistant_message_id WHERE session_turns.id=?`, turnId)?.content : undefined;
+    if (!answer?.trim()) {
+      // An autonomous cleanup turn may end without text after an earlier turn in the same task wrote the actual report.
+      const oldestRunning = this.tasks.running(child.id)[0];
+      if (oldestRunning) {
+        answer = this.context.store.get<{ content: string }>(
+          `SELECT content FROM messages WHERE session_id=? AND role='assistant' AND created_at>=? AND trim(content)<>'' ORDER BY rowid DESC LIMIT 1`,
+          child.id, oldestRunning.created_at,
+        )?.content;
+      }
+    }
     const error = this.errors.get(child.id);
     this.errors.delete(child.id);
     const parts = [answer?.trim() || fallbackReports[status]];
@@ -173,7 +184,7 @@ export class ReportDelivery {
   private defer(childId: string, turnId?: string): void {
     const timer = setTimeout(() => this.settleDeferred(childId, 'timeout'), orchestrationConstants.backgroundReportWaitMs);
     timer.unref();
-    this.deferred.set(childId, { turnId, idle: false, timer });
+    this.deferred.set(childId, { turnId, idle: false, timer, mode: 'timeout' });
   }
 
   private clearDeferred(childId: string): void {
@@ -181,28 +192,41 @@ export class ReportDelivery {
     this.deferred.delete(childId);
   }
 
-  /** A waiting child's report follows its process out: the next turn would never come. */
+  /** Settles a deferred child shortly after its background work goes idle, or right after its process exits. */
   private runtimeChanged(childId: string, runtime: RuntimeView): void {
     const entry = this.deferred.get(childId);
     if (!entry) return;
     if (runtime.resident) {
-      entry.idle = !runtime.turnActive && !runtime.tasks.length && !this.context.agents.hasBackgroundWork(childId);
+      const idle = !runtime.turnActive && !runtime.tasks.length && !this.context.agents.hasBackgroundWork(childId);
+      entry.idle = idle;
+      if (idle && entry.mode !== 'idle') {
+        clearTimeout(entry.timer);
+        entry.mode = 'idle';
+        entry.timer = setTimeout(() => this.settleDeferred(childId, 'idle'), orchestrationConstants.deferredIdleGraceMs);
+        entry.timer.unref();
+      } else if (!idle && entry.mode === 'idle') {
+        clearTimeout(entry.timer);
+        entry.mode = 'timeout';
+        entry.timer = setTimeout(() => this.settleDeferred(childId, 'timeout'), orchestrationConstants.backgroundReportWaitMs);
+        entry.timer.unref();
+      }
       return;
     }
     // A stop delivers its own report right after the process ends; this one only covers an exit nobody asked for.
     clearTimeout(entry.timer);
+    entry.mode = 'exited';
     entry.timer = setTimeout(() => this.settleDeferred(childId, 'exited'), orchestrationConstants.deliveryDelayMs);
     entry.timer.unref();
   }
 
-  private settleDeferred(childId: string, reason: 'exited' | 'timeout'): void {
+  private settleDeferred(childId: string, reason: 'idle' | 'exited' | 'timeout'): void {
     const entry = this.deferred.get(childId);
     this.clearDeferred(childId);
     // A turn under way reports when it ends.
     if (!entry || this.context.agents.view(childId).turnActive) return;
     const child = this.context.store.get<Session>('SELECT * FROM sessions WHERE id=?', childId);
     if (!child) return;
-    if (entry.idle) this.finishChild(child, 'completed', entry.turnId);
+    if (entry.idle || reason === 'idle') this.finishChild(child, 'completed', entry.turnId);
     else if (reason === 'timeout') this.finishChild(child, 'completed', entry.turnId, '\n\n[子智能体的后台工作仍在运行，以上是它最近一轮的回复]');
     else this.finishChild(child, 'interrupted', entry.turnId, '\n\n[子智能体的进程在后台工作结束前退出]');
   }
@@ -285,10 +309,10 @@ export class ReportDelivery {
     if (tasks.length) this.changed(tasks[0].master_session_id);
   }
 
-  schedule(masterId: string): Promise<void> {
+  schedule(masterId: string, delayMs: number = orchestrationConstants.deliveryDelayMs): Promise<void> {
     const scheduled = this.timers.get(masterId);
     if (scheduled) return scheduled;
-    const delivery = delay(orchestrationConstants.deliveryDelayMs, undefined, { ref: false }).then(() => {
+    const delivery = delay(delayMs, undefined, { ref: false }).then(() => {
       this.timers.delete(masterId);
       return this.deliver(masterId, false);
     });
@@ -319,6 +343,7 @@ export class ReportDelivery {
     this.clearDeferred(id);
     this.errors.delete(id);
     this.paused.delete(id);
+    this.deliveryRetries.delete(id);
     this.quotaAnchor.delete(id);
     this.waitSpent.delete(id);
     if (masterId) {
@@ -381,6 +406,7 @@ export class ReportDelivery {
         { source: 'report', prompt: () => promptContent });
       if (manual) this.quotaAnchor.set(masterId, messageId);
       this.paused.delete(masterId);
+      this.deliveryRetries.delete(masterId);
       this.received(sent);
       this.deliveredTasks?.(user, master, sent);
       if (sent.length < pending.length) {
@@ -388,6 +414,16 @@ export class ReportDelivery {
         else this.schedule(masterId);
       }
     } catch (error) {
+      const transient = !(error instanceof HttpError) || [409, 429, 502, 503].includes(error.statusCode);
+      const attempt = this.deliveryRetries.get(masterId) ?? 0;
+      const retryDelay = !manual && transient ? orchestrationConstants.deliveryRetryDelaysMs[attempt] : undefined;
+      if (retryDelay !== undefined && !master.archived_at) {
+        this.deliveryRetries.set(masterId, attempt + 1);
+        this.changed(masterId);
+        void this.schedule(masterId, retryDelay);
+        return;
+      }
+      this.deliveryRetries.delete(masterId);
       events.emit(user.id, { type: 'error', sessionId: masterId,
         payload: { message: `子智能体汇报未能送达主智能体，已保留在子智能体面板中：${error instanceof Error ? error.message : String(error)}` } });
       this.changed(masterId);

@@ -53,6 +53,13 @@ export const orchestrationConstants = {
   /** Reports finishing within this window reach the master as one message. */
   deliveryDelayMs: 2000,
   /**
+   * Short grace period after a deferred child's background work finishes and its CLI becomes idle:
+   * if the CLI does not start an autonomous follow-up turn within this window, deliver the report right away.
+   */
+  deferredIdleGraceMs: 5_000,
+  /** Automatic retries when delivering a report to the master hits a transient lock/busy error. */
+  deliveryRetryDelaysMs: [3_000, 6_000, 12_000] as readonly number[],
+  /**
    * How long a child's report waits after its turn ends while its CLI still runs background work; it is sent as soon
    * as a later turn ends or the process exits, and after this with a note that the work was still running.
    */
