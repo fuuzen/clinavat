@@ -12,6 +12,119 @@ export interface ContainedFile {
   mtime: number;
 }
 
+export interface WorkspaceStatEntry {
+  exists: boolean;
+  kind?: 'file' | 'directory';
+}
+
+export interface ParsedStatPath {
+  relPath: string;
+  requireDirectory: boolean;
+}
+
+const MAX_STAT_PATH_BYTES = 1024;
+
+/** Validates a project-relative path for existence/type queries, rejecting traversal, control chars, and `.git`/`.bin`. */
+export function parseStatRelativePath(rawPath: string): ParsedStatPath | null {
+  if (!rawPath || Buffer.byteLength(rawPath, 'utf8') > MAX_STAT_PATH_BYTES) return null;
+  if (/[\x00-\x1f\x7f]/.test(rawPath) || rawPath !== rawPath.trim()) return null;
+  if (rawPath.startsWith('/') || rawPath.includes('\\')) return null;
+  const requireDirectory = rawPath.endsWith('/');
+  const stripped = rawPath.replace(/^(?:\.\/)+/, '').replace(/\/+$/, '');
+  if (!stripped) return null;
+  const segments = stripped.split('/');
+  for (const segment of segments) {
+    if (!segment || segment === '.' || segment === '..' || isProtectedInternalSegment(segment)) return null;
+  }
+  return { relPath: segments.join('/'), requireDirectory };
+}
+
+/**
+ * Resolves a project-relative path inside `root` without escaping `root` or touching protected internal segments.
+ * Uses a non-blocking descriptor and `/proc/self/fd` containment check (aligned with `openContained`) so symlink
+ * targets outside `root` or into `.git`/`.bin` are rejected and FIFOs cannot block the event loop.
+ */
+export async function statContained(
+  root: string,
+  path: string,
+  options: { followLinks?: boolean; realRoot?: string } = {},
+): Promise<WorkspaceStatEntry> {
+  const realRoot = options.realRoot ?? await realpath(root);
+  const target = resolve(realRoot, path);
+  const initialChild = relative(realRoot, target);
+  if (!initialChild || initialChild === '..' || initialChild.startsWith(`..${sep}`) || isAbsolute(initialChild)) {
+    return { exists: false };
+  }
+  if (initialChild.split(sep).some(isProtectedInternalSegment)) return { exists: false };
+  const followLinks = options.followLinks ?? true;
+  let handle: FileHandle;
+  try {
+    handle = await open(target, constants.O_RDONLY | constants.O_NONBLOCK | (followLinks ? 0 : constants.O_NOFOLLOW));
+  } catch {
+    return { exists: false };
+  }
+  try {
+    const actualPath = await readlink(`/proc/self/fd/${handle.fd}`);
+    const child = relative(realRoot, actualPath);
+    if (!child || child === '..' || child.startsWith(`..${sep}`) || isAbsolute(child)) return { exists: false };
+    if (!followLinks && actualPath !== target) return { exists: false };
+    if (child.split(sep).some(isProtectedInternalSegment)) return { exists: false };
+    const metadata = await handle.stat();
+    if (metadata.isFile()) return { exists: true, kind: 'file' };
+    if (metadata.isDirectory()) return { exists: true, kind: 'directory' };
+    return { exists: false };
+  } catch {
+    return { exists: false };
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
+}
+
+export async function runConcurrent<T>(items: readonly T[], concurrency: number, worker: (item: T) => Promise<void>): Promise<void> {
+  if (!items.length) return;
+  let cursor = 0;
+  const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (cursor < items.length) {
+      const index = cursor++;
+      await worker(items[index]!);
+    }
+  });
+  await Promise.all(runners);
+}
+
+/** Validates, deduplicates, and resolves a batch of project-relative paths while preserving callers' original keys. */
+export async function resolveStatEntries(
+  paths: readonly string[],
+  statSingle: (relPath: string) => Promise<WorkspaceStatEntry>,
+  concurrency = 8,
+): Promise<Record<string, WorkspaceStatEntry>> {
+  if (!paths.length) return {};
+  const uniqueRawPaths = [...new Set(paths)];
+  const parsedByRaw = new Map<string, ParsedStatPath | null>();
+  const uniqueRelPaths: string[] = [];
+  const seenRel = new Set<string>();
+  for (const rawPath of uniqueRawPaths) {
+    const parsed = parseStatRelativePath(rawPath);
+    parsedByRaw.set(rawPath, parsed);
+    if (parsed && !seenRel.has(parsed.relPath)) {
+      seenRel.add(parsed.relPath);
+      uniqueRelPaths.push(parsed.relPath);
+    }
+  }
+  const resolved = new Map<string, WorkspaceStatEntry>();
+  if (uniqueRelPaths.length) {
+    await runConcurrent(uniqueRelPaths, concurrency, async relPath => {
+      resolved.set(relPath, await statSingle(relPath));
+    });
+  }
+  return Object.fromEntries(uniqueRawPaths.map(rawPath => {
+    const parsed = parsedByRaw.get(rawPath);
+    const entry = parsed ? resolved.get(parsed.relPath) : undefined;
+    if (!parsed || !entry?.exists || (parsed.requireDirectory && entry.kind !== 'directory')) return [rawPath, { exists: false }];
+    return [rawPath, entry];
+  }));
+}
+
 /**
  * Opens a path inside a tree that an execution environment can modify at any moment. The descriptor pins
  * the object, so checking what it refers to cannot race with a swapped symlink the way lstat-then-read can.

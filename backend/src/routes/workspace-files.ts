@@ -10,6 +10,7 @@ import { FileTransfers, fileTag, transferFailure } from '../runtime/file-transfe
 const identifier = z.object({ id: z.uuid() });
 const transferIdentifier = z.object({ id: z.uuid(), transfer: z.uuid() });
 const filePath = z.string().min(1).max(4096);
+const statBatchRequest = z.object({ paths: z.array(z.string()).max(64) });
 
 // Only types the preview renderers consume are served with their real MIME type; everything else stays opaque.
 const previewTypes: Record<string, string> = {
@@ -43,6 +44,13 @@ export function workspaceFileRoutes(app: FastifyInstance, context: Context) {
     const { id } = identifier.parse(request.params);
     const { path } = z.object({ path: z.string().max(4096).default('') }).parse(request.query);
     return workspaces.files(projectFor(context, id, request.user.id), path);
+  });
+  app.post('/api/projects/:id/files/stat', async request => {
+    const { id } = identifier.parse(request.params);
+    const project = projectFor(context, id, request.user.id);
+    const { paths } = statBatchRequest.parse(request.body);
+    if (!paths.length) return { entries: {} };
+    return { entries: await workspaces.statEntries(project, paths) };
   });
   app.get('/api/projects/:id/file', async request => {
     const { id } = identifier.parse(request.params);

@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { agentHostInfo, type Context, projectFor, sessionFor, withResourceLocks } from '../context.js';
+import { agentHostInfo, type Context, hostFor, projectFor, sessionFor, withResourceLocks } from '../context.js';
 import { codexNativeToolsState } from '../agent/codex/goal.js';
 import { HttpError, type Project, type Session, type Slot, type User } from '../models.js';
 import { publicUser } from '../auth.js';
 import { validateAgentSelection } from '../agent/model-catalog.js';
-import { defaultPermissionModeFor, permissionModes, validatePermissionMode } from '../agent/permissions.js';
+import { defaultPermissionModeFor, isUnsafeClientPermission, permissionModes, validatePermissionMode } from '../agent/permissions.js';
 import { ensureLocalHost } from '../local-host.js';
 import { listVisibleHosts } from './hosts.js';
 import { availableSlots, serializeUserSlot, slotForUser } from '../accounts/access.js';
@@ -112,13 +112,18 @@ export function assertOrchestration(session: Pick<Session, 'engine' | 'parent_se
 export async function createSession(context: Context, user: User, input: z.infer<typeof sessionInput>, child?: ChildAgent): Promise<Session> {
   const { store } = context;
   return withResourceLocks(context, [], async () => {
-    projectFor(context, input.projectId, user.id);
+    const project = projectFor(context, input.projectId, user.id);
     if (input.slotMode === 'manual' && !input.slotId) throw new HttpError(400, '请选择固定账号');
     if (input.slotMode === 'auto' && input.slotId) throw new HttpError(400, '自动选择时请勿指定固定账号');
     const orchestrationMode: OrchestrationMode = input.orchestrationMode ?? (input.orchestration ? 'hybrid' : 'off');
     assertOrchestration({ engine: input.engine, parent_session_id: child?.parentSessionId ?? null, native_session_id: null }, orchestrationMode !== 'off');
-    const permissionMode = validatePermissionMode(input.engine, input.permissionMode
-      ?? context.agentDefaults.forUser(user.id, input.engine).permissionMode ?? defaultPermissionModeFor(input.engine));
+    // Unsandboxed client hosts never inherit YOLO/full-access from user defaults; explicit opt-in stays allowed.
+    const host = hostFor(context, project.dev_host_id, user.id);
+    const fallbackPermission = context.agentDefaults.forUser(user.id, input.engine).permissionMode;
+    const defaultPermission = host.kind === 'client' && isUnsafeClientPermission(fallbackPermission)
+      ? defaultPermissionModeFor(input.engine)
+      : (fallbackPermission ?? defaultPermissionModeFor(input.engine));
+    const permissionMode = validatePermissionMode(input.engine, input.permissionMode ?? defaultPermission);
     const { agentMode, rolePreset } = validateSessionSettings(input.engine, input.agentMode ?? 'normal', input.rolePreset ?? 'default');
     const id = randomUUID();
     const validate = (slot: Slot) => validateAgentSelection(context.config, { user, slot, session: { engine: input.engine } }, input);

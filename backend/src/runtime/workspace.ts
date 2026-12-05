@@ -4,12 +4,16 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { AgentWorkspaceBridge } from '../agent/types.js';
 import type { ClientMirrorSync } from '../client-host/mirror-sync.js';
 import { assertClientPath } from '../client-host/path-utils.js';
+import { ClientDisconnectedError } from '../client-host/protocol.js';
 import type { ClientHostRegistry } from '../client-host/registry.js';
 import type { ClientRawFileHandle, ClientStatResult, ClientWorkspaceAdapter } from '../client-host/workspace-adapter.js';
 import type { Store } from '../database.js';
 import type { ExecutionHost, ExecutionScope } from '../execution/types.js';
 import type { ClientDevice, Host } from '../models.js';
-import { descriptorPath, openContained, openContainedDirectory, type ContainedFile } from './contained-files.js';
+import {
+  descriptorPath, openContained, openContainedDirectory, resolveStatEntries, statContained,
+  type ContainedFile, type WorkspaceStatEntry,
+} from './contained-files.js';
 import { atomicWrite, childEnvironment, runCommand } from './process.js';
 import { prepareRemotePath, remoteCommand } from './remote-paths.js';
 import { renderClientRemoteShell, renderRemoteShell } from './remote-shell.js';
@@ -368,6 +372,32 @@ export class WorkspaceManager {
     const meta = await lstat(resolve(project.local_path, path || '.')).catch(() => undefined);
     if (!meta) return { exists: false };
     return { exists: true, kind: meta.isSymbolicLink() ? 'symlink' : meta.isDirectory() ? 'directory' : 'file', size: meta.size, mtimeMs: meta.mtimeMs, isSymlink: meta.isSymbolicLink() };
+  }
+
+  async statEntries(project: WorkspaceProject, paths: readonly string[]): Promise<Record<string, WorkspaceStatEntry>> {
+    this.validate(project);
+    if (!paths.length) return {};
+    if (this.isClientDirect(project)) {
+      let disconnected = !this.client?.registry.getSession(project.dev_host_id);
+      return resolveStatEntries(paths, async relPath => {
+        if (disconnected) return { exists: false };
+        try {
+          const meta = await this.client!.adapter.stat(project.dev_host_id, project.remote_path, relPath, { timeoutMs: 10_000 });
+          return meta.exists && !meta.isSymlink && (meta.kind === 'file' || meta.kind === 'directory')
+            ? { exists: true, kind: meta.kind } : { exists: false };
+        } catch (error) {
+          if (error instanceof ClientDisconnectedError) disconnected = true;
+          return { exists: false };
+        }
+      });
+    }
+    let realRoot: string | undefined;
+    try {
+      if (project.execution_mode === 'local') await this.checkLocalDirectory(project);
+      realRoot = await realpath(project.local_path);
+    } catch { realRoot = undefined; }
+    return resolveStatEntries(paths, relPath =>
+      realRoot ? statContained(project.local_path, relPath, { followLinks: true, realRoot }) : Promise.resolve({ exists: false }));
   }
 
   async readSlice(project: WorkspaceProject, path: string, maxBytes: number) {

@@ -120,9 +120,9 @@ export class ClientWorkspaceAdapter {
     return { path: cleanRel, entries };
   }
 
-  async stat(hostId: string, root: string, relPath: string): Promise<ClientStatResult> {
+  async stat(hostId: string, root: string, relPath: string, options?: { timeoutMs?: number }): Promise<ClientStatResult> {
     const cleanRel = this.relPathFor(hostId, relPath, true);
-    return this.registry.callRpc<ClientStatResult>(hostId, 'fs.stat', { root, path: cleanRel });
+    return this.registry.callRpc<ClientStatResult>(hostId, 'fs.stat', { root, path: cleanRel }, options);
   }
 
   async readSlice(hostId: string, root: string, relPath: string, offset = 0, maxBytes = MAX_INLINE_TEXT_BYTES): Promise<{

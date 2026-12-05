@@ -10,6 +10,11 @@ export const defaultPermissionMode: PermissionMode = 'auto';
 export function defaultPermissionModeFor(engine: AgentEngine): PermissionMode {
   return engineProfiles[engine].permissionModes.includes(defaultPermissionMode) ? defaultPermissionMode : 'manual';
 }
+
+/** Both YOLO and CLI full-access skip confirmation prompts; never default to them on unsandboxed client hosts. */
+export function isUnsafeClientPermission(mode?: PermissionMode | null): boolean {
+  return mode === 'yolo' || mode === 'full-access';
+}
 const modeNames: Record<PermissionMode, string> = {
   manual: '按需审批', 'accept-edits': '自动接受编辑', auto: '自动审批', 'full-access': 'Full access', yolo: 'YOLO',
 };
