@@ -1,14 +1,18 @@
 import { useEffect, useState } from "react";
-import { Activity, ChevronDown, Inbox, ListTodo, MessagesSquare, Search, Square, Workflow, X } from "lucide-react";
+import { Activity, ChevronDown, Flame, Inbox, Layers, ListTodo, MessagesSquare, Network, Search, Square, Workflow, X } from "lucide-react";
 import { isActive } from "../../../api";
 import type { Approval, Session } from "../../../types";
 import { useSessionAgents } from "./useSessionAgents";
+import { useSessionModes } from "./useSessionModes";
 import AgentListPanel from "./AgentListPanel";
+import BoostCard from "./BoostCard";
 import DiscussionCard from "./DiscussionCard";
 import MonitorListPanel from "./MonitorListPanel";
+import SwarmBoardPanel from "./SwarmBoardPanel";
 import TaskBoardCard from "./TaskBoardCard";
+import TeamworkPanel from "./TeamworkPanel";
 
-type DockTab = "tasks" | "agents" | "monitors" | "discussions";
+type DockTab = "boost" | "swarm" | "teamwork" | "tasks" | "agents" | "monitors" | "discussions";
 
 interface Props {
   session?: Session;
@@ -24,13 +28,10 @@ export default function AgentPanel({ session, sessions, approvals, connected, on
   const [activeTab, setActiveTab] = useState<DockTab | null>(null);
   const [discussionQuery, setDiscussionQuery] = useState("");
   const superMode = session?.orchestration_mode === "super";
-  const enabled = !!session && !session.archived_at && (
-    session.orchestration === 1
-    || superMode
-    || session.orchestration_mode === "hybrid"
-    || sessions.some((item) => item.parent_session_id === session.id)
-  );
-  const { view, pending, stopAll, stop, deliver, merge, discard, handoff, archiveChild, archiveCompleted, stopDiscussion, stopMonitor, checkMonitor } = useSessionAgents(session?.id, enabled && connected, onNotice);
+  const enabled = !!session && !session.archived_at && !session.parent_session_id;
+  const { view, setView, pending, stopAll, stop, deliver, merge, discard, handoff, archiveChild, archiveCompleted, stopDiscussion, stopMonitor, checkMonitor } = useSessionAgents(session?.id, enabled && connected, onNotice);
+  const modes = useSessionModes(session?.id, setView, onNotice);
+  const actionPending = pending || modes.busy;
 
   useEffect(() => {
     setActiveTab(null);
@@ -42,11 +43,14 @@ export default function AgentPanel({ session, sessions, approvals, connected, on
   const hasTasks = tasks.length > 0 || archivedTaskCount > 0;
   const discussions = view?.discussions ?? [];
   const monitors = view?.monitors ?? [];
+  const boost = view?.boost ?? null;
+  const swarm = view?.swarm ?? null;
+  const teamwork = view?.teamwork ?? null;
   const agents = view?.agents ?? [];
   const activeAgents = agents.filter((agent) => !agent.archived);
   const archivedAgents = agents.filter((agent) => agent.archived);
 
-  if (!enabled || !view || (!agents.length && !hasTasks && !discussions.length && !monitors.length && !view.pendingReports)) return null;
+  if (!enabled || !view || (!agents.length && !hasTasks && !discussions.length && !monitors.length && !boost && !swarm && !teamwork && !view.pendingReports)) return null;
 
   const waiting = (id: string) => approvals.filter((approval) => approval.session_id === id && ["pending", "PENDING"].includes(approval.status)).length;
   const totalApprovals = activeAgents.reduce((sum, agent) => sum + waiting(agent.sessionId), 0);
@@ -56,7 +60,8 @@ export default function AgentPanel({ session, sessions, approvals, connected, on
   const lockedMonitorSessionIds = new Set(monitors.filter((monitor) => monitor.status === "running" && monitor.monitorSessionId).map((monitor) => monitor.monitorSessionId!));
   const pendingBranches = activeAgents.filter((agent) => agent.worktree && ["changes", "resolving"].includes(agent.worktree.state)).length;
   const conflictBranches = activeAgents.filter((agent) => agent.worktree?.state === "conflict").length;
-  const busy = runningAgents > 0 || runningMonitors > 0;
+  const teamworkRunning = !!teamwork && ["planning", "executing", "auditing"].includes(teamwork.status);
+  const busy = runningAgents > 0 || runningMonitors > 0 || boost?.status === "running" || swarm?.status === "running" || teamworkRunning;
 
   const completedTasks = tasks.filter((item) => item.status === "completed").length;
   const verifyingTasks = tasks.filter((item) => item.status === "verifying").length;
@@ -64,6 +69,9 @@ export default function AgentPanel({ session, sessions, approvals, connected, on
   const runningDiscussions = discussions.filter((item) => item.status === "running").length;
 
   const currentTab: DockTab | null =
+    (activeTab === "boost" && !!boost) ||
+    (activeTab === "swarm" && !!swarm) ||
+    (activeTab === "teamwork" && !!teamwork) ||
     (activeTab === "tasks" && hasTasks) ||
     (activeTab === "agents" && agents.length > 0) ||
     (activeTab === "monitors" && monitors.length > 0) ||
@@ -87,6 +95,59 @@ export default function AgentPanel({ session, sessions, approvals, connected, on
     <div className={`agent-panel agent-dock${currentTab ? " is-expanded" : ""}`} aria-label="编排协作面板">
       <div className="agent-dock-bar">
         <div className="agent-dock-tabs" role="tablist" aria-label="编排模块">
+          {boost && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={currentTab === "boost"}
+              className={`agent-dock-pill${currentTab === "boost" ? " active" : ""}`}
+              onClick={() => toggle("boost")}
+            >
+              <Flame size={13} aria-hidden="true" />
+              <span>攻关</span>
+              <span className={`agent-dock-badge ${boost.status === "running" ? "badge-info" : boost.status === "completed" ? "badge-accent" : boost.status === "escalated" ? "badge-warning" : "badge-danger"}`}>
+                {boost.status === "running"
+                  ? boost.phase === "investigating" ? "取证中" : boost.phase === "implementing" ? "实施中" : "反证中"
+                  : boost.status === "completed" ? "已通过" : boost.status === "escalated" ? "待裁决" : boost.status === "stopped" ? "已停止" : "失败"}
+              </span>
+            </button>
+          )}
+          {swarm && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={currentTab === "swarm"}
+              className={`agent-dock-pill${currentTab === "swarm" ? " active" : ""}`}
+              onClick={() => toggle("swarm")}
+            >
+              <Network size={13} aria-hidden="true" />
+              <span>蜂群 {swarm.members.filter((item) => item.state !== "killed").length}</span>
+              <span className={`agent-dock-badge ${swarm.status === "running" ? "badge-info" : swarm.status === "completed" ? "badge-accent" : "badge-danger"}`}>
+                {swarm.status === "running" ? `${swarm.totalPosts} 帖` : swarm.status === "completed" ? "已完成" : "已停止"}
+              </span>
+            </button>
+          )}
+          {teamwork && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={currentTab === "teamwork"}
+              className={`agent-dock-pill${currentTab === "teamwork" ? " active" : ""}`}
+              onClick={() => toggle("teamwork")}
+            >
+              <Layers size={13} aria-hidden="true" />
+              <span>团队</span>
+              <span className={`agent-dock-badge ${teamwork.status === "completed" ? "badge-accent" : teamwork.status === "interviewing" || teamwork.status === "awaiting_approval" || teamwork.status === "paused" ? "badge-warning" : teamwork.status === "stopped" || teamwork.status === "error" ? "badge-danger" : "badge-info"}`}>
+                {teamwork.status === "interviewing" ? "待访谈"
+                  : teamwork.status === "awaiting_approval" ? "待审批"
+                    : teamwork.status === "paused" ? "已暂停"
+                      : teamwork.status === "completed" ? "已完成"
+                        : teamwork.status === "stopped" ? "已停止"
+                          : teamwork.status === "error" ? "失败"
+                            : teamwork.milestones.length > 0 ? `${teamwork.milestones.filter((item) => item.status === "passed").length}/${teamwork.milestones.length}` : "规划中"}
+              </span>
+            </button>
+          )}
           {hasTasks && (
             <button
               type="button"
@@ -186,6 +247,37 @@ export default function AgentPanel({ session, sessions, approvals, connected, on
 
       {currentTab && (
         <div className="agent-dock-tray" role="tabpanel">
+          {currentTab === "boost" && boost && (
+            <BoostCard
+              boost={boost}
+              pending={actionPending}
+              onOpen={openChild}
+              onStop={(id) => void modes.stopBoost(id)}
+              onMerge={(coderId) => void merge(coderId, "abort")}
+            />
+          )}
+          {currentTab === "swarm" && swarm && (
+            <SwarmBoardPanel
+              swarm={swarm}
+              pending={actionPending}
+              onOpen={openChild}
+              onPost={(swarmId, content) => modes.postSwarm(swarmId, content)}
+              onStop={(swarmId) => void modes.stopSwarm(swarmId)}
+              onMerge={(childId) => void merge(childId, "abort")}
+            />
+          )}
+          {currentTab === "teamwork" && teamwork && (
+            <TeamworkPanel
+              teamwork={teamwork}
+              pending={actionPending}
+              onOpen={openChild}
+              onSubmitInterview={(runId, answers) => modes.submitTeamworkInterview(runId, answers)}
+              onApprovePlan={(runId, input) => modes.approveTeamworkPlan(runId, input)}
+              onPause={(runId) => void modes.pauseTeamwork(runId)}
+              onResume={(runId) => void modes.resumeTeamwork(runId)}
+              onStop={(runId) => void modes.stopTeamwork(runId)}
+            />
+          )}
           {currentTab === "tasks" && (
             <TaskBoardCard
               sessionId={session?.id}

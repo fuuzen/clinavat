@@ -14,7 +14,7 @@ export const rolePresets: { value: RolePreset; label: string; description: strin
 
 const orchestrationOptions: { value: OrchestrationMode; label: string; description: string }[] = [
   { value: "off", label: "关闭", description: "普通对话，不派生子智能体。" },
-  { value: "hybrid", label: "协作编排", description: "主智能体可直接读写与执行，也可派生子智能体协作。" },
+  { value: "hybrid", label: "Hybrid 协作编排", description: "主智能体可直接读写与执行，也可派生子智能体协作。" },
   { value: "super", label: "Super Agent", description: "只读统筹模式：保留只读查验，所有代码修改与命令执行均委派子智能体实施。" },
 ];
 
@@ -45,10 +45,10 @@ export function behaviorSummary(engine: AgentEngine, value: AgentBehavior) {
   const orchestrating = orchestrationMode !== "off";
   const superMode = orchestrationMode === "super";
   const role = rolePresets.find((item) => item.value === value.rolePreset) || rolePresets[0];
-  const orchestrationBadge = superMode ? " · Super Agent" : orchestrating ? " · 协作编排" : "";
+  const orchestrationBadge = superMode ? " · Super Agent" : orchestrating ? " · Hybrid" : "";
   const superRead = superReadOptions.find((item) => item.value === (value.superReadMode ?? "overview")) || superReadOptions[0];
   const label = `${planning ? "Plan" : "Normal"}${roleSelectable && role.value !== "default" ? ` · ${role.label}` : ""}${orchestrationBadge}`;
-  const shortTag = superMode ? "Super" : planning ? "Plan" : orchestrating ? "编排" : roleSelectable && role.value !== "default" ? role.label : null;
+  const shortTag = superMode ? "Super" : planning ? "Plan" : orchestrating ? "Hybrid" : roleSelectable && role.value !== "default" ? role.label : null;
   const title = `${planning ? "Plan · 先规划" : "Normal · 执行任务"}${roleSelectable ? ` · ${role.label}` : ""}${orchestrationBadge}${superMode ? `（${superRead.short}）` : ""}`;
   const highlighted = planning || orchestrating || (roleSelectable && role.value !== "default");
   const icon = planning ? ClipboardList : superMode ? Workflow : Code2;
@@ -133,7 +133,7 @@ export function BehaviorMenuBody(props: BehaviorMenuProps & { close: () => void;
           void api(`/sessions/${session.id}`, { method: "PATCH", body: JSON.stringify({ agentProfiles: next.length && next.length < profiles.length ? next : null }) });
         };
         return <>
-          <div className="settings-menu-heading"><span>可用名册</span><SettingsHelp menuItem text="主智能体可以按名字派生的名册智能体（含内置 explorer / coder / verifier / monitor）；全部勾选时使用整个名册。" /></div>
+          <div className="settings-menu-heading"><span>可用名册</span><SettingsHelp menuItem text="主智能体可以按名字派生的名册智能体（含内置 explorer / coder / verifier / challenger / critic / auditor / monitor）；全部勾选时使用整个名册。" /></div>
           {profiles.map((profile) => <div className="settings-menu-entry" key={profile.id}>
             <button className="settings-menu-item compact" role="menuitemcheckbox" aria-checked={!chosen || chosen.includes(profile.id)}
               tabIndex={-1} type="button" onClick={() => toggle(profile.id)}>

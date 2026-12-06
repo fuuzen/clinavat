@@ -13,6 +13,7 @@ import { getComposerWarning } from "./chat/composer-warning";
 import type { ComposerHandle } from "./chat/ChatComposer";
 import ConversationComposer from "./chat/composer/ConversationComposer";
 import ControlHub from "./chat/composer/ControlHub";
+import WorkflowModePicker from "./chat/composer/WorkflowModePicker";
 import RuntimeStrip from "./chat/RuntimeStrip";
 import RuntimeTaskDetail from "./chat/RuntimeTaskDetail";
 import { useSessionRuntime } from "./chat/useSessionRuntime";
@@ -29,6 +30,7 @@ import AgentPanel from "./chat/agents/AgentPanel";
 import { useCodexGoal } from "./chat/native/useCodexGoal";
 import { useAgentBehavior, useChatPermissionMode } from "./chat/native/useAgentBehavior";
 import { useChatCommands } from "./chat/native/useChatCommands";
+import { useModeLauncher } from "./chat/native/useModeLauncher";
 import { MarkdownLinkProvider, type LocateProjectPathHandler } from "./chat/markdown/MarkdownLinkContext";
 import { isClientHost, isProjectWorkspaceReady } from "./hosts/client-device";
 import type {
@@ -159,6 +161,11 @@ export default function Chat(props: Props) {
     setStickToBottom(true);
     scrollToBottomInstant();
   }, [scrollToBottomInstant]);
+  const modeLauncher = useModeLauncher({
+    project, session, accountSelection, selection, permissionMode, behavior,
+    onFocusComposer: () => composerRef.current?.focus(),
+    onOpenSession: props.onOpenSession, onProjectRefresh: props.onProjectRefresh, onStickBottom: stickBottom, onNotice: props.onNotice,
+  });
   const commands = useChatCommands({
     engine: currentEngine, session, active, switching, settling, busy: behaviorSaving || permissionSaving || slotSaving,
     behavior, selection, permissionMode, onBehavior: changeBehavior,
@@ -176,6 +183,9 @@ export default function Chat(props: Props) {
       if (handled) stickBottom();
       return handled;
     },
+    onBoostCommand: modeLauncher.startBoost,
+    onSwarmCommand: modeLauncher.startSwarm,
+    onTeamworkCommand: modeLauncher.startTeamwork,
   });
   const occupied = !!slot?.in_use && !slot.in_use_by_you;
   const slotKey = catalogSlot ? `${catalogSlot.id}:${catalogSlot.credential_revision}:${catalogSlot.updated_at}` : "unselected";
@@ -365,6 +375,10 @@ export default function Chat(props: Props) {
           streamConnected={props.streamConnected}
           commands={commands.commands}
           onHandleCommand={commands.handleCommand}
+          armedWorkflow={modeLauncher.armedWorkflow}
+          onUpdateArmedWorkflow={modeLauncher.updateArmedWorkflow}
+          onClearArmedWorkflow={modeLauncher.clearArmedWorkflow}
+          onRunArmedWorkflow={modeLauncher.runArmedWorkflow}
           selection={selection}
           permissionMode={permissionMode}
           accountSelection={accountSelection}
@@ -425,7 +439,7 @@ export default function Chat(props: Props) {
               : currentEngine === "codex" && session?.native_session_id
                 ? behavior.orchestrationMode === "off"
                   ? { scope: "all", reason: "Codex 对话在发送第一条消息后不能开启编排。" }
-                  : { scope: "toggle", reason: "Codex 对话在发送第一条消息后不能关闭编排，但可在协作编排与 Super Agent 之间切换。" }
+                  : { scope: "toggle", reason: "Codex 对话在发送第一条消息后不能关闭编排，但可在 Hybrid 与 Super Agent 之间切换。" }
                 : undefined}
             roster={{ profiles: overview.agentProfiles ?? [], session }}
             onRollover={!maintenance && session && (session.native_session_id || props.messages.length > 0) ? () => void commands.rollover() : undefined}
@@ -433,6 +447,14 @@ export default function Chat(props: Props) {
             questionDefaults={overview.questionDefaults}
             onQuestionsChange={props.onQuestionsChange}
           />
+          {engineProfiles[currentEngine].orchestration && !session?.parent_session_id && (
+            <WorkflowModePicker
+              armed={modeLauncher.armedWorkflow}
+              disabled={maintenance || slotSaving || permissionSaving || behaviorSaving || !slotAvailable}
+              planMode={behavior.agentMode === "plan"}
+              onSelect={modeLauncher.armWorkflow}
+            />
+          )}
           <ModelPicker
             openRequest={commands.modelRequest}
             engine={currentEngine}

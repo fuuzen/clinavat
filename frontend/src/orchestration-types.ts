@@ -118,6 +118,152 @@ export interface MonitorView {
   nextCheckAt: string | null;
   finishedAt: string | null;
 }
+export type BoostStatus = "running" | "completed" | "escalated" | "stopped" | "error";
+export type BoostPhase = "investigating" | "implementing" | "challenging" | "finished";
+export interface BoostEventView {
+  at: string;
+  phase: BoostPhase;
+  role?: "explorer" | "coder" | "verifier" | "challenger" | "checks" | "system";
+  round: number;
+  message: string;
+}
+export interface BoostRunView {
+  id: string;
+  problem: string;
+  status: BoostStatus;
+  phase: BoostPhase;
+  round: number;
+  maxRounds: number;
+  explorerSessionId: string | null;
+  coderSessionId: string | null;
+  verifierSessionId: string | null;
+  challengerSessionId: string | null;
+  coderBranch: string | null;
+  coderWorktreeState: string | null;
+  summary: string | null;
+  detail: string | null;
+  events: BoostEventView[];
+  createdAt: string;
+  updatedAt: string;
+  finishedAt: string | null;
+}
+export type SwarmStatus = "running" | "completed" | "stopped";
+export type SwarmMemberState = "working" | "waiting" | "stopped" | "killed";
+export type SwarmThreadStatus = "working" | "review" | "waiting" | "blocked" | "done" | "failed";
+export interface SwarmThreadView {
+  id: string;
+  title: string;
+  owner: string | null;
+  status: SwarmThreadStatus;
+  summary: string | null;
+}
+export interface SwarmOverview {
+  done: number;
+  total: number;
+  blocked: number;
+  threads: SwarmThreadView[];
+}
+export interface SwarmMemberView {
+  name: string;
+  sessionId: string;
+  role: string;
+  state: SwarmMemberState;
+  engine: AgentEngine;
+  model: string | null;
+  access: "read" | "write";
+  isolation: "shared" | "worktree";
+  branch: string | null;
+  worktreeState: string | null;
+  brief: string;
+  lastReadSeq: number;
+  updatedAt: string;
+}
+export interface SwarmPostView {
+  id: string;
+  seq: number;
+  author: string;
+  mentions: string[];
+  content: string;
+  createdAt: string;
+}
+export interface SwarmView {
+  id: string;
+  title: string;
+  goal: string;
+  status: SwarmStatus;
+  overview: SwarmOverview;
+  members: SwarmMemberView[];
+  posts: SwarmPostView[];
+  totalPosts: number;
+  createdAt: string;
+  updatedAt: string;
+  finishedAt: string | null;
+}
+export type TeamworkStatus =
+  | "interviewing"
+  | "planning"
+  | "awaiting_approval"
+  | "executing"
+  | "auditing"
+  | "paused"
+  | "completed"
+  | "stopped"
+  | "error";
+export type MilestoneStatus = "pending" | "executing" | "auditing" | "passed" | "failed" | "skipped";
+export type TeamworkAuditRole = "critic" | "challenger" | "auditor";
+export interface InterviewQuestionView {
+  id: string;
+  question: string;
+  hint?: string;
+  defaultAnswer?: string;
+}
+export interface MilestoneAuditEntryView {
+  role: TeamworkAuditRole;
+  sessionId: string | null;
+  verdict: "PASS" | "NEEDS FIX";
+  summary: string;
+  blockers: string[];
+  highs: string[];
+  mediums: string[];
+}
+export interface MilestoneAuditReportView {
+  round: number;
+  passed: boolean;
+  entries: MilestoneAuditEntryView[];
+}
+export interface TeamworkMilestoneView {
+  id: string;
+  seq: number;
+  title: string;
+  scope: string;
+  acceptance: string;
+  checks: string | null;
+  status: MilestoneStatus;
+  coderSessionId: string | null;
+  coderBranch: string | null;
+  coderWorktreeState: string | null;
+  auditRound: number;
+  maxAuditRounds: number;
+  auditReport: MilestoneAuditReportView | null;
+  summary: string | null;
+  updatedAt: string;
+}
+export interface TeamworkRunView {
+  id: string;
+  objective: string;
+  skipInterview: boolean;
+  status: TeamworkStatus;
+  interviewQuestions: InterviewQuestionView[];
+  interviewAnswers: Record<string, string>;
+  specMarkdown: string | null;
+  currentMilestoneSeq: number | null;
+  milestones: TeamworkMilestoneView[];
+  summary: string | null;
+  detail: string | null;
+  createdAt: string;
+  updatedAt: string;
+  finishedAt: string | null;
+}
 export interface AgentPanelView {
   agents: ChildAgent[];
   tasks: WorkItemView[];
@@ -126,6 +272,9 @@ export interface AgentPanelView {
   memories: MemoryEntryView[];
   discussions: DiscussionView[];
   monitors?: MonitorView[];
+  boost?: BoostRunView | null;
+  swarm?: SwarmView | null;
+  teamwork?: TeamworkRunView | null;
   /** Finished reports the master has not received yet. */
   pendingReports: number;
   /** Automatic report turns reached their limit; the rest wait for the user. */

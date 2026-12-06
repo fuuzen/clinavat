@@ -33,7 +33,7 @@ export function useSessionAgents(sessionId: string | undefined, enabled: boolean
     finally { setPending(false); }
   }, [onNotice]);
   return {
-    view, pending,
+    view, setView, pending,
     stopAll: () => act(() => post(`/sessions/${sessionId}/agents/stop`, {})),
     stop: (childId: string) => act(() => post(`/sessions/${childId}/stop`)),
     deliver: () => act(async () => setView(await post<AgentPanelView>(`/sessions/${sessionId}/agents/deliver`, {}))),

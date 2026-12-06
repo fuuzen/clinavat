@@ -15,8 +15,11 @@ import type { ComposerImage } from "./composer/imageAttachments";
 import { useComposerCompletion } from "./composer/useComposerCompletion";
 import type { ComposerCommand } from "./composer/commands";
 import { parseBtwInput } from "./native/btwTypes";
+import WorkflowArmedBanner from "./composer/WorkflowArmedBanner";
+import { parseWorkflowDraft, workflowModes, type ArmedWorkflow } from "./composer/workflowModes";
 import type { InputMode } from "../../types";
 import "../../styles/completions.css";
+import "../../styles/orchestration-modes.css";
 
 const noCommands: ComposerCommand[] = [];
 const sendModes: Record<InputMode, { label: string; title: string; next: InputMode }> = {
@@ -63,6 +66,9 @@ interface Props {
   warning?: string;
   showScrollToBottom: boolean;
   onScrollToBottom: () => void;
+  armedWorkflow?: ArmedWorkflow | null;
+  onUpdateArmedWorkflow?: (next: ArmedWorkflow) => void;
+  onClearArmedWorkflow?: () => void;
   children: ReactNode;
 }
 
@@ -100,6 +106,8 @@ export default function ChatComposer(props: Props) {
   const focusAfterExpand = useRef<"input" | "minimize" | null>(null);
   const hasDraft = !!props.draft.trim() || props.images.length > 0;
   const isBtwDraft = parseBtwInput(props.draft).isBtw;
+  const draftWorkflow = isBtwDraft ? null : parseWorkflowDraft(props.draft);
+  const activeWorkflowMode = isBtwDraft ? null : (draftWorkflow?.mode ?? props.armedWorkflow?.mode ?? null);
   const canAttach = props.available && !props.locked && !props.readOnly;
   const resumable = props.runStatus === "paused" || props.runStatus === "pausing";
   const pauseLabel = resumable ? "继续任务" : "暂停任务";
@@ -213,6 +221,13 @@ export default function ChatComposer(props: Props) {
         <span className="send-button-symbol"><ArrowUp size={18} aria-hidden="true" /></span>
       </button>
     </>
+  ) : activeWorkflowMode ? (
+    <>
+      <span className="btw-send-badge" title={`启动 ${workflowModes[activeWorkflowMode].label}`}>{workflowModes[activeWorkflowMode].shortLabel}</span>
+      <button className="send-button" type="button" disabled={props.sendDisabled} onClick={props.onSend} title={`启动 ${workflowModes[activeWorkflowMode].label}`} aria-label={`启动 ${workflowModes[activeWorkflowMode].label}`}>
+        <span className="send-button-symbol"><ArrowUp size={18} aria-hidden="true" /></span>
+      </button>
+    </>
   ) : (
     <>
       <button className="send-mode-button" type="button" onClick={() => props.onSendModeChange(mode.next)}
@@ -248,6 +263,14 @@ export default function ChatComposer(props: Props) {
             <MessageCircleQuestion size={14} aria-hidden="true" />
             <span>旁路提问 · 不打断当前运行、不计入主上下文</span>
           </div>
+        )}
+        {!isBtwDraft && !props.readOnly && (
+          <WorkflowArmedBanner
+            armed={props.armedWorkflow ?? null}
+            draftWorkflow={draftWorkflow}
+            onUpdateArmed={props.onUpdateArmedWorkflow}
+            onClearArmed={props.onClearArmedWorkflow}
+          />
         )}
         {props.status}
         <div
@@ -315,7 +338,7 @@ export default function ChatComposer(props: Props) {
                 event.preventDefault();
                 if (canAttach) props.onAddImages(files);
               }}
-              placeholder={props.readOnly ? "系统维护中，当前为只读模式，暂不支持发送消息" : !props.available ? "等待可用账号…" : props.active ? "补充说明，或为下一轮排队…" : "描述任务… 输入 / 查看指令，@ 引用文件"}
+              placeholder={props.readOnly ? "系统维护中，当前为只读模式，暂不支持发送消息" : !props.available ? "等待可用账号…" : activeWorkflowMode ? workflowModes[activeWorkflowMode].placeholder : props.active ? "补充说明，或为下一轮排队…" : "描述任务… 输入 / 查看指令，@ 引用文件"}
               disabled={!props.available || props.readOnly}
               readOnly={props.locked}
               aria-busy={props.locked || undefined}
@@ -342,9 +365,14 @@ export default function ChatComposer(props: Props) {
               </div>
               <div className="composer-toolbar-actions">
                 {props.active ? <>{hasDraft && !props.readOnly && runningSend}{pauseButton}{stopButton}</> : (
-                  <button className="send-button" type="button" disabled={props.sendDisabled} onClick={props.onSend} title={props.readOnly ? "系统维护中，暂不支持发送消息" : "发送消息"} aria-label="发送消息">
-                    <span className="send-button-symbol"><ArrowUp size={17} aria-hidden="true" /></span>
-                  </button>
+                  <>
+                    {activeWorkflowMode && !props.readOnly && (
+                      <span className="btw-send-badge" title={`发送后将启动 ${workflowModes[activeWorkflowMode].label}`}>{workflowModes[activeWorkflowMode].shortLabel}</span>
+                    )}
+                    <button className="send-button" type="button" disabled={props.sendDisabled} onClick={props.onSend} title={props.readOnly ? "系统维护中，暂不支持发送消息" : activeWorkflowMode ? `启动 ${workflowModes[activeWorkflowMode].label}` : "发送消息"} aria-label={activeWorkflowMode ? `启动 ${workflowModes[activeWorkflowMode].label}` : "发送消息"}>
+                      <span className="send-button-symbol"><ArrowUp size={17} aria-hidden="true" /></span>
+                    </button>
+                  </>
                 )}
               </div>
             </div>

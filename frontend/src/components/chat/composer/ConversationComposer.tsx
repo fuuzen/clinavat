@@ -15,6 +15,7 @@ import type { ComposerCommand } from "./commands";
 import { clearComposerDraft } from "./draftStorage";
 import { maxComposerImages, prepareImage, type ComposerImage } from "./imageAttachments";
 import { useComposerDraft } from "./useComposerDraft";
+import type { ArmedWorkflow } from "./workflowModes";
 
 interface Props {
   ref?: Ref<ComposerHandle>;
@@ -33,6 +34,10 @@ interface Props {
   streamConnected: boolean;
   commands: ComposerCommand[];
   onHandleCommand: (content: string) => Promise<"message" | "handled" | "retained" | "blocked">;
+  armedWorkflow?: ArmedWorkflow | null;
+  onUpdateArmedWorkflow?: (next: ArmedWorkflow) => void;
+  onClearArmedWorkflow?: () => void;
+  onRunArmedWorkflow?: (armed: ArmedWorkflow, draft: string) => Promise<boolean>;
   selection: AgentSelection;
   permissionMode: PermissionMode;
   accountSelection: AccountSelection;
@@ -125,6 +130,16 @@ export default function ConversationComposer(props: Props) {
       return;
     }
     if (version !== draftVersion.current.revision) return;
+    if (props.armedWorkflow && props.onRunArmedWorkflow) {
+      if (!draft.trim()) return;
+      if (props.permissionSaving || props.behaviorSaving || props.slotSaving || props.controlsBlocked || !props.slotAvailable || !props.syncReady || !props.streamConnected) {
+        return;
+      }
+      if (await props.onRunArmedWorkflow(props.armedWorkflow, draft)) {
+        clearComposerDraft(draftKey, snapshot);
+      }
+      return;
+    }
     // A running reply accepts messages too; the send mode decides how it takes them.
     const running = props.active && !!props.session && !props.sending;
     if (
@@ -190,7 +205,7 @@ export default function ConversationComposer(props: Props) {
       locked={submitting || (!isBtwDraft && props.sending)}
       sendDisabled={
         props.maintenance ||
-        (!draft.trim() && !images.length) ||
+        (props.armedWorkflow ? !draft.trim() : (!draft.trim() && !images.length)) ||
         submitting ||
         !props.streamConnected ||
         (!isBtwDraft && (
@@ -206,6 +221,9 @@ export default function ConversationComposer(props: Props) {
       warning={[props.composerWarning, storageError].filter(Boolean).join(" ") || undefined}
       showScrollToBottom={props.showScrollToBottom}
       onScrollToBottom={props.onScrollToBottom}
+      armedWorkflow={props.armedWorkflow}
+      onUpdateArmedWorkflow={props.onUpdateArmedWorkflow}
+      onClearArmedWorkflow={props.onClearArmedWorkflow}
     >
       {props.children}
     </ChatComposer>
