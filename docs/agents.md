@@ -76,13 +76,17 @@ Codex 没有后台任务的控制接口；它启动的长命令可能在一轮�
 | `/clear` | 开始新对话，原对话保留 |
 | `/model`、`/permissions` | 打开模型或权限菜单 |
 | `/plan`、`/normal` | 切换工作模式，不改变权限模式 |
+| `/super`、`/hybrid`、`/solo` | 切换常驻编排姿态：Super Agent（只读统筹）、Hybrid（协作编排）或单智能体普通对话；也可在底部控制盘切换并实时查看徽章 |
 | `/role [default\|reviewer\|architect]` | 设置 Codex 角色预设；不带参数时打开菜单 |
 | `/compact` | 压缩原生会话的上下文，网页上的历史不受影响；Claude 可在后面附加压缩要求 |
 | `/pause`、`/resume` | 暂停 / 继续当前任务 |
 | `/stop`、`/status`、`/diff` | 停止任务、查看当前设置、打开 Git 改动 |
-| `/goal`、`/goal 目标内容` | 仅 Codex：查看目标；没有目标时创建 |
+| `/goal`、`/goal 目标内容` | Codex：查看或创建原生 Goal；Antigravity：`/goal 目标内容` 启动原生自主目标循环（需 Normal 模式） |
 | `/goal edit [新目标]` | 仅 Codex：修改目标 |
 | `/goal pause`、`/goal resume` | 仅 Codex：暂停 / 恢复目标的自动续轮 |
+| `/boost [rounds=1..3] 难题描述` | 全引擎：启动深度攻关流水线（取证 → 隔离实施 → 常规验收与对抗反证），也可点击输入框底部「工作流」菜单可视化武装，详见[高级编排模式](orchestration-modes.md) |
+| `/swarm 任务目标` | 全引擎：启动共享消息板多智能体并行蜂群（`@mention` 唤醒、停滞哨兵、人工插话），也可点击输入框底部「工作流」菜单武装，详见[高级编排模式](orchestration-modes.md) |
+| `/teamwork [skip-interview] 项目目标` | 全引擎：启动长期工程团队（范围访谈 → 规格/里程碑审批 → 三方独立审计 → 断点恢复），也可点击输入框底部「工作流」菜单武装，详见[高级编排模式](orchestration-modes.md) |
 
 列表只包含网页已经支持的命令。项目自定义的 Slash Commands、skills 和插件尚未接入，输入未知命令会直接报错。
 
@@ -306,7 +310,7 @@ CLI 自带的自动审核器仍可能拒绝操作。YOLO 不会生成审批卡�
   - 权限模式没有「自动审批」：agy 的自动模式在没有网络的沙箱中执行命令，`remote-shell` 无法连到开发机。没有设置默认值时，新对话使用「按需审批」。
   - 原生子智能体被 Hook 拒绝：在 ACP 中它们的审批请求不会送到网页，只能等待超时。
   - Super Agent 模式下禁止直接调用原生 `schedule` 定时轮询（避免污染主上下文、阻断自动续接并消耗汇报配额），改由 `start_monitor` 或 `clinavat-job` 承担后台值守。
-  - 不支持分支对话、`/compact`、Goal 和角色预设。
+  - 不支持分支对话、`/compact`、Codex 风格的独立 Goal 面板和角色预设；支持 `/goal <目标内容>` 透传至 `agy acp` 启动自主目标循环（需 Normal 模式）。
   - Plan 模式下方案写在 agy 自己的目录中，系统提示要求它在最终回复里给出完整方案。
 
 每轮结束后都会同步一次工作区；同步失败时会提示错误，并把项目标记为同步异常。
