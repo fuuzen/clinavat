@@ -6,6 +6,7 @@ import { resolveAgentSelection, type AgentPreference } from '../agent/model-cata
 import type { AgentContext, AgentHostInfo, QuotaFailure } from '../agent/types.js';
 import { slotForUser } from './access.js';
 import { engineProfiles } from '../agent/engines.js';
+import { orchestrationModeOf } from '../agent/orchestration-tools.js';
 
 function isProjectReadyForFailover(project: Project, host: AgentHostInfo): boolean {
   if (host.kind === 'client') {
@@ -63,7 +64,13 @@ export async function prepareSlotFailover(context: Context, previous: AgentConte
     });
     events.emit(session.user_id, { type: 'session', sessionId: session.id, payload: store.get('SELECT * FROM sessions WHERE id=?', session.id) });
     events.emit(session.user_id, { type: 'message', sessionId: session.id, payload: store.get('SELECT * FROM messages WHERE id=?', noteId) });
-    const turn = turns.start(session.id, noteId, { slotId: slot.id, credentialRevision: slot.credential_revision }, randomUUID());
+    const turn = turns.start(session.id, noteId, { slotId: slot.id, credentialRevision: slot.credential_revision }, randomUUID(), {
+      model: resolved.model,
+      reasoningEffort: resolved.reasoningEffort,
+      serviceTier: resolved.serviceTier,
+      agentMode: current.agent_mode,
+      orchestrationMode: orchestrationModeOf(current),
+    });
     return { ...next, project: currentProject, host: currentHost,
       session: { ...current, model: resolved.model, reasoning_effort: resolved.reasoningEffort, service_tier: resolved.serviceTier,
         model_is_explicit: !!current.model, reasoning_effort_is_explicit: !!current.reasoning_effort, turn_id: turn.id } };

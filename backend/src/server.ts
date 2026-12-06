@@ -227,8 +227,13 @@ const agents: AgentManager = new AgentManager(agentConfig, {
   },
   questionPolicy: sessionId => questionDefaults.forSession(sessionId),
   recordTokenUsage(owner, update) {
-    try { tokenUsage.apply(owner, update); }
-    catch (error) { app.log.error({ err: error, sessionId: owner.sessionId }, '无法记录 Token 用量'); }
+    try {
+      const contextChanged = tokenUsage.apply(owner, update);
+      if (contextChanged) {
+        const updated = store.get<Session>('SELECT * FROM sessions WHERE id=?', owner.sessionId);
+        if (updated) events.emit(updated.user_id, { type: 'session', sessionId: updated.id, payload: updated });
+      }
+    } catch (error) { app.log.error({ err: error, sessionId: owner.sessionId }, '无法记录 Token 用量'); }
   },
   deferQuestion(question) {
     store.run('INSERT INTO deferred_questions(id,session_id,questions,created_at) VALUES(?,?,?,?)',
@@ -265,6 +270,14 @@ const agents: AgentManager = new AgentManager(agentConfig, {
       if (event.type === 'turn-anchor') {
         const anchor = event.payload as { turnId?: string; ref: string; nativeSessionId: string };
         if (anchor.turnId) turns.anchor(event.sessionId, anchor.turnId, anchor.ref, anchor.nativeSessionId, session.native_inspect_tools ?? 0);
+        return;
+      }
+      if (event.type === 'turn-meta') {
+        const meta = event.payload as {
+          turnId?: string; model?: string | null; reasoningEffort?: string | null;
+          serviceTier?: string | null; agentMode?: string | null; orchestrationMode?: string | null;
+        };
+        turns.updateMetadata(event.sessionId, meta.turnId, meta);
         return;
       }
       if (event.type === 'tool' || event.type === 'activity') {
@@ -322,7 +335,14 @@ const agents: AgentManager = new AgentManager(agentConfig, {
         origin.summary ? `后台任务结束：${origin.summary.slice(0, 2000)}` : '后台任务结束，智能体继续处理');
       events.emit(session.user_id, { type: 'message', sessionId, payload: store.get('SELECT * FROM messages WHERE id=?', messageId) });
     }
-    return turns.start(sessionId, messageId, authorization, randomUUID()).id;
+    const resolvedOrchestration = session.orchestration_mode ?? (session.orchestration ? 'hybrid' : 'off');
+    return turns.start(sessionId, messageId, authorization, randomUUID(), {
+      model: session.model,
+      reasoningEffort: session.reasoning_effort,
+      serviceTier: session.service_tier,
+      agentMode: session.agent_mode,
+      orchestrationMode: resolvedOrchestration,
+    }).id;
   },
   steered(sessionId, messageId, turnId) {
     turns.steer(sessionId, messageId, turnId);

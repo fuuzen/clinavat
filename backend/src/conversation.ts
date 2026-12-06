@@ -15,6 +15,14 @@ export interface ActivityItem {
   tool?: { id: string; name: string; input?: unknown; output?: string; status?: string; agent?: string };
 }
 
+export interface TurnMetadata {
+  model?: string | null;
+  reasoningEffort?: string | null;
+  serviceTier?: string | null;
+  agentMode?: string | null;
+  orchestrationMode?: string | null;
+}
+
 export interface ConversationTurn {
   id: string;
   session_id: string;
@@ -27,6 +35,11 @@ export interface ConversationTurn {
   paused_ms: number;
   slot_id: string | null;
   credential_revision: number | null;
+  model: string | null;
+  reasoning_effort: string | null;
+  service_tier: string | null;
+  agent_mode: string | null;
+  orchestration_mode: string | null;
   native_ref: string | null;
   native_session_id: string | null;
   native_inspect_tools: number;
@@ -79,19 +92,60 @@ export class ConversationStore {
         ? this.active.get(sessionId)!.turn : { ...row, items: JSON.parse(row.items) as ActivityItem[] });
   }
 
-  start(sessionId: string, userMessageId: string, authorization: { slotId: string; credentialRevision: number }, turnId = userMessageId): ConversationTurn {
+  start(
+    sessionId: string,
+    userMessageId: string,
+    authorization: { slotId: string; credentialRevision: number },
+    turnId = userMessageId,
+    metadata: TurnMetadata = {},
+  ): ConversationTurn {
     const turn: ConversationTurn = {
       id: turnId, session_id: sessionId, user_message_id: userMessageId,
       assistant_message_id: null, started_at: new Date().toISOString(),
       completed_at: null, duration_ms: null, paused_at: null, paused_ms: 0, status: 'running', items: [],
+      model: metadata.model ?? null,
+      reasoning_effort: metadata.reasoningEffort ?? null,
+      service_tier: metadata.serviceTier ?? null,
+      agent_mode: metadata.agentMode ?? null,
+      orchestration_mode: metadata.orchestrationMode ?? null,
       native_ref: null, native_session_id: null, native_inspect_tools: 0,
       slot_id: authorization.slotId, credential_revision: authorization.credentialRevision,
     };
-    this.store.run('INSERT INTO session_turns(id,session_id,user_message_id,started_at,slot_id,credential_revision) VALUES(?,?,?,?,?,?)',
-      turn.id, sessionId, userMessageId, turn.started_at, turn.slot_id, turn.credential_revision);
+    this.store.run(
+      `INSERT INTO session_turns(id,session_id,user_message_id,started_at,slot_id,credential_revision,
+        model,reasoning_effort,service_tier,agent_mode,orchestration_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+      turn.id, sessionId, userMessageId, turn.started_at, turn.slot_id, turn.credential_revision,
+      turn.model, turn.reasoning_effort, turn.service_tier, turn.agent_mode, turn.orchestration_mode,
+    );
     this.active.set(sessionId, { turn });
     this.emit(turn);
     return turn;
+  }
+
+  /** Fills or updates resolved model/effort/tier metadata discovered by the CLI once the turn starts. */
+  updateMetadata(sessionId: string, turnId: string | undefined, patch: TurnMetadata): void {
+    const pending = this.active.get(sessionId);
+    const targetId = turnId || pending?.turn.id;
+    if (!targetId) return;
+    const fields: string[] = [];
+    const values: (string | null)[] = [];
+    const apply = (column: 'model' | 'reasoning_effort' | 'service_tier' | 'agent_mode' | 'orchestration_mode', value: string | null | undefined) => {
+      if (value === undefined) return;
+      if (pending?.turn.id === targetId) {
+        if (pending.turn[column] === value) return;
+        pending.turn[column] = value;
+      }
+      fields.push(`${column}=?`);
+      values.push(value);
+    };
+    apply('model', patch.model);
+    apply('reasoning_effort', patch.reasoningEffort);
+    apply('service_tier', patch.serviceTier);
+    apply('agent_mode', patch.agentMode);
+    apply('orchestration_mode', patch.orchestrationMode);
+    if (!fields.length) return;
+    this.store.run(`UPDATE session_turns SET ${fields.join(',')} WHERE id=? AND session_id=?`, ...values, targetId, sessionId);
+    if (pending?.turn.id === targetId) this.emit(pending.turn);
   }
 
   record(sessionId: string, type: string, value: unknown): boolean {
@@ -182,10 +236,12 @@ export class ConversationStore {
       });
       keepTurnTailAtEnd(items);
       this.store.run(`INSERT INTO session_turns(id,session_id,user_message_id,assistant_message_id,started_at,completed_at,duration_ms,
-        status,items,slot_id,credential_revision,paused_at,paused_ms,native_ref,native_session_id,native_inspect_tools) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        status,items,slot_id,credential_revision,paused_at,paused_ms,model,reasoning_effort,service_tier,agent_mode,orchestration_mode,
+        native_ref,native_session_id,native_inspect_tools) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       randomUUID(), targetId, userMessageId, turn.assistant_message_id ? copies.get(turn.assistant_message_id) ?? null : null,
       turn.started_at, turn.completed_at, turn.duration_ms, turn.status, JSON.stringify(items), turn.slot_id, turn.credential_revision,
-      turn.paused_at, turn.paused_ms, turn.native_ref, turn.native_session_id, turn.native_inspect_tools);
+      turn.paused_at, turn.paused_ms, turn.model, turn.reasoning_effort, turn.service_tier, turn.agent_mode, turn.orchestration_mode,
+      turn.native_ref, turn.native_session_id, turn.native_inspect_tools);
     }
   }
 

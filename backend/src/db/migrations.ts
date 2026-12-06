@@ -202,6 +202,10 @@ export function runMigrations(db: DatabaseSync, store: MigrationStore): void {
   addColumn(db, store, 'session_turns', 'native_ref', 'TEXT');
   addColumn(db, store, 'session_turns', 'native_session_id', 'TEXT');
   addColumn(db, store, 'session_turns', 'native_inspect_tools', 'INTEGER NOT NULL DEFAULT 0 CHECK(native_inspect_tools >= 0)');
+  // Per-turn execution metadata so historical replies display the exact model, effort, speed tier and mode that produced them.
+  for (const column of ['model', 'reasoning_effort', 'service_tier', 'agent_mode', 'orchestration_mode']) {
+    addColumn(db, store, 'session_turns', column, 'TEXT');
+  }
   // A branch starts from its source's native history; fork_native_* apply only until it has its own.
   for (const column of ['forked_from_session_id', 'forked_from_turn_id', 'fork_native_id', 'fork_native_anchor']) {
     addColumn(db, store, 'sessions', column, 'TEXT');

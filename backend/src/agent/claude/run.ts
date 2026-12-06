@@ -245,7 +245,13 @@ export async function startClaude(services: RunServices, prompt: AgentPrompt, si
         services.event('activity', { id, kind: 'text', text, append: true });
       }
     }
-    if (event.type === 'assistant') tokenUsage.observeAssistant(event);
+    if (event.type === 'assistant') {
+      const observed = tokenUsage.observeAssistant(event);
+      if (observed) {
+        services.recordTokenUsage({ context: { tokens: observed.contextTokens, model: observed.model } });
+        if (observed.model) services.event('turn-meta', { model: observed.model });
+      }
+    }
     if (event.type === 'assistant' && agent) {
       for (const entry of Array.isArray(event.message?.content) ? event.message.content : []) {
         if (entry.type === 'tool_use') services.event('tool', { id: entry.id, tool: entry.name, input: entry.input, status: 'running', agent });

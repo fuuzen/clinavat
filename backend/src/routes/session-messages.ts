@@ -11,6 +11,7 @@ import { agentModes, rolePresets, validateSessionSettings } from '../agent/sessi
 import { expandProjectReferences } from '../runtime/project-references.js';
 import { imageTypes, maxImagesPerMessage, messageImages, readImage, saveImage, storedImages } from '../message-images.js';
 import { engineProfiles } from '../agent/engines.js';
+import { orchestrationModeOf } from '../agent/orchestration-tools.js';
 import type { MessageSource } from '../agent/types.js';
 import { codexInspectToolsChanged } from '../agent/codex/goal.js';
 import { resetReviewsForUserMessage } from '../orchestration/board.js';
@@ -224,7 +225,13 @@ export async function sendSessionMessage(context: Context, user: User, id: strin
           storedImages(images), delivery?.source ?? null);
       });
       if (!delivery?.source) resetReviewsForUserMessage(context, session);
-      turns.start(id, messageId, { slotId: slot.id, credentialRevision: slot.credential_revision });
+      turns.start(id, messageId, { slotId: slot.id, credentialRevision: slot.credential_revision }, messageId, {
+        model: resolved.model,
+        reasoningEffort: resolved.reasoningEffort,
+        serviceTier: resolved.serviceTier,
+        agentMode,
+        orchestrationMode: orchestrationModeOf(session),
+      });
       for (const shown of noticeId ? [noticeId, messageId] : [messageId]) {
         events.emit(user.id, { type: 'message', sessionId: id, payload: store.get('SELECT * FROM messages WHERE id=?', shown) });
       }

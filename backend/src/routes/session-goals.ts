@@ -8,6 +8,7 @@ import { accessCodexGoal, codexInspectToolsChanged, type CodexGoal } from '../ag
 import { resolveAgentSelection } from '../agent/model-catalog.js';
 import { validatePermissionMode } from '../agent/permissions.js';
 import { validateSessionSettings } from '../agent/session-settings.js';
+import { orchestrationModeOf } from '../agent/orchestration-tools.js';
 import type { AgentContext } from '../agent/types.js';
 import { resetReviewsForUserMessage } from '../orchestration/board.js';
 
@@ -101,7 +102,13 @@ async function startGoal(context: Context, session: Session, action: Extract<Goa
       store.run("UPDATE sessions SET status='running',updated_at=datetime('now') WHERE id=?", session.id);
     });
     if (action.action === 'create') resetReviewsForUserMessage(context, session);
-    turns.start(session.id, messageId, { slotId: slot.id, credentialRevision: slot.credential_revision }, turnId);
+    turns.start(session.id, messageId, { slotId: slot.id, credentialRevision: slot.credential_revision }, turnId, {
+      model: resolved.model,
+      reasoningEffort: resolved.reasoningEffort,
+      serviceTier: resolved.serviceTier,
+      agentMode,
+      orchestrationMode: orchestrationModeOf(session),
+    });
     if (action.action === 'create') events.emit(session.user_id, { type: 'message', sessionId: session.id,
       payload: store.get('SELECT * FROM messages WHERE id=?', messageId) });
     try {

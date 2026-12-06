@@ -106,7 +106,8 @@ export function initializeSchema(db: DatabaseSync): void {
       assistant_message_id TEXT REFERENCES messages(id) ON DELETE SET NULL,
       started_at TEXT NOT NULL, completed_at TEXT, duration_ms INTEGER,
       status TEXT NOT NULL DEFAULT 'running', items TEXT NOT NULL DEFAULT '[]',
-      slot_id TEXT, credential_revision INTEGER, paused_at TEXT, paused_ms INTEGER NOT NULL DEFAULT 0
+      slot_id TEXT, credential_revision INTEGER, paused_at TEXT, paused_ms INTEGER NOT NULL DEFAULT 0,
+      model TEXT, reasoning_effort TEXT, service_tier TEXT, agent_mode TEXT, orchestration_mode TEXT
     );
     CREATE TABLE IF NOT EXISTS slot_quota_limits (
       slot_id TEXT NOT NULL REFERENCES account_slots(id) ON DELETE CASCADE,

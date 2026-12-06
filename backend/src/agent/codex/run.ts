@@ -167,6 +167,11 @@ export async function startCodex(services: RunServices, prompt: AgentPrompt, sig
       activeTurnId = turnId;
       // A paused turn resumes as a new native turn; the last one is where a branch from this turn ends.
       if (turnId && threadId) services.event('turn-anchor', { ref: turnId, nativeSessionId: threadId });
+      services.event('turn-meta', {
+        model: usageModel !== 'unknown' ? usageModel : resolvedModel ?? null,
+        reasoningEffort: resolvedEffort ?? null,
+        serviceTier: services.context.session.service_tier ?? null,
+      });
     }
     if (message.method === 'error') {
       const text = String(params.error?.message ?? 'Codex 运行错误');

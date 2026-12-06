@@ -6,9 +6,28 @@ import type { AgentEngine } from '../agent/engines.js';
 
 export interface UsageOwner { userId: string; slotId: string; sessionId: string; turnId: string | null; engine: AgentEngine }
 
-export type TokenUsageUpdate = { records: UsageRecord[]; contextTokens?: number | null } | { codex: { model: string; tokenUsage: unknown } };
+export type TokenUsageUpdate =
+  | { records: UsageRecord[]; contextTokens?: number | null; contextWindow?: number | null; contextModel?: string | null }
+  | { context: { tokens: number; window?: number | null; model?: string | null } }
+  | { codex: { model: string; tokenUsage: unknown } };
 
 const positiveInteger = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+
+/** Fallback context window when a CLI reports prompt tokens without stating the model's window size. */
+function inferContextWindow(model: string | null | undefined, engine: AgentEngine): number | null {
+  const raw = model?.trim().toLowerCase() ?? '';
+  if (/\[1m\]/i.test(raw)) return 1_000_000;
+  const clean = raw.replace(/\[[^\]]*\]$/, '');
+  if (clean.startsWith('gemini-')) return 1_000_000;
+  if (clean.startsWith('claude-')) return 200_000;
+  if (clean.startsWith('gpt-5') || clean.includes('codex')) return 272_000;
+  if (clean.startsWith('gpt-4.1')) return 1_047_576;
+  if (clean.startsWith('gpt-4o') || clean.startsWith('gpt-oss')) return 128_000;
+  if (/^o[134](?:\b|-)/.test(clean)) return 200_000;
+  if (engine === 'claude') return 200_000;
+  if (engine === 'antigravity') return 1_000_000;
+  return null;
+}
 
 export interface UsageRow {
   user_id: string; username: string | null; slot_id: string; slot_label: string | null;
@@ -33,16 +52,31 @@ const counts = (input: number, cacheRead: number, cacheWrite: number, output: nu
 export class TokenUsageLedger {
   constructor(private store: Store, private prices: PriceBook) {}
 
-  apply(owner: UsageOwner, update: TokenUsageUpdate): void {
+  /** Applies usage records and updates session context window state. Returns true when session context metrics changed. */
+  apply(owner: UsageOwner, update: TokenUsageUpdate): boolean {
+    let contextChanged = false;
     this.store.transaction(() => {
+      if ('context' in update) {
+        contextChanged = this.recordContext(owner.sessionId, update.context.tokens, update.context.window, update.context.model, owner.engine);
+        return;
+      }
       if ('records' in update) {
         this.insert(owner, update.records);
-        this.recordContext(owner.sessionId, update.contextTokens);
+        const model = update.contextModel ?? update.records.at(-1)?.model ?? null;
+        contextChanged = this.recordContext(owner.sessionId, update.contextTokens, update.contextWindow, model, owner.engine);
         return;
       }
       const usage = update.codex.tokenUsage as { total?: unknown; last?: unknown; modelContextWindow?: unknown } | null;
       const total = codexTotals(usage?.total), last = codexTotals(usage?.last);
-      if (last) this.recordContext(owner.sessionId, last.inputTokens + last.cacheWriteInputTokens, usage?.modelContextWindow);
+      if (last) {
+        contextChanged = this.recordContext(
+          owner.sessionId,
+          last.inputTokens + last.cacheWriteInputTokens,
+          usage?.modelContextWindow,
+          update.codex.model,
+          owner.engine,
+        );
+      }
       const session = this.store.get<{ token_usage_cursor: string | null }>('SELECT token_usage_cursor FROM sessions WHERE id=?', owner.sessionId);
       if (!total || !last || !session) return;
       const cursor = session.token_usage_cursor ? codexTotals(JSON.parse(session.token_usage_cursor)) ?? null : null;
@@ -50,12 +84,27 @@ export class TokenUsageLedger {
       if (record) this.insert(owner, [record]);
       this.store.run('UPDATE sessions SET token_usage_cursor=? WHERE id=?', JSON.stringify(total), owner.sessionId);
     });
+    return contextChanged;
   }
 
-  private recordContext(sessionId: string, tokens: number | null | undefined, window?: unknown): void {
-    if (!positiveInteger(tokens)) return;
-    this.store.run('UPDATE sessions SET last_context_tokens=?,last_context_window=COALESCE(?,last_context_window) WHERE id=?',
-      tokens, positiveInteger(window) ? window : null, sessionId);
+  private recordContext(
+    sessionId: string,
+    tokens: number | null | undefined,
+    window?: unknown,
+    model?: string | null,
+    engine: AgentEngine = 'claude',
+  ): boolean {
+    if (!positiveInteger(tokens)) return false;
+    const previous = this.store.get<{ last_context_tokens: number; last_context_window: number }>(
+      'SELECT last_context_tokens,last_context_window FROM sessions WHERE id=?',
+      sessionId,
+    );
+    if (!previous) return false;
+    const explicitWindow = positiveInteger(window) ? window : null;
+    const nextWindow = explicitWindow ?? (previous.last_context_window > 0 ? previous.last_context_window : inferContextWindow(model, engine)) ?? 0;
+    if (previous.last_context_tokens === tokens && previous.last_context_window === nextWindow) return false;
+    this.store.run('UPDATE sessions SET last_context_tokens=?,last_context_window=? WHERE id=?', tokens, nextWindow, sessionId);
+    return true;
   }
 
   /** Totals per user, slot and model since `since` (UTC, SQLite format); `userId` limits them to one user. */

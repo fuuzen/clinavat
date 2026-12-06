@@ -24,7 +24,7 @@ const STOP_RECORD_WAIT_MS = 3_000;
 const STOP_READ_LIMIT = 1024 * 1024;
 
 interface ConfigOption { id: string; category?: string; currentValue?: unknown; options?: { value?: unknown }[] }
-interface ActiveAcpPrompt { rounds: AntigravityPromptRounds; steerMessageId?: string; consumed: boolean }
+interface ActiveAcpPrompt { rounds: AntigravityPromptRounds; steerMessageId?: string; consumed: boolean; reportedLiveContext?: boolean }
 
 /** Resolves symlinks along existing ancestors while rejecting dangling symlinks. */
 async function resolveExistingRealpath(candidate: string): Promise<string | null> {
@@ -86,6 +86,7 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
 
   let sessionId = '';
   let model = context.session.model || 'unknown';
+  let resolvedEffort: string | null = context.session.reasoning_effort ?? null;
   let turnActive = true;
   // Prompts still awaiting their response: a prompt sent while a turn runs steers it and takes over its response.
   let prompts = 0;
@@ -184,6 +185,16 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
       if (tracker.observeAutonomousTurn()) services.activityChanged();
       services.automaticTurn({ summary: 'Antigravity 在后台任务结束后继续执行' });
     }
+    if (kind === 'usage_update') {
+      const used = typeof update.used === 'number' && Number.isFinite(update.used) && update.used > 0 ? Math.round(update.used) : 0;
+      const size = typeof update.size === 'number' && Number.isFinite(update.size) && update.size > 0 ? Math.round(update.size) : null;
+      if (used > 0) {
+        const latest = activePrompts.at(-1);
+        if (latest) latest.reportedLiveContext = true;
+        services.recordTokenUsage({ context: { tokens: used, window: size, model: model !== 'unknown' ? model : null } });
+      }
+      return;
+    }
     if (kind === 'agent_message_chunk' && update.content?.type === 'text') append('text', String(update.content.text ?? ''));
     else if (kind === 'agent_thought_chunk' && update.content?.type === 'text') append('reasoning', String(update.content.text ?? ''));
     else if (kind === 'tool_call' || kind === 'tool_call_update') onTool(update);
@@ -254,8 +265,17 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
     if (index >= 0) activePrompts.splice(index, 1);
     const { rounds } = entry;
     const record = result?.usage ? antigravityUsage(model, result.usage) : null;
+    const rawWindow = result?.usage?.size ?? result?.usage?.contextWindow ?? result?.usage?.maxContextTokens;
+    const contextWindow = typeof rawWindow === 'number' && Number.isFinite(rawWindow) && rawWindow > 0 ? Math.round(rawWindow) : null;
     // A steer takes over the stream. A late reply from the previous prompt still contributes its billing record.
-    if (record) services.recordTokenUsage({ records: [record], contextTokens: rounds === latestPrompt ? rounds.estimate(record) : null });
+    if (record) {
+      services.recordTokenUsage({
+        records: [record],
+        contextTokens: rounds === latestPrompt && !entry.reportedLiveContext ? rounds.estimate(record) : null,
+        contextWindow,
+        contextModel: model !== 'unknown' ? model : null,
+      });
+    }
     if (rounds === latestPrompt) latestPrompt = undefined;
     if (prompts > 0) {
       // When the preceding prompt yields, the next queued steer prompt takes over the stream.
@@ -360,6 +380,11 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
   }).finally(() => closed);
   void completion.catch(() => undefined);
 
+  const emitTurnMeta = () => {
+    if (model !== 'unknown' || resolvedEffort) {
+      services.event('turn-meta', { model: model !== 'unknown' ? model : null, reasoningEffort: resolvedEffort });
+    }
+  };
   try {
     await new Promise<void>((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
     await services.verifyShell();
@@ -406,6 +431,9 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
     const mode = planning ? 'plan' : getPermissionMode(context.session) === 'accept-edits' ? 'accept-edits' : 'default';
     await choose('mode', mode, `Antigravity 不提供 ${mode} 模式`);
     model = String(options.find(item => item.category === 'model')?.currentValue ?? model);
+    const currentThought = options.find(item => item.category === 'thought_level')?.currentValue;
+    if (typeof currentThought === 'string' && currentThought) resolvedEffort = currentThought;
+    emitTurnMeta();
     sendPrompt(prompt);
   } catch (error) {
     signal.removeEventListener('abort', abort);
@@ -424,6 +452,7 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
       if (closing || stopped) throw new Error('Antigravity CLI 正在退出');
       await home.resetReadBudget();
       beginTurn();
+      emitTurnMeta();
       if (tracker.observeUserTurn()) services.activityChanged();
       sendPrompt(input);
     },
