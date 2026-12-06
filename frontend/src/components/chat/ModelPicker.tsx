@@ -1,10 +1,9 @@
-import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronRight, LoaderCircle, RotateCw, Zap } from "lucide-react";
-import { api, errorText, post } from "../../api";
-import type { AgentModel, AgentPreference, AgentSelection, ModelCatalog } from "../../types";
+import type { AgentModel, AgentPreference, AgentSelection } from "../../types";
 import SettingsMenu from "./SettingsMenu";
 import ReasoningEffortControl, { effortName } from "./ReasoningEffortControl";
 import ServiceTierControl, { serviceTierName, serviceTierSupported, standardServiceTier } from "./ServiceTierControl";
+import { useModelCatalog } from "./useModelCatalog";
 import { engineLabel, engineProfiles, type AgentEngine } from "../../engines";
 
 interface Props {
@@ -52,43 +51,12 @@ function SelectionItem(props: {
 }
 
 export default function ModelPicker(props: Props) {
-  const [models, setModels] = useState<AgentModel[]>([]);
-  const [refreshedAt, setRefreshedAt] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState("");
-  const catalogRef = useRef<{ key: string; catalog: ModelCatalog } | null>(null);
-  const key = JSON.stringify([props.engine, props.accountKey, props.slotId]);
-  function show(catalog: ModelCatalog) {
-    catalogRef.current = { key, catalog };
-    setModels(catalog.models);
-    setRefreshedAt(catalog.refreshedAt);
-  }
-  useEffect(() => {
-    const controller = new AbortController();
-    const cached = catalogRef.current?.key === key ? catalogRef.current.catalog : null;
-    setError("");
-    setModels(cached?.models || []);
-    setRefreshedAt(cached?.refreshedAt || null);
-    setLoading(false);
-    if (!props.accountAvailable || cached) return () => controller.abort();
-    setLoading(true);
-    const query = new URLSearchParams({ engine: props.engine, slotId: props.slotId });
-    // The Hub answers from the slot's saved catalog; only a slot never read before starts its CLI.
-    void api<ModelCatalog>(`/agent/models?${query}`, { signal: controller.signal })
-      .then((result) => { if (!controller.signal.aborted) show(result); })
-      .catch((cause) => { if (!controller.signal.aborted) setError(errorText(cause)); })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
-  }, [key, props.accountAvailable]);
-  async function refresh() {
-    if (refreshing) return;
-    setRefreshing(true);
-    setError("");
-    try { show(await post<ModelCatalog>(`/slots/${props.slotId}/models/refresh`)); }
-    catch (cause) { setError(errorText(cause)); }
-    finally { setRefreshing(false); }
-  }
+  const { models, refreshedAt, loading, refreshing, error, refresh } = useModelCatalog(
+    props.engine,
+    props.accountKey,
+    props.slotId,
+    props.accountAvailable,
+  );
   // The same order the Hub resolves in: the conversation's choice, then the user's default, then the CLI's.
   const personalModel = models.find((model) => model.id === props.preference?.model);
   const fallback = personalModel || models.find((model) => model.isDefault);

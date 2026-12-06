@@ -1,19 +1,23 @@
 import { Fragment, memo, useCallback, useMemo, type ReactNode } from "react";
-import type { Message, ToolEvent, Turn } from "../../types";
+import type { AgentModel, AgentPreference, Message, Session, ToolEvent, Turn } from "../../types";
 import ExecutionGroup from "./ExecutionGroup";
-import MessageView, { AgentAvatar, Markdown } from "./MessageView";
-import TurnProcess from "./TurnProcess";
+import MessageView, { AgentAvatar, AuthorMetaBadges, Markdown } from "./MessageView";
+import TurnProcess, { type TurnContextUsage } from "./TurnProcess";
 import AutonomousRunGroup, { CycleNoticeFrame } from "./agents/AutonomousRunGroup";
 import { buildConversationBlocks, type ConversationBlock } from "./agents/autonomousRuns";
 import { planConversationTurns } from "./native/turnSegments";
 import BtwExchangeCard from "./native/BtwPanel";
 import type { BtwExchange } from "./native/btwTypes";
+import { inferFallbackContextWindow, resolveTurnAuthorMeta, type TurnAuthorMeta } from "./turnMeta";
 import { isActive, parseTimestamp } from "../../api";
 import { engineLabel, type AgentEngine } from "../../engines";
 
 interface Props {
   messages: Message[];
   turns: Turn[];
+  session?: Session;
+  models?: AgentModel[];
+  preference?: AgentPreference;
   btwExchanges?: BtwExchange[];
   btwReadOnly?: boolean;
   onCancelBtw?: (id: string) => void;
@@ -81,6 +85,10 @@ function buildChronologicalTimeline(
 const ConversationHistory = memo(function ConversationHistory({
   messages,
   turns,
+  session,
+  models,
+  preference,
+  contextUsage,
   btwExchanges,
   btwReadOnly,
   onCancelBtw,
@@ -92,6 +100,10 @@ const ConversationHistory = memo(function ConversationHistory({
 }: {
   messages: Message[];
   turns: Turn[];
+  session?: Session;
+  models?: AgentModel[];
+  preference?: AgentPreference;
+  contextUsage?: TurnContextUsage;
   btwExchanges: BtwExchange[];
   btwReadOnly?: boolean;
   onCancelBtw?: (id: string) => void;
@@ -107,6 +119,44 @@ const ConversationHistory = memo(function ConversationHistory({
     () => buildChronologicalTimeline(blocks, plan.unanchoredTurns, btwExchanges),
     [blocks, plan.unanchoredTurns, btwExchanges],
   );
+  const latestTurnProcessKey = useMemo(() => {
+    let latest: string | null = null;
+    for (const item of timeline) {
+      if (item.kind === "turn") {
+        latest = `unanchored:${item.turn.id}`;
+        continue;
+      }
+      if (item.kind !== "block") continue;
+      const blockMessages = item.block.kind === "run"
+        ? item.block.cycles.flatMap((cycle) => cycle.messages)
+        : item.block.messages;
+      for (const message of blockMessages) {
+        const before = plan.beforeMessage.get(message.id);
+        if (before?.length) latest = before[before.length - 1].key;
+        const after = plan.afterMessage.get(message.id);
+        if (after?.length) latest = after[after.length - 1].key;
+      }
+    }
+    return latest;
+  }, [timeline, plan]);
+  const authorMetaByMessage = useMemo(() => {
+    const turnByAssistant = new Map<string, Turn>();
+    for (const turn of turns) {
+      if (turn.assistant_message_id) turnByAssistant.set(turn.assistant_message_id, turn);
+    }
+    const map = new Map<string, TurnAuthorMeta>();
+    for (const message of messages) {
+      if (message.role !== "assistant") continue;
+      map.set(message.id, resolveTurnAuthorMeta({
+        engine,
+        turn: turnByAssistant.get(message.id),
+        session,
+        models,
+        preference,
+      }));
+    }
+    return map;
+  }, [messages, turns, engine, session, models, preference]);
   const forkable = useMemo(
     () => new Map(
       turns
@@ -118,22 +168,33 @@ const ConversationHistory = memo(function ConversationHistory({
   const renderMessage = useCallback((message: Message): ReactNode => (
     <Fragment key={message.id}>
       {plan.beforeMessage.get(message.id)?.map((segment) => (
-        <TurnProcess key={segment.key} turn={segment.turn} segment={segment} />
+        <TurnProcess
+          key={segment.key}
+          turn={segment.turn}
+          segment={segment}
+          contextUsage={segment.key === latestTurnProcessKey ? contextUsage : undefined}
+        />
       ))}
       <MessageView
         message={message}
         username={username}
         agentName={agentName}
         engine={engine}
+        authorMeta={authorMetaByMessage.get(message.id)}
         pendingSteer={plan.pendingSteerMessageIds.has(message.id)}
         forkTurn={onFork ? forkable.get(message.id) : undefined}
         onFork={onFork}
       />
       {plan.afterMessage.get(message.id)?.map((segment) => (
-        <TurnProcess key={segment.key} turn={segment.turn} segment={segment} />
+        <TurnProcess
+          key={segment.key}
+          turn={segment.turn}
+          segment={segment}
+          contextUsage={segment.key === latestTurnProcessKey ? contextUsage : undefined}
+        />
       ))}
     </Fragment>
-  ), [plan, username, agentName, engine, forkable, onFork]);
+  ), [plan, latestTurnProcessKey, contextUsage, username, agentName, engine, authorMetaByMessage, forkable, onFork]);
 
   return (
     <>
@@ -152,7 +213,10 @@ const ConversationHistory = memo(function ConversationHistory({
         if (item.kind === "turn") {
           return (
             <div key={item.key} id={`conversation-turn-${item.turn.id}`} className="conversation-turn-anchor" tabIndex={-1}>
-              <TurnProcess turn={item.turn} />
+              <TurnProcess
+                turn={item.turn}
+                contextUsage={`unanchored:${item.turn.id}` === latestTurnProcessKey ? contextUsage : undefined}
+              />
             </div>
           );
         }
@@ -174,11 +238,28 @@ const ConversationTurns = memo(function ConversationTurns(props: Props) {
   const engine = props.engine ?? "claude";
   const agentName = engineLabel(engine);
   const liveTurn = useMemo(() => props.turns.some((turn) => isActive(turn.status)), [props.turns]);
+  const contextTokens = props.session?.last_context_tokens ?? 0;
+  const latestTurnModel = props.turns.at(-1)?.model ?? props.session?.model;
+  const contextWindow = (props.session?.last_context_window ?? 0) > 0
+    ? props.session!.last_context_window!
+    : inferFallbackContextWindow(latestTurnModel, engine);
+  const contextUsage = useMemo<TurnContextUsage | undefined>(
+    () => (contextTokens > 0 ? { tokens: contextTokens, window: contextWindow } : undefined),
+    [contextTokens, contextWindow],
+  );
+  const streamingMeta = useMemo(
+    () => resolveTurnAuthorMeta({ engine, session: props.session, models: props.models, preference: props.preference }),
+    [engine, props.session, props.models, props.preference],
+  );
   return (
     <>
       <ConversationHistory
         messages={props.messages}
         turns={props.turns}
+        session={props.session}
+        models={props.models}
+        preference={props.preference}
+        contextUsage={contextUsage}
         btwExchanges={props.btwExchanges ?? emptyBtw}
         btwReadOnly={props.btwReadOnly}
         onCancelBtw={props.onCancelBtw}
@@ -193,6 +274,7 @@ const ConversationTurns = memo(function ConversationTurns(props: Props) {
           <div className="message-author">
             <AgentAvatar engine={engine} />
             <strong>{agentName}</strong>
+            <AuthorMetaBadges meta={streamingMeta} />
             <span className="stream-indicator">正在生成</span>
           </div>
           <Markdown text={props.streaming} streaming />

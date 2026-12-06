@@ -1,11 +1,12 @@
 import { memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronDown, ChevronUp, Copy, GitBranch, Workflow } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Copy, GitBranch, Workflow, Zap } from "lucide-react";
 import { formatTime } from "../../api";
 import type { Message, Turn } from "../../types";
 import { messageImageIds } from "./composer/imageAttachments";
 import type { AgentEngine } from "../../engines";
 import AgentReports from "./agents/AgentReports";
 import { ChatMarkdownBody } from "./markdown/MarkdownElements";
+import type { TurnAuthorMeta } from "./turnMeta";
 
 export const Markdown = memo(function Markdown({ text, streaming = false }: { text: string; streaming?: boolean }) {
   return <ChatMarkdownBody text={text} streaming={streaming} />;
@@ -101,11 +102,31 @@ export function AgentAvatar({ engine }: { engine: AgentEngine }) {
   return <span className="agent-avatar"><span className={`engine-logo engine-logo-${engine}`} aria-hidden="true" /></span>;
 }
 
+export function AuthorMetaBadges({ meta }: { meta?: TurnAuthorMeta }) {
+  if (!meta) return null;
+  const { modelLabel, effortLabel, tierLabel, tierFast, workModeLabel } = meta;
+  if (!modelLabel && !effortLabel && !tierLabel && !workModeLabel) return null;
+  return (
+    <span className="message-author-meta">
+      {modelLabel && <span className="message-meta-model">{modelLabel}</span>}
+      {effortLabel && <span className="message-meta-pill message-meta-effort">{effortLabel}</span>}
+      {tierLabel && (
+        <span className={`message-meta-pill message-meta-tier${tierFast ? " is-fast" : ""}`}>
+          {tierFast && <Zap size={10} aria-hidden="true" />}
+          {tierLabel}
+        </span>
+      )}
+      {workModeLabel && <span className="message-meta-pill message-meta-mode">{workModeLabel}</span>}
+    </span>
+  );
+}
+
 const MessageView = memo(function MessageView({
   message,
   username,
   agentName,
   engine,
+  authorMeta,
   pendingSteer,
   forkTurn,
   onFork,
@@ -114,6 +135,7 @@ const MessageView = memo(function MessageView({
   username: string;
   agentName: string;
   engine: AgentEngine;
+  authorMeta?: TurnAuthorMeta;
   /** True while this mid-turn steering message is waiting for the engine to finish its current step and consume it. */
   pendingSteer?: boolean;
   /** The finished turn that can be branched from this assistant message. */
@@ -134,6 +156,7 @@ const MessageView = memo(function MessageView({
           <AgentAvatar engine={engine} />
         )}
         <strong>{source === "delegation" ? "主智能体的任务" : source === "report" ? (message.content.includes("<clinavat_discussion") ? "讨论记录" : "子智能体汇报") : user ? "你" : message.role === "assistant" ? agentName : "系统"}</strong>
+        {message.role === "assistant" && <AuthorMetaBadges meta={authorMeta} />}
         <time>{formatTime(message.created_at)}</time>
         {user && pendingSteer && <span className="steer-pending-badge">等待接入</span>}
         {message.role === "assistant" && (

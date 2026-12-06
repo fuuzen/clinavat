@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { SlidersHorizontal, X } from "lucide-react";
 
-export type ControlModuleId = "permission" | "behavior" | "question";
+export type ControlModuleId = "permission" | "behavior" | "workflow" | "question";
 
 export interface RadialSector {
   id: ControlModuleId;
@@ -17,24 +17,25 @@ export interface RadialSector {
 }
 
 interface Props {
-  sectors: [RadialSector, RadialSector, RadialSector];
+  sectors: [RadialSector, RadialSector, RadialSector, RadialSector];
   onSelect: (id: ControlModuleId) => void;
   onClose: () => void;
 }
 
-const size = 276;
+const size = 296;
 const cx = size / 2;
 const cy = size / 2;
-const innerR = 45;
-const outerR = 122;
-const labelR = 81;
+const innerR = 46;
+const outerR = 132;
+const labelR = 88;
 const popDistance = 4.5;
 
-// Top (12 o'clock), Bottom-Left (8 o'clock), Bottom-Right (4 o'clock).
+// Top (12 o'clock), Right (3 o'clock), Bottom (6 o'clock), Left (9 o'clock).
 const geometry = [
-  { centerDeg: -90, startDeg: -147, endDeg: -33, labelDy: 0 },
-  { centerDeg: 150, startDeg: 93, endDeg: 207, labelDy: -3 },
-  { centerDeg: 30, startDeg: -27, endDeg: 87, labelDy: -3 },
+  { centerDeg: -90, startDeg: -132.5, endDeg: -47.5, labelDy: 0 },
+  { centerDeg: 0, startDeg: -42.5, endDeg: 42.5, labelDy: 0 },
+  { centerDeg: 90, startDeg: 47.5, endDeg: 132.5, labelDy: 0 },
+  { centerDeg: 180, startDeg: 137.5, endDeg: 222.5, labelDy: 0 },
 ] as const;
 
 const ticks = Array.from({ length: 12 }, (_, index) => index * 30);
@@ -98,23 +99,25 @@ export default function RadialWheel({ sectors, onSelect, onClose }: Props) {
     if (event.key === "ArrowUp") {
       event.preventDefault();
       if (!sectors[0].disabled) setActiveIndex(0);
-      return;
-    }
-    if (event.key === "ArrowLeft") {
-      event.preventDefault();
-      if (!sectors[1].disabled) setActiveIndex(1);
       else stepActive(-1);
       return;
     }
     if (event.key === "ArrowRight") {
       event.preventDefault();
-      if (!sectors[2].disabled) setActiveIndex(2);
+      if (!sectors[1].disabled) setActiveIndex(1);
       else stepActive(1);
       return;
     }
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      stepActive(1);
+      if (!sectors[2].disabled) setActiveIndex(2);
+      else stepActive(1);
+      return;
+    }
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      if (!sectors[3].disabled) setActiveIndex(3);
+      else stepActive(-1);
       return;
     }
     if ((event.key === "Enter" || event.key === " ") && activeIndex !== null) {

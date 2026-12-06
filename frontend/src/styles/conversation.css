@@ -106,7 +106,8 @@
 .message-author {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
   margin-bottom: 12px;
   font-size: 13px;
 }
@@ -114,10 +115,50 @@
   font-weight: 500;
   color: var(--text);
 }
+.message-author-meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+.message-meta-model {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+.message-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+.message-meta-effort {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.message-meta-tier {
+  color: var(--text-secondary);
+  background: var(--hover);
+}
+.message-meta-tier.is-fast {
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 15%, transparent);
+}
+.message-meta-mode {
+  color: var(--info);
+  background: color-mix(in srgb, var(--info) 13%, transparent);
+}
 .message-author time {
   font-size: 11px;
   color: var(--muted);
-  margin-left: 4px;
+  margin-left: 2px;
 }
 .message-actions {
   display: flex;

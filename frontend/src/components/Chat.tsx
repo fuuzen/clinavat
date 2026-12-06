@@ -13,7 +13,7 @@ import { getComposerWarning } from "./chat/composer-warning";
 import type { ComposerHandle } from "./chat/ChatComposer";
 import ConversationComposer from "./chat/composer/ConversationComposer";
 import ControlHub from "./chat/composer/ControlHub";
-import WorkflowModePicker from "./chat/composer/WorkflowModePicker";
+import { useModelCatalog } from "./chat/useModelCatalog";
 import RuntimeStrip from "./chat/RuntimeStrip";
 import RuntimeTaskDetail from "./chat/RuntimeTaskDetail";
 import { useSessionRuntime } from "./chat/useSessionRuntime";
@@ -34,21 +34,8 @@ import { useModeLauncher } from "./chat/native/useModeLauncher";
 import { MarkdownLinkProvider, type LocateProjectPathHandler } from "./chat/markdown/MarkdownLinkContext";
 import { isClientHost, isProjectWorkspaceReady } from "./hosts/client-device";
 import type {
-  AccountSelection,
-  Approval,
-  AgentSelection,
-  AgentBehavior,
-  InputMode,
-  Message,
-  Overview,
-  PermissionMode,
-  Project,
-  QuestionPreference,
-  RuntimeTask,
-  Session,
-  SyncProgress,
-  ToolEvent,
-  Turn,
+  AccountSelection, AgentBehavior, AgentSelection, Approval, InputMode, Message, Overview,
+  PermissionMode, Project, QuestionPreference, RuntimeTask, Session, SyncProgress, ToolEvent, Turn,
 } from "../types";
 import { isActive } from "../api";
 import { engineProfiles } from "../engines";
@@ -191,6 +178,8 @@ export default function Chat(props: Props) {
   const slotKey = catalogSlot ? `${catalogSlot.id}:${catalogSlot.credential_revision}:${catalogSlot.updated_at}` : "unselected";
   // A refreshed catalog reloads the model list but keeps the selection being made.
   const accountKey = `${slotKey}:${catalogSlot?.model_catalog_at ?? ""}`;
+  const catalogAvailable = catalogSlot?.status === "IDLE" && catalogSlot.engine === currentEngine;
+  const { models: catalogModels } = useModelCatalog(currentEngine, accountKey, catalogSlot?.id || "", catalogAvailable);
   const selectionAccountKey = accountSelection.slotMode === "auto" ? "auto" : slotKey;
   useEffect(() => {
     stickToBottomRef.current = true;
@@ -314,6 +303,9 @@ export default function Chat(props: Props) {
                     <ConversationTurns
                       messages={props.messages}
                       turns={props.turns}
+                      session={session}
+                      models={catalogModels}
+                      preference={overview.agentDefaults?.[session?.engine ?? currentEngine]}
                       btwExchanges={btw.exchanges}
                       btwReadOnly={maintenance || !!session?.archived_at}
                       onCancelBtw={(id) => void btw.cancel(id)}
@@ -446,22 +438,19 @@ export default function Chat(props: Props) {
             onBehaviorChange={(value) => void changeBehavior(value)}
             questionDefaults={overview.questionDefaults}
             onQuestionsChange={props.onQuestionsChange}
+            workflowSupported={engineProfiles[currentEngine].orchestration && !session?.parent_session_id}
+            workflowDisabled={maintenance || slotSaving || permissionSaving || behaviorSaving || !slotAvailable}
+            workflowDisabledHint={session?.parent_session_id ? "子智能体不可用" : !engineProfiles[currentEngine].orchestration ? "当前 CLI 不支持" : "暂不可用"}
+            armedWorkflow={modeLauncher.armedWorkflow}
+            onSelectWorkflow={modeLauncher.armWorkflow}
           />
-          {engineProfiles[currentEngine].orchestration && !session?.parent_session_id && (
-            <WorkflowModePicker
-              armed={modeLauncher.armedWorkflow}
-              disabled={maintenance || slotSaving || permissionSaving || behaviorSaving || !slotAvailable}
-              planMode={behavior.agentMode === "plan"}
-              onSelect={modeLauncher.armWorkflow}
-            />
-          )}
           <ModelPicker
             openRequest={commands.modelRequest}
             engine={currentEngine}
             projectId={project.id}
             accountKey={accountKey}
             slotId={catalogSlot?.id || ""}
-            accountAvailable={catalogSlot?.status === "IDLE" && catalogSlot.engine === currentEngine}
+            accountAvailable={catalogAvailable}
             disabled={maintenance || active || slotSaving || permissionSaving || behaviorSaving || !slotAvailable}
             value={selection}
             preference={overview.agentDefaults?.[currentEngine]}

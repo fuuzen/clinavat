@@ -80,6 +80,9 @@ export interface Session {
   orchestration_mode?: OrchestrationMode | null;
   /** How far a Super Agent may read the project on its own. */
   super_read_mode?: SuperReadMode;
+  /** Latest prompt context tokens and context window reported by the CLI. */
+  last_context_tokens?: number;
+  last_context_window?: number;
 }
 
 /** What happens to a question nobody answers in time. */
@@ -199,6 +202,11 @@ export interface Turn {
   paused_ms?: number;
   slot_id?: string | null;
   credential_revision?: number | null;
+  model?: string | null;
+  reasoning_effort?: string | null;
+  service_tier?: string | null;
+  agent_mode?: AgentMode | null;
+  orchestration_mode?: OrchestrationMode | null;
   status: "running" | "pausing" | "paused" | "completed" | "interrupted" | "error";
   items: ActivityItem[];
   /** Where the turn ends in the CLI's history; only turns that have one can be branched from. */

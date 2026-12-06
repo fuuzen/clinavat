@@ -222,12 +222,9 @@ export default function ChatComposer(props: Props) {
       </button>
     </>
   ) : activeWorkflowMode ? (
-    <>
-      <span className="btw-send-badge" title={`启动 ${workflowModes[activeWorkflowMode].label}`}>{workflowModes[activeWorkflowMode].shortLabel}</span>
-      <button className="send-button" type="button" disabled={props.sendDisabled} onClick={props.onSend} title={`启动 ${workflowModes[activeWorkflowMode].label}`} aria-label={`启动 ${workflowModes[activeWorkflowMode].label}`}>
-        <span className="send-button-symbol"><ArrowUp size={18} aria-hidden="true" /></span>
-      </button>
-    </>
+    <button className="send-button" type="button" disabled={props.sendDisabled} onClick={props.onSend} title={`启动 ${workflowModes[activeWorkflowMode].label}`} aria-label={`启动 ${workflowModes[activeWorkflowMode].label}`}>
+      <span className="send-button-symbol"><ArrowUp size={18} aria-hidden="true" /></span>
+    </button>
   ) : (
     <>
       <button className="send-mode-button" type="button" onClick={() => props.onSendModeChange(mode.next)}
@@ -365,14 +362,9 @@ export default function ChatComposer(props: Props) {
               </div>
               <div className="composer-toolbar-actions">
                 {props.active ? <>{hasDraft && !props.readOnly && runningSend}{pauseButton}{stopButton}</> : (
-                  <>
-                    {activeWorkflowMode && !props.readOnly && (
-                      <span className="btw-send-badge" title={`发送后将启动 ${workflowModes[activeWorkflowMode].label}`}>{workflowModes[activeWorkflowMode].shortLabel}</span>
-                    )}
-                    <button className="send-button" type="button" disabled={props.sendDisabled} onClick={props.onSend} title={props.readOnly ? "系统维护中，暂不支持发送消息" : activeWorkflowMode ? `启动 ${workflowModes[activeWorkflowMode].label}` : "发送消息"} aria-label={activeWorkflowMode ? `启动 ${workflowModes[activeWorkflowMode].label}` : "发送消息"}>
-                      <span className="send-button-symbol"><ArrowUp size={17} aria-hidden="true" /></span>
-                    </button>
-                  </>
+                  <button className="send-button" type="button" disabled={props.sendDisabled} onClick={props.onSend} title={props.readOnly ? "系统维护中，暂不支持发送消息" : activeWorkflowMode ? `启动 ${workflowModes[activeWorkflowMode].label}` : "发送消息"} aria-label={activeWorkflowMode ? `启动 ${workflowModes[activeWorkflowMode].label}` : "发送消息"}>
+                    <span className="send-button-symbol"><ArrowUp size={17} aria-hidden="true" /></span>
+                  </button>
                 )}
               </div>
             </div>

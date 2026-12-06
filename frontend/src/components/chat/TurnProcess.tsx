@@ -2,9 +2,22 @@ import { memo, useEffect, useId, useMemo, useState } from "react";
 import { ChevronDown, Clock3, CornerDownRight, LoaderCircle, Pause } from "lucide-react";
 import { isActive } from "../../api";
 import type { ActivityItem, ToolEvent, Turn } from "../../types";
+import ContextWindowRing from "./ContextWindowRing";
 import ExecutionGroup from "./ExecutionGroup";
 import { Markdown } from "./MessageView";
 import { displayableSegmentItems, type TurnSegment } from "./native/turnSegments";
+
+export interface TurnContextUsage {
+  tokens: number;
+  window: number;
+}
+
+interface TurnProcessProps {
+  turn: Turn;
+  segment?: TurnSegment;
+  /** Shown only on the conversation's latest rendered turn-process button. */
+  contextUsage?: TurnContextUsage;
+}
 
 function sameItems(a: ActivityItem[], b: ActivityItem[]) {
   if (a === b) return true;
@@ -15,11 +28,10 @@ function sameItems(a: ActivityItem[], b: ActivityItem[]) {
   return true;
 }
 
-function areTurnProcessPropsEqual(
-  previous: { turn: Turn; segment?: TurnSegment },
-  next: { turn: Turn; segment?: TurnSegment },
-) {
+function areTurnProcessPropsEqual(previous: TurnProcessProps, next: TurnProcessProps) {
   if (previous.turn !== next.turn) return false;
+  if (previous.contextUsage?.tokens !== next.contextUsage?.tokens
+    || previous.contextUsage?.window !== next.contextUsage?.window) return false;
   if (previous.segment === next.segment) return true;
   if (!previous.segment || !next.segment) return false;
   return previous.segment.key === next.segment.key
@@ -56,7 +68,7 @@ function activityGroups(items: ActivityItem[]) {
   return groups;
 }
 
-const TurnProcess = memo(function TurnProcess({ turn, segment }: { turn: Turn; segment?: TurnSegment }) {
+const TurnProcess = memo(function TurnProcess({ turn, segment, contextUsage }: TurnProcessProps) {
   const steered = !!segment?.steered;
   const segmented = !!segment && segment.total > 1;
   const live = steered ? false : isActive(turn.status);
@@ -89,8 +101,9 @@ const TurnProcess = memo(function TurnProcess({ turn, segment }: { turn: Turn; s
     ? ""
     : paused ? " · 已暂停" : turn.status === "pausing" ? " · 正在暂停" : turn.status === "interrupted" ? " · 已停止" : turn.status === "error" ? " · 出错" : "";
   const stateClass = steered ? "turn-steered" : paused ? "turn-paused" : running ? "turn-running" : "turn-finished";
+  const showContextRing = !!contextUsage && contextUsage.tokens > 0;
   return (
-    <section className={`turn-process ${stateClass}`}>
+    <section className={`turn-process ${stateClass}${showContextRing ? " turn-process-latest" : ""}`}>
       <button
         type="button"
         className="activity-toggle turn-toggle"
@@ -101,7 +114,8 @@ const TurnProcess = memo(function TurnProcess({ turn, segment }: { turn: Turn; s
         {steered ? <CornerDownRight size={13} /> : paused ? <Pause size={13} /> : running ? <LoaderCircle size={13} className="spin" /> : <Clock3 size={13} />}
         <span>{live ? "Working for" : "Worked for"} {durationLabel(Number.isFinite(elapsed) ? elapsed : 0)}{status}</span>
         {steered && <span className="turn-steered-badge">已引导</span>}
-        <ChevronDown size={13} className={open ? "rotate" : ""} />
+        <ChevronDown size={13} className={`turn-toggle-chevron${open ? " rotate" : ""}`} />
+        {showContextRing && <ContextWindowRing tokens={contextUsage.tokens} window={contextUsage.window} />}
       </button>
       {open && (
         <div className="turn-details" id={detailsId}>
@@ -109,8 +123,7 @@ const TurnProcess = memo(function TurnProcess({ turn, segment }: { turn: Turn; s
             <ExecutionGroup key={group[0].id} tools={group} paused={paused} sealed={steered} />
           ) : (
             <div key={group.id} className={`activity-text activity-${group.kind}`}>
-              {group.kind === "reasoning" && <span className="reasoning-label">思考摘要</span>}
-              {group.kind === "notice" && <span className="reasoning-label">API 重试</span>}
+              {group.kind === "notice" && <span className="notice-label">API 重试</span>}
               {group.text && <Markdown text={group.text} streaming={live && !group.final} />}
             </div>
           ))}

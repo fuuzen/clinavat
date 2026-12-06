@@ -7,6 +7,8 @@ import { PermissionMenuBody, selectedPermissionOption } from "../PermissionPicke
 import { BehaviorMenuBody, behaviorSummary, type OrchestrationLock } from "../native/BehaviorPicker";
 import { QuestionPolicyMenuBody, questionPreferenceOf } from "../native/QuestionPolicyPicker";
 import { durationLabel, policySummary, resolvePolicy } from "../native/questionPolicy";
+import { WorkflowMenuBody, workflowModeIcon } from "./WorkflowModePicker";
+import { workflowModes, type ArmedWorkflow, type WorkflowMode } from "./workflowModes";
 import RadialWheel, { type ControlModuleId, type RadialSector } from "./RadialWheel";
 import "../../../styles/control-wheel.css";
 
@@ -38,12 +40,18 @@ interface Props {
   onBehaviorChange: (value: AgentBehavior) => void;
   questionDefaults: QuestionPolicy;
   onQuestionsChange: (sessionId: string, value: QuestionPreference) => Promise<void>;
+  workflowSupported: boolean;
+  workflowDisabled: boolean;
+  workflowDisabledHint?: string;
+  armedWorkflow: ArmedWorkflow | null;
+  onSelectWorkflow: (mode: WorkflowMode | null) => void;
 }
 
 const panelWidths: Record<HubView, number> = {
-  wheel: 276,
+  wheel: 296,
   permission: 244,
   behavior: 244,
+  workflow: 292,
   question: 320,
 };
 
@@ -67,11 +75,14 @@ export default function ControlHub(props: Props) {
   const behaviorInfo = behaviorSummary(props.engine, props.behavior);
   const BehaviorIcon = behaviorInfo.icon;
   const effectiveQuestion = resolvePolicy(questionPreferenceOf(props.session), props.questionDefaults);
+  const armedMeta = props.armedWorkflow ? workflowModes[props.armedWorkflow.mode] : null;
+  const WorkflowIcon = workflowModeIcon(props.armedWorkflow?.mode);
 
   const permissionLocked = props.permissionDisabled || props.permissionSaving;
   const behaviorLocked = props.behaviorDisabled || props.behaviorSaving;
+  const workflowLocked = !props.workflowSupported || props.workflowDisabled;
   const questionLocked = !props.session || questionSaving;
-  const allDisabled = permissionLocked && behaviorLocked && questionLocked;
+  const allDisabled = permissionLocked && behaviorLocked && workflowLocked && questionLocked;
   const anySaving = props.permissionSaving || props.behaviorSaving || questionSaving;
 
   const dismiss = useCallback((restoreFocus: boolean) => {
@@ -195,7 +206,7 @@ export default function ControlHub(props: Props) {
     items[index]?.focus({ preventScroll: true });
   }
 
-  const sectors: [RadialSector, RadialSector, RadialSector] = [
+  const sectors: [RadialSector, RadialSector, RadialSector, RadialSector] = [
     {
       id: "permission",
       title: "授权模式",
@@ -215,6 +226,16 @@ export default function ControlHub(props: Props) {
       disabled: behaviorLocked,
       className: behaviorInfo.highlighted ? "radial-sector-accented" : undefined,
       accent: "var(--accent)",
+    },
+    {
+      id: "workflow",
+      title: "专项工作流",
+      value: armedMeta ? armedMeta.shortLabel : "单次触发",
+      hint: props.workflowDisabledHint ?? "暂不可用",
+      icon: <WorkflowIcon size={17} />,
+      disabled: workflowLocked,
+      className: armedMeta ? "radial-sector-accented" : undefined,
+      accent: armedMeta ? "var(--accent)" : "var(--warning)",
     },
     {
       id: "question",
@@ -243,6 +264,7 @@ export default function ControlHub(props: Props) {
     `对话控制盘`,
     `授权：${permissionSelected.label}`,
     `模式：${behaviorInfo.title}`,
+    ...(armedMeta ? [`工作流：${armedMeta.label}`] : []),
     `提问：${props.session ? policySummary(effectiveQuestion) : `默认（${policySummary(props.questionDefaults)}）`}`,
   ].join(" · ");
 
@@ -251,8 +273,8 @@ export default function ControlHub(props: Props) {
       <button
         ref={triggerRef}
         type="button"
-        className={`settings-trigger control-hub-trigger permission-${permissionSelected.value}${behaviorInfo.highlighted ? " control-hub-accented" : ""}`}
-        aria-label="对话控制盘（授权模式、工作模式、提问等待方式）"
+        className={`settings-trigger control-hub-trigger permission-${permissionSelected.value}${behaviorInfo.highlighted || armedMeta ? " control-hub-accented" : ""}`}
+        aria-label="对话控制盘（授权模式、工作模式、专项工作流、提问等待方式）"
         aria-haspopup="menu"
         aria-expanded={open && !allDisabled}
         aria-controls={open && !allDisabled ? popoverId : undefined}
@@ -281,7 +303,7 @@ export default function ControlHub(props: Props) {
           id={popoverId}
           className={view === "wheel" ? "control-wheel-popover" : "settings-menu control-panel-popover"}
           role={view === "question" ? "dialog" : "menu"}
-          aria-label={view === "wheel" ? "对话控制转盘" : view === "permission" ? "授权模式" : view === "behavior" ? "工作模式与角色" : "提问的等待方式"}
+          aria-label={view === "wheel" ? "对话控制转盘" : view === "permission" ? "授权模式" : view === "behavior" ? "工作模式与角色" : view === "workflow" ? "专项工作流" : "提问的等待方式"}
           data-settings-path={popoverId}
           tabIndex={-1}
           onKeyDown={panelKeyDown}
@@ -321,6 +343,15 @@ export default function ControlHub(props: Props) {
               roster={props.roster}
               onRollover={props.onRollover}
               onChange={props.onBehaviorChange}
+              close={close}
+              headingPrefix={backButton}
+            />
+          )}
+          {view === "workflow" && (
+            <WorkflowMenuBody
+              armed={props.armedWorkflow}
+              planMode={props.behavior.agentMode === "plan"}
+              onSelect={props.onSelectWorkflow}
               close={close}
               headingPrefix={backButton}
             />

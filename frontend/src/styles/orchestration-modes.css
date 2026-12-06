@@ -307,10 +307,15 @@
 }
 .workflow-checkbox {
   display: inline-flex;
+  flex-direction: row;
   align-items: center;
-  gap: 5px;
-  font-size: 11.5px;
+  gap: 7px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 400;
   color: var(--text);
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
 }
 .workflow-option-tag {
@@ -323,23 +328,80 @@
 .workflow-armed-close {
   color: var(--text-secondary);
 }
-.workflow-trigger-active {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
-  background: var(--accent-dim);
+.workflow-menu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
-.workflow-menu-item-label {
+.workflow-menu-item {
+  align-items: flex-start;
+  padding: 8px 9px;
+  gap: 10px;
+}
+.workflow-option-symbol {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  margin-top: 1px;
+  border-radius: 7px;
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--hover) 85%, transparent);
+  transition: background 0.14s, color 0.14s;
+}
+.workflow-menu-item:hover:not(:disabled) .workflow-option-symbol,
+.workflow-menu-item.is-selected .workflow-option-symbol {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.workflow-option-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
+  line-height: 1.35;
+}
+.workflow-option-title {
+  font-size: 13px;
+  font-weight: 500;
 }
 .workflow-menu-slash {
   font-size: 10.5px;
+  line-height: 1.35;
+  padding: 1px 5px;
+  border-radius: 4px;
   color: var(--muted);
-  margin-left: 2px;
+  background: color-mix(in srgb, var(--hover) 75%, transparent);
+}
+.workflow-menu-item.is-selected .workflow-menu-slash {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.workflow-option-desc {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.workflow-menu-item > .settings-item-check {
+  flex-shrink: 0;
+  margin-top: 4px;
+}
+.workflow-menu-disarm {
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}
+.workflow-menu-disarm:hover:not(:disabled) {
+  color: var(--text);
 }
 .workflow-menu-notice {
-  font-size: 11px;
+  font-size: 11.5px;
+  line-height: 1.5;
   color: var(--warning);
-  padding: 4px 10px 6px;
+  padding: 6px 9px;
+  margin: 0 2px 6px;
+  border-radius: 7px;
+  background: var(--warning-bg);
+  border: 1px solid var(--warning-line);
 }

@@ -4,6 +4,9 @@
   content-visibility: auto;
   contain-intrinsic-size: auto 44px;
 }
+.turn-process.turn-process-latest {
+  content-visibility: visible;
+}
 .activity-toggle {
   display: flex;
   align-items: center;
@@ -28,9 +31,126 @@
 .activity-toggle > span {
   overflow-wrap: anywhere;
 }
-.activity-toggle > svg:last-child {
+.activity-toggle > svg:last-child,
+.activity-toggle > .turn-toggle-chevron {
   color: var(--muted);
   transition: transform 0.2s;
+}
+.context-window-ring {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  margin-left: 6px;
+  padding: 2px 7px 2px 5px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  background: color-mix(in srgb, var(--surface) 75%, transparent);
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+.context-window-ring:hover {
+  border-color: var(--line-strong);
+  background: var(--surface);
+  color: var(--text);
+}
+.context-window-ring-svg {
+  display: block;
+  flex-shrink: 0;
+  fill: none;
+  stroke-width: 2.15;
+}
+.context-window-ring-track {
+  stroke: color-mix(in srgb, var(--line-strong) 75%, transparent);
+}
+.context-window-ring-track.is-unknown {
+  stroke: var(--muted);
+  stroke-dasharray: 2.5 2.5;
+  opacity: 0.7;
+}
+.context-window-ring-arc {
+  stroke: var(--accent);
+  stroke-linecap: round;
+  transition: stroke-dasharray 0.28s ease, stroke 0.2s ease;
+}
+.context-ring-warning {
+  color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 34%, var(--line));
+}
+.context-ring-warning .context-window-ring-arc {
+  stroke: var(--warning);
+}
+.context-ring-critical {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--line));
+}
+.context-ring-critical .context-window-ring-arc {
+  stroke: var(--danger);
+}
+.context-window-ring-text {
+  white-space: nowrap;
+}
+.context-window-tooltip {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%) translateY(3px);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 158px;
+  max-width: min(240px, calc(100vw - 32px));
+  padding: 7px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: 0 8px 24px var(--shadow);
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.14s ease, transform 0.14s ease, visibility 0.14s ease;
+}
+.context-window-ring:hover .context-window-tooltip,
+.activity-toggle:focus-visible .context-window-tooltip {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(-50%) translateY(0);
+}
+.context-window-tooltip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--muted);
+}
+.context-window-tooltip-head strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.context-ring-warning .context-window-tooltip-head strong {
+  color: var(--warning);
+}
+.context-ring-critical .context-window-tooltip-head strong {
+  color: var(--danger);
+}
+.context-window-tooltip-detail {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+.context-window-tooltip-hint {
+  margin-top: 2px;
+  color: var(--warning);
+  font-size: 10.5px;
 }
 .turn-toggle {
   color: var(--muted);
@@ -76,9 +196,9 @@
 .activity-notice .markdown {
   color: var(--warning);
 }
-.reasoning-label {
+.notice-label {
   display: block;
-  color: var(--muted);
+  color: var(--warning);
   font-size: 11px;
   margin-bottom: 6px;
 }
