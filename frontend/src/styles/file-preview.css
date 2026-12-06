@@ -521,8 +521,11 @@
   background: var(--surface);
 }
 .markdown.preview-document input[type="checkbox"] {
-  margin: 0 6px 0 -2px;
-  accent-color: var(--accent);
+  width: 15px;
+  height: 15px;
+  min-width: 15px;
+  min-height: 15px;
+  margin: 0 6px 2px -2px;
 }
 .markdown .code-block {
   margin: 14px 0;

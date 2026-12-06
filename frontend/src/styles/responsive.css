@@ -379,7 +379,7 @@
     padding: 20px 20px 0;
     gap: 17px;
   }
-  .modal input,
+  .modal input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
   .modal textarea,
   .modal select {
     font-size: 14px;

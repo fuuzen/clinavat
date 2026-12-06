@@ -7,7 +7,6 @@
 .gateway-summary-identity p { margin: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .gateway-summary-actions { display: flex; align-items: center; gap: 14px; }
 .gateway-force { display: flex; flex-direction: row; align-items: center; gap: 7px; margin: 0; color: var(--text-secondary); font-size: 12px; cursor: pointer; }
-.gateway-force input { width: auto; }
 .gateway-health { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
 .gateway-summary > .gateway-field-error { grid-column: 1 / -1; }
 .gateway-progress { display: flex; align-items: center; gap: 8px; color: var(--accent); font-size: 12px; }

@@ -201,6 +201,7 @@
 }
 .client-mode-option {
   display: flex;
+  flex-direction: row;
   align-items: flex-start;
   gap: 10px;
   padding: 11px 12px;
@@ -218,13 +219,7 @@
   background: color-mix(in srgb, var(--accent) 8%, var(--bg));
 }
 .client-mode-option input {
-  width: 14px;
-  height: 14px;
-  min-height: 14px;
-  margin: 3px 0 0;
-  padding: 0;
-  flex-shrink: 0;
-  accent-color: var(--accent);
+  margin: 2px 0 0;
 }
 .client-mode-copy {
   display: flex;

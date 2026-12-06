@@ -11,7 +11,7 @@
 .admin-site-section h3 { margin: 0; font-size: 15px; }
 .admin-site-description { margin: 0 0 21px; color: var(--muted); font-size: 12px; line-height: 1.8; }
 .admin-site-section label { gap: 8px; font-size: 12px; margin-top: 17px; }
-.admin-site-section input:not([type="file"]),
+.admin-site-section input:not([type="file"]):not([type="checkbox"]):not([type="radio"]),
 .admin-site-section textarea,
 .admin-site-section select { width: 100%; background: var(--bg); font-size: 12px; padding: 10px 12px; border-color: var(--line); line-height: 1.6; }
 .admin-site-section textarea { min-height: 68px; }
@@ -103,8 +103,7 @@
 .admin-site-fieldset:disabled { opacity: 0.7; }
 .admin-site-loading { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
 .admin-site-section .admin-site-toggles { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 18px; }
-.admin-site-toggles label { flex-direction: row; align-items: center; gap: 8px; margin: 0; font-size: 11px; }
-.admin-site-section .admin-site-toggles input { width: 15px; height: 15px; padding: 0; accent-color: var(--accent); }
+.admin-site-toggles label { flex-direction: row; align-items: center; gap: 8px; margin: 0; font-size: 11px; cursor: pointer; }
 .admin-site-section textarea.admin-site-code { font-family: var(--mono); font-size: 11px; line-height: 1.8; tab-size: 2; }
 .admin-site-text-group { border-top: 1px solid var(--line); }
 .admin-site-text-group summary { display: flex; align-items: center; gap: 12px; padding: 15px 0; cursor: pointer; font-size: 12px; color: var(--text-secondary); }
