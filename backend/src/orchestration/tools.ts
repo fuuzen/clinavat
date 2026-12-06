@@ -210,6 +210,47 @@ export const toolInputs = {
   stop_monitor: z.object({
     monitor: z.string().trim().min(1).max(64).describe('The monitor name or ID returned by start_monitor / list_agents.'),
   }),
+  swarm_manage: z.object({
+    action: z.enum(['init', 'add', 'update_overview', 'status', 'kill', 'finish'])
+      .describe('"init" creates/updates the swarm; "add" adds one worker or a sharded group via tasks[]; "update_overview" updates the top progress/threads summary; "status" inspects members & latest posts; "kill" stops & marks a worker killed; "finish" closes the swarm.'),
+    title: z.string().trim().min(1).max(80).optional().describe('Short swarm title (for init).'),
+    goal: z.string().trim().min(1).max(8000).optional().describe('Swarm goal (for init).'),
+    name: z.string().trim().min(1).max(24).optional().describe('Member name (lowercase a-z/0-9/-/_; base name when tasks[] is set; target name for kill).'),
+    brief: z.string().trim().min(1).max(20_000).optional().describe('Member assignment brief (for add): what it owns and what done looks like.'),
+    tasks: z.array(z.string().trim().min(1).max(4000)).min(1).max(4).optional().describe('Optional sharded task slices for add, spawning <name>-1..k in parallel.'),
+    role: z.string().trim().min(1).max(32).optional().describe('Optional role label such as "worker", "verifier", or "explorer".'),
+    profile: z.string().trim().min(1).max(24).optional().describe('Roster profile such as "coder", "verifier", or "explorer".'),
+    engine: z.enum(agentEngines).optional(),
+    model: z.string().trim().min(1).max(200).optional(),
+    effort: z.string().trim().min(1).max(32).optional(),
+    serviceTier,
+    slot: z.string().trim().min(1).max(64).optional(),
+    access: z.enum(['read', 'write']).optional(),
+    isolation: z.enum(['worktree', 'shared']).optional(),
+    directory: z.string().trim().max(1024).optional(),
+    overview: z.object({
+      done: z.number().int().min(0).optional(),
+      total: z.number().int().min(0).optional(),
+      blocked: z.number().int().min(0).optional(),
+      threads: z.array(z.object({
+        id: z.string().trim().min(1).max(32).optional(),
+        title: z.string().trim().min(1).max(120),
+        owner: z.string().trim().max(32).nullable().optional(),
+        status: z.enum(['working', 'review', 'waiting', 'blocked', 'done', 'failed']),
+        summary: z.string().trim().max(200).nullable().optional(),
+      })).max(6).optional(),
+    }).optional().describe('For update_overview: goal progress counters and up to 6 workstream threads.'),
+    summary: z.string().trim().min(1).max(4000).optional().describe('Closing summary (for finish).'),
+  }),
+  swarm_post: z.object({
+    content: z.string().trim().min(1).max(12_000)
+      .describe('Public message on the shared Swarm board. Use @member_name to wake a worker or @coordinator to wake the coordinator (no unquoted placeholder tags like @name or @mention).'),
+  }),
+  swarm_read: z.object({
+    sinceSeq: z.number().int().min(0).optional().describe('Read posts with seq greater than sinceSeq; omit to read since your last read cursor.'),
+    member: z.string().trim().min(1).max(32).optional().describe('Optional filter: only posts authored by or mentioning this member.'),
+    limit: z.number().int().min(1).max(100).default(30).describe('Maximum posts to return (default 30).'),
+  }),
 };
 
 export type ToolName = keyof typeof toolInputs;
@@ -232,6 +273,9 @@ const descriptions: Record<ToolName, string> = {
   memory: 'Reads or updates persistent project-level memory notes (architecture, conventions, key decisions, user preferences) that survive context compaction and session rollover.',
   start_monitor: 'Starts a Hub-hosted background monitor using a dedicated read-only monitor child (default profile "monitor") and optional zero-token shell probe. Healthy checks stay silent without waking you; alerts and completion arrive as <clinavat_monitor_report>. Use this instead of native schedule loops or spawning fresh children per poll.',
   stop_monitor: 'Stops an active background monitor and retires its monitor child once idle.',
+  swarm_manage: 'Coordinator-only tool for managing a Clinavat /swarm session: initialize, spawn named or sharded workers (isolated worktrees by default), update the live Overview threads, inspect status, kill a worker, or finish the swarm.',
+  swarm_post: 'Posts a public message to the shared Swarm message board. Tag real teammates with @name (or @coordinator) to wake them from zero-token waiting state; unquoted placeholders like @name or @mention are rejected.',
+  swarm_read: 'Reads incremental or filtered posts from the shared Swarm message board and advances your read cursor.',
 };
 
 const toolSchema = (schema: z.ZodType) => {
@@ -253,5 +297,12 @@ export const peerTools: HubTool[] = [{
     + `Limited to ${orchestrationConstants.peerQuestionsPerRound} questions per round.`,
   inputSchema: toolSchema(peerQuestion),
 }];
+
+/** Tools exposed to child agents participating in a `/swarm` board so they can coordinate directly via `@mentions`. */
+export const swarmMemberTools: HubTool[] = (['swarm_post', 'swarm_read'] as const).map(name => ({
+  name,
+  description: descriptions[name],
+  inputSchema: toolSchema(toolInputs[name]),
+}));
 
 export const isToolName = (name: string): name is ToolName => Object.hasOwn(toolInputs, name);

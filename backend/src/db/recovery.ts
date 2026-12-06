@@ -28,6 +28,16 @@ export function runStartupRecovery(store: Store): void {
     WHERE status='running'`, interruptedAt);
   store.run(`UPDATE discussions SET status='stopped',finished_at=?,detail='服务重新启动，讨论被中断' WHERE status='running'`, interruptedAt);
   store.run(`UPDATE review_loops SET status='stopped',phase='finished',finished_at=?,detail='服务重新启动，审查闭环被中断' WHERE status='running'`, interruptedAt);
+  store.run(`UPDATE boost_runs SET status='stopped',phase='finished',finished_at=?,updated_at=?,detail='服务重新启动，深度攻关被中断' WHERE status='running'`, interruptedAt, interruptedAt);
+  store.run(`UPDATE swarms SET status='stopped',finished_at=?,updated_at=? WHERE status='running'`, interruptedAt, interruptedAt);
+  store.run(`UPDATE swarm_members SET state='stopped',updated_at=? WHERE state='working'`, interruptedAt);
+  // Teamwork runs survive Hub restarts: in-flight phases pause cleanly so the user can resume from the exact milestone.
+  store.run(
+    `UPDATE teamwork_runs SET status='paused',updated_at=?,detail='服务重新启动，团队任务已安全暂停；点击「断点继续」可从当前阶段恢复'
+     WHERE status IN ('planning','executing','auditing') OR (status='interviewing' AND interview_questions IS NULL)`,
+    interruptedAt,
+  );
+  store.run(`UPDATE teamwork_milestones SET status='pending',updated_at=? WHERE status IN ('executing','auditing')`, interruptedAt);
   const stoppedMonitors = store.all<{ master_session_id: string; name: string }>(
     "SELECT master_session_id,name FROM agent_monitors WHERE status='running'",
   );

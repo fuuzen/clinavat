@@ -17,13 +17,16 @@ import { orchestrationConstants } from './limits.js';
 import { ProjectMemory } from './memory.js';
 import { ReportDelivery, reportSource } from './reports.js';
 import { Discussions, type DiscussionInput } from './discussions/service.js';
+import { BoostService } from './boost/service.js';
+import { SwarmService } from './swarm/service.js';
+import { TeamworkService } from './teamwork/service.js';
 import { MonitorService } from './monitors/service.js';
 import { AgentRoster } from './profiles/roster.js';
 import { refreshSlotUsage } from './slot-usage.js';
 import { planNote, ReviewLoops } from './review/loops.js';
 import type { RuntimeView } from '../agent/manager.js';
 import { AgentTasks } from './tasks.js';
-import { hubTools, isToolName, peerTools, toolInputs, type ToolName } from './tools.js';
+import { hubTools, isToolName, peerTools, swarmMemberTools, toolInputs, type ToolName } from './tools.js';
 
 const json = (value: unknown): HubToolResult => {
   const compact = JSON.stringify(value);
@@ -38,6 +41,9 @@ export class Orchestrator implements OrchestrationHost {
   private readonly reports: ReportDelivery;
   private readonly discussions: Discussions;
   private readonly loops: ReviewLoops;
+  readonly boost: BoostService;
+  readonly swarm: SwarmService;
+  readonly teamwork: TeamworkService;
   readonly monitors: MonitorService;
   readonly board: WorkBoard;
   readonly memory: ProjectMemory;
@@ -56,6 +62,9 @@ export class Orchestrator implements OrchestrationHost {
     this.roster = new AgentRoster(context.store);
     this.discussions = new Discussions(context, this.tasks, this.reports, this, this.roster);
     this.loops = new ReviewLoops(context, this.tasks, this.reports, this.board, this.roster, this);
+    this.boost = new BoostService(context, this.tasks, this.reports, this.roster, this);
+    this.swarm = new SwarmService(context, this.tasks, this.roster, this);
+    this.teamwork = new TeamworkService(context, this.tasks, this.reports, this.roster, this);
     this.monitors = new MonitorService(context, this.tasks, this.reports, this.board, this.roster, this);
     this.reports.loopTurnEnded = (child, status, report, turnId) => this.loops.turnEnded(child, status, report, turnId);
   }
@@ -65,12 +74,19 @@ export class Orchestrator implements OrchestrationHost {
   stopDiscussion(user: User, id: string) { return this.discussions.stop(user, id); }
   stopMonitor(user: User, masterId: string, monitorRef: string) { return this.monitors.stop(user, masterId, monitorRef); }
   checkMonitorNow(user: User, masterId: string, monitorRef: string) { return this.monitors.checkNow(user, masterId, monitorRef); }
-  close(): void { this.monitors.close(); }
+  close(): void { this.monitors.close(); this.swarm.close(); }
 
-  directs(tool: string): boolean { return ['start_agent', 'message_agent', 'merge_agent', 'discard_agent', 'start_discussion', 'start_monitor'].includes(tool); }
+  directs(tool: string): boolean {
+    return ['start_agent', 'message_agent', 'merge_agent', 'discard_agent', 'start_discussion', 'start_monitor', 'swarm_manage'].includes(tool);
+  }
 
   toolsFor(agent: AgentContext) {
-    if (!orchestrates(agent)) return agent.session.review_peer ? peerTools : [];
+    if (!orchestrates(agent)) {
+      return [
+        ...(agent.session.review_peer ? peerTools : []),
+        ...(agent.session.swarm_id ? swarmMemberTools : []),
+      ];
+    }
     return canInspectProject(agent.session) ? hubTools : hubTools.filter(tool => tool.name !== 'inspect');
   }
 
@@ -91,6 +107,7 @@ export class Orchestrator implements OrchestrationHost {
 
   observe(event: AgentEvent): void {
     this.reports.observe(event);
+    this.swarm.observe(event);
     if (event.type === 'runtime') {
       const runtime = event.payload as RuntimeView | undefined;
       if (runtime && !runtime.turnActive && !runtime.switching && !runtime.queue.length && !runtime.tasks.length) {
@@ -108,12 +125,18 @@ export class Orchestrator implements OrchestrationHost {
     this.clearInspectCache(id);
     this.reports.sessionDeleted(id, masterId);
     this.loops.sessionDeleted(id);
+    this.boost.sessionDeleted(id);
+    this.swarm.sessionDeleted(id);
+    this.teamwork.sessionDeleted(id);
     this.monitors.sessionDeleted(id);
   }
 
   async call(agent: AgentContext, tool: string, args: unknown, signal: AbortSignal): Promise<HubToolResult> {
     if (tool === 'ask_peer') {
       return this.loops.askPeer(agent, args, signal).catch((error: unknown) => ({ text: error instanceof Error ? error.message : String(error), isError: true }));
+    }
+    if ((tool === 'swarm_post' || tool === 'swarm_read') && agent.session.parent_session_id && agent.session.swarm_id) {
+      return this.swarm.memberCall(agent, tool, args);
     }
     if (!isToolName(tool)) return { text: `未知的编排工具：${tool}`, isError: true };
     const user = this.context.store.get<User>('SELECT * FROM users WHERE id=?', agent.user.id);
@@ -141,6 +164,9 @@ export class Orchestrator implements OrchestrationHost {
     return {
       context: this.context, tasks: this.tasks, board: this.board, memory: this.memory,
       reports: this.reports, discussions: this.discussions, roster: this.roster, loops: this.loops, monitors: this.monitors,
+      boost: this.boost,
+      swarm: this.swarm,
+      teamwork: this.teamwork,
     };
   }
 
@@ -335,6 +361,18 @@ export class Orchestrator implements OrchestrationHost {
         const stopped = await this.monitors.stop(user, master.id, monitor);
         return json({ monitorId: stopped.id, name: stopped.name, status: stopped.status });
       }
+      case 'swarm_manage': {
+        const input = toolInputs.swarm_manage.parse(args);
+        return json(await this.swarm.manage(user, master, input, planning));
+      }
+      case 'swarm_post': {
+        const input = toolInputs.swarm_post.parse(args);
+        return json(await this.swarm.postFromCoordinator(user, master, input));
+      }
+      case 'swarm_read': {
+        const input = toolInputs.swarm_read.parse(args ?? {});
+        return json(await this.swarm.readForCoordinator(master, input));
+      }
     }
   }
 
@@ -479,6 +517,9 @@ export class Orchestrator implements OrchestrationHost {
   async stopAll(userId: string, masterId: string): Promise<void> {
     const failures: string[] = [];
     const user = this.context.store.get<User>('SELECT * FROM users WHERE id=?', userId)!;
+    await this.boost.stopAllForMaster(user, masterId);
+    await this.swarm.stopAllForMaster(user, masterId);
+    await this.teamwork.stopAllForMaster(user, masterId);
     await this.monitors.stopAllForMaster(user, masterId);
     await stopSession(this.context, userId, masterId).catch((error: unknown) => failures.push(error instanceof Error ? error.message : String(error)));
     for (const child of this.tasks.children(masterId)) {

@@ -111,6 +111,8 @@ export interface Session {
   agent_instructions: string | null;
   /** 1 for a child that has worked in a Hub-run review loop and may ask its peer through ask_peer. */
   review_peer?: 0 | 1;
+  /** Set on a member of a Clinavat /swarm session so it receives swarm_post / swarm_read tools. */
+  swarm_id?: string | null;
 }
 export interface AgentProfile {
   id: string; user_id: string; name: string; engine: AgentEngine | null; slot_id: string | null; model: string | null;

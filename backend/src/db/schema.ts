@@ -242,6 +242,100 @@ export function initializeSchema(db: DatabaseSync): void {
       created_at TEXT NOT NULL DEFAULT (datetime('now')), finished_at TEXT
     );
     CREATE INDEX IF NOT EXISTS discussions_host ON discussions(host_session_id,created_at);
+    CREATE TABLE IF NOT EXISTS boost_runs (
+      id TEXT PRIMARY KEY,
+      master_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      problem TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'running' CHECK(status IN ('running','completed','escalated','stopped','error')),
+      phase TEXT NOT NULL DEFAULT 'investigating' CHECK(phase IN ('investigating','implementing','challenging','finished')),
+      round INTEGER NOT NULL DEFAULT 1,
+      max_rounds INTEGER NOT NULL DEFAULT 2,
+      explorer_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+      coder_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+      verifier_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+      challenger_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+      summary TEXT,
+      detail TEXT,
+      events TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      finished_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS boost_runs_master ON boost_runs(master_session_id,created_at);
+    CREATE TABLE IF NOT EXISTS swarms (
+      id TEXT PRIMARY KEY,
+      master_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      goal TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'running' CHECK(status IN ('running','completed','stopped')),
+      overview_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      finished_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS swarms_master ON swarms(master_session_id,created_at);
+    CREATE TABLE IF NOT EXISTS swarm_members (
+      swarm_id TEXT NOT NULL REFERENCES swarms(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      role TEXT NOT NULL DEFAULT 'worker',
+      state TEXT NOT NULL DEFAULT 'waiting' CHECK(state IN ('working','waiting','stopped','killed')),
+      added_by TEXT NOT NULL DEFAULT 'coordinator',
+      brief TEXT NOT NULL,
+      last_read_seq INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY(swarm_id,name)
+    );
+    CREATE INDEX IF NOT EXISTS swarm_members_session ON swarm_members(session_id);
+    CREATE TABLE IF NOT EXISTS swarm_posts (
+      id TEXT PRIMARY KEY,
+      swarm_id TEXT NOT NULL REFERENCES swarms(id) ON DELETE CASCADE,
+      seq INTEGER NOT NULL,
+      author TEXT NOT NULL,
+      mentions TEXT NOT NULL DEFAULT '[]',
+      content TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(swarm_id,seq)
+    );
+    CREATE INDEX IF NOT EXISTS swarm_posts_swarm ON swarm_posts(swarm_id,seq);
+    CREATE TABLE IF NOT EXISTS teamwork_runs (
+      id TEXT PRIMARY KEY,
+      master_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      objective TEXT NOT NULL,
+      skip_interview INTEGER NOT NULL DEFAULT 0 CHECK(skip_interview IN (0,1)),
+      status TEXT NOT NULL DEFAULT 'interviewing'
+        CHECK(status IN ('interviewing','planning','awaiting_approval','executing','auditing','paused','completed','stopped','error')),
+      interview_questions TEXT,
+      interview_answers TEXT,
+      spec_markdown TEXT,
+      current_milestone_seq INTEGER,
+      summary TEXT,
+      detail TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      finished_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS teamwork_runs_master ON teamwork_runs(master_session_id,created_at);
+    CREATE TABLE IF NOT EXISTS teamwork_milestones (
+      id TEXT PRIMARY KEY,
+      run_id TEXT NOT NULL REFERENCES teamwork_runs(id) ON DELETE CASCADE,
+      seq INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      scope TEXT NOT NULL,
+      acceptance TEXT NOT NULL,
+      checks TEXT,
+      status TEXT NOT NULL DEFAULT 'pending'
+        CHECK(status IN ('pending','executing','auditing','passed','failed','skipped')),
+      coder_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+      audit_round INTEGER NOT NULL DEFAULT 0,
+      max_audit_rounds INTEGER NOT NULL DEFAULT 2,
+      audit_report TEXT,
+      summary TEXT,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(run_id,seq)
+    );
+    CREATE INDEX IF NOT EXISTS teamwork_milestones_run ON teamwork_milestones(run_id,seq);
     CREATE TABLE IF NOT EXISTS discussion_statements (
       discussion_id TEXT NOT NULL REFERENCES discussions(id) ON DELETE CASCADE,
       session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, round INTEGER NOT NULL,

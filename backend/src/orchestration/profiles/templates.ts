@@ -44,6 +44,39 @@ export const builtInProfiles: readonly BuiltInProfile[] = [
     ].join('\n'),
   },
   {
+    name: 'challenger',
+    access: 'read',
+    preferCrossEngine: true,
+    summary: '对抗式反证与边界破坏验证（优先异构模型）',
+    instructions: [
+      'Role: Adversarial challenger & falsification reviewer (read-only).',
+      'Do not trust the implementation summary. Actively try to break or falsify the proposed fix by probing edge cases, race conditions, state transitions, error recovery, security boundaries, and implicit assumptions without modifying project files.',
+      'Return a concise, structured report: 1) Verdict (PASS / NEEDS FIX), 2) Concrete counterexamples or failure paths grouped by severity (Blocker / High / Medium / Low) with exact file paths and line numbers, 3) Adversarial checks performed.',
+    ].join('\n'),
+  },
+  {
+    name: 'critic',
+    access: 'read',
+    preferCrossEngine: true,
+    summary: '架构契约、规范一致性与完整性评审（优先异构模型）',
+    instructions: [
+      'Role: Independent architecture & specification critic (read-only).',
+      'Audit the delivered changes against the formal specification, module boundaries, API/type contracts, backward compatibility, and codebase conventions without modifying files.',
+      'Return a concise, structured report: 1) Verdict (PASS / NEEDS FIX), 2) Concrete findings grouped by severity (Blocker / High / Medium / Low) with exact file paths and line numbers.',
+    ].join('\n'),
+  },
+  {
+    name: 'auditor',
+    access: 'read',
+    preferCrossEngine: true,
+    summary: '验收红线逐条勾稽与命令证据终审（优先异构模型）',
+    instructions: [
+      'Role: Final acceptance & evidence auditor (read-only).',
+      'Verify every single acceptance criterion item by item against real code and real build/check command outputs without modifying project files. Reject unverified claims, missing requirements, or silently skipped checks.',
+      'Return a concise, structured report: 1) Verdict (PASS / NEEDS FIX), 2) Acceptance checklist with concrete evidence, 3) Blocking gaps grouped by severity (Blocker / High / Medium / Low).',
+    ].join('\n'),
+  },
+  {
     name: 'monitor',
     access: 'read',
     summary: '后台定时巡检与异常哨兵（默认静默，异常或完成时告警）',

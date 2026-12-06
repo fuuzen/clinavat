@@ -19,6 +19,9 @@ import type { ProjectMemory } from './memory.js';
 import type { ReportDelivery } from './reports.js';
 import type { AgentRoster } from './profiles/roster.js';
 import type { MonitorView } from './monitors/service.js';
+import type { BoostRunView } from './boost/service.js';
+import type { SwarmView } from './swarm/service.js';
+import type { TeamworkRunView } from './teamwork/service.js';
 import type { LoopView } from './review/loops.js';
 import { buildEngineSlotSummaries, type EngineSlotFilter, type SlotUsageRefreshResult } from './slot-usage.js';
 import type { toolInputs } from './tools.js';
@@ -377,6 +380,9 @@ export interface OrchestratorViewDeps<TDiscussions> {
   discussions: { view(masterId: string): TDiscussions };
   loops: { view(masterId: string): Map<string, LoopView> };
   monitors: { view(masterId: string): MonitorView[] };
+  boost?: { view(masterId: string): BoostRunView | null };
+  swarm?: { view(masterId: string): SwarmView | null };
+  teamwork?: { view(masterId: string): TeamworkRunView | null };
 }
 
 export function buildOrchestratorView<TDiscussions>(deps: OrchestratorViewDeps<TDiscussions>, masterId: string) {
@@ -402,6 +408,9 @@ export function buildOrchestratorView<TDiscussions>(deps: OrchestratorViewDeps<T
     memories: master ? deps.memory.view(master.project_id) : [],
     discussions: deps.discussions.view(masterId),
     monitors,
+    boost: deps.boost?.view(masterId) ?? null,
+    swarm: deps.swarm?.view(masterId) ?? null,
+    teamwork: deps.teamwork?.view(masterId) ?? null,
     pendingReports: pending.length,
     reportsPaused: pending.length > 0 && deps.reports.atQuota(masterId),
   };

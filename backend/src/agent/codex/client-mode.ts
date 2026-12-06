@@ -75,7 +75,7 @@ export function buildCodexTurnSettings(options: {
 
 const extraProtected = new Set(['.claude', '.codex']);
 
-type SessionLike = Pick<AgentContext['session'], 'engine' | 'native_session_id' | 'orchestration' | 'orchestration_mode' | 'super_read_mode' | 'parent_session_id' | 'agent_access'> & {
+type SessionLike = Pick<AgentContext['session'], 'engine' | 'native_session_id' | 'orchestration' | 'orchestration_mode' | 'super_read_mode' | 'parent_session_id' | 'agent_access' | 'swarm_id'> & {
   native_inspect_tools?: number | null;
 };
 type ProjectLike = Pick<Project, 'client_mode'>;
@@ -86,6 +86,7 @@ type HostLike = Pick<AgentHostInfo, 'kind'>;
  * - bit 0 (1): Super Agent `inspect` tool enabled
  * - bit 1 (2): Mode 1 (client direct) read tools enabled
  * - bit 2 (4): Mode 1 (client direct) write/exec tools enabled
+ * - bit 3 (8): Swarm member board tools (`swarm_post` / `swarm_read`) enabled
  */
 export function codexNativeToolsState(
   session: Omit<SessionLike, 'native_session_id' | 'native_inspect_tools'>,
@@ -98,6 +99,7 @@ export function codexNativeToolsState(
     state |= 2;
     if (session.agent_access !== 'read') state |= 4;
   }
+  if (session.parent_session_id && session.swarm_id) state |= 8;
   return state;
 }
 

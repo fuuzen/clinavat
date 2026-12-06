@@ -22,6 +22,16 @@ export async function archiveChildSession(deps: ChildArchiveDeps, user: User, ma
   if (activeMonitor) {
     throw new HttpError(409, `子智能体 ${child.agent_name} 正在执行后台巡检「${activeMonitor.name}」，请先停止巡检后再归档`);
   }
+  if (child.swarm_id) {
+    const activeSwarmMember = deps.context.store.get<{ state: string }>(
+      `SELECT m.state FROM swarm_members m JOIN swarms s ON s.id=m.swarm_id
+       WHERE m.session_id=? AND s.status='running' AND m.state<>'killed' LIMIT 1`,
+      child.id,
+    );
+    if (activeSwarmMember) {
+      throw new HttpError(409, `子智能体 ${child.agent_name} 属于进行中的蜂群，请先结束蜂群或终止该成员后再归档`);
+    }
+  }
   if (deps.tasks.pending(masterId, [child.id]).length) {
     throw new HttpError(409, `子智能体 ${child.agent_name} 仍有未送达的汇报，请等待送达后再归档`);
   }

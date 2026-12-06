@@ -150,6 +150,7 @@ export interface AgentContext {
     agent_directory?: string | null;
     agent_isolation?: 'shared' | 'worktree' | null;
     review_peer?: number | null;
+    swarm_id?: string | null;
   };
 }
 
