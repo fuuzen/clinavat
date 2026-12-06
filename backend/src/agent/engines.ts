@@ -29,7 +29,10 @@ export interface EngineProfile {
   /** A slot may log in with a long-lived token instead of a browser login. */
   setupToken: boolean;
   rolePresets: boolean;
+  /** Native RPC Goal controller with dedicated Goal panel (Codex thread/goal/*). */
   goal: boolean;
+  /** Slash commands forwarded directly in the prompt text to the underlying CLI (e.g. Antigravity `/goal`). */
+  nativeSlashCommands: readonly string[];
   /** `/compact` summarizes the native conversation. */
   compact: boolean;
   /** Can direct child agents through the Hub's tools as a master agent. */
@@ -57,6 +60,7 @@ export const engineProfiles: Record<AgentEngine, EngineProfile> = {
     setupToken: true,
     rolePresets: false,
     goal: false,
+    nativeSlashCommands: [],
     compact: true,
     orchestration: true,
     limitReset: true,
@@ -76,6 +80,7 @@ export const engineProfiles: Record<AgentEngine, EngineProfile> = {
     setupToken: false,
     rolePresets: true,
     goal: true,
+    nativeSlashCommands: [],
     compact: true,
     orchestration: true,
     limitReset: true,
@@ -99,6 +104,7 @@ export const engineProfiles: Record<AgentEngine, EngineProfile> = {
     setupToken: false,
     rolePresets: false,
     goal: false,
+    nativeSlashCommands: ['goal'],
     compact: false,
     orchestration: true,
     limitReset: false,

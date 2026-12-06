@@ -85,7 +85,7 @@ export function sessionMessageRoutes(app: FastifyInstance, context: Context) {
 
 /** How the Hub sends on a master agent's behalf: who wrote the message, and what the CLI receives for it. */
 export interface MessageDelivery {
-  source: MessageSource;
+  source?: MessageSource;
   /** Wraps the expanded content into the prompt the CLI receives; the saved message keeps the content. */
   prompt(expanded: string): string;
 }
@@ -143,10 +143,19 @@ export async function sendSessionMessage(context: Context, user: User, id: strin
     // The conversation keeps what it chose; the run also applies the user's defaults for what it left open.
     const resolved = await resolveAgentSelection(config, { user, slot, session },
       { model, reasoningEffort, serviceTier }, context.agentDefaults.forUser(user.id, session.engine), true);
-    const compact = /^\/compact(?:\s|$)/i.test(input.content);
+    const slashMatch = !delivery ? /^\/([a-z][\w-]*)(?:\s+([\s\S]*))?$/i.exec(input.content) : null;
+    const slashName = slashMatch?.[1]?.toLowerCase() ?? null;
+    const slashArgs = slashMatch?.[2]?.trim() ?? '';
+    const compact = slashName === 'compact';
     if (compact) input.content = input.content.replace(/^\/compact/i, '/compact');
-    if (/^\/[a-z][\w-]*(?:\s|$)/i.test(input.content) && !compact) {
+    const nativeSlash = !compact && !!slashName && engineProfiles[session.engine].nativeSlashCommands.includes(slashName);
+    if (nativeSlash && slashName) input.content = input.content.replace(/^\/[a-z][\w-]*/i, `/${slashName}`);
+    if (slashName && !compact && !nativeSlash) {
       throw new HttpError(400, '当前网页端不支持这个命令，请输入 / 查看可用命令');
+    }
+    if (nativeSlash && slashName === 'goal') {
+      if (!slashArgs) throw new HttpError(400, '请输入目标内容，例如：/goal 完成接口重构并确保构建通过');
+      if (agentMode === 'plan') throw new HttpError(409, '请先切换到 Normal 模式，再使用 /goal');
     }
     if (compact && !engineProfiles[session.engine].compact) throw new HttpError(400, `${engineProfiles[session.engine].label} 暂不支持 /compact`);
     if (compact && !session.native_session_id) throw new HttpError(409, '请先开始一次对话，再压缩原生上下文');
@@ -174,6 +183,9 @@ export async function sendSessionMessage(context: Context, user: User, id: strin
     if (runtime.resident && (runtime.turnActive || agents.accepts(id, runContext))) {
       // The resident process keeps the settings it started with; the composer locks them while a reply runs.
       if (compact) throw new HttpError(409, '请等待当前回复结束后再压缩上下文');
+      if (nativeSlash && runtime.turnActive && input.mode === 'steer') {
+        throw new HttpError(409, `当前对话正在执行，请等待结束或切换为「排队 / 打断」后再发送 /${slashName}`);
+      }
       try { await workspaces.flush(project); }
       catch (error) {
         store.run("UPDATE projects SET sync_status='ERROR' WHERE id=?", project.id);
@@ -229,8 +241,10 @@ export async function sendSessionMessage(context: Context, user: User, id: strin
               id, messageId, noticeId ?? messageId,
             )
           : [];
-        const prompt = previousMessages.length && !expandedContent.startsWith('/')
-          ? `The native session was restarted. The following is saved conversation history for context; file paths may refer to the former workspace location. Use the current project working directory.\n<previous_conversation>\n${JSON.stringify(previousMessages)}\n</previous_conversation>\n\nCurrent user request:\n${expandedContent}`
+        const prompt = previousMessages.length
+          ? expandedContent.startsWith('/')
+            ? `${expandedContent}\n\nThe native session was restarted. The following is saved conversation history for context; file paths may refer to the former workspace location. Use the current project working directory.\n<previous_conversation>\n${JSON.stringify(previousMessages)}\n</previous_conversation>`
+            : `The native session was restarted. The following is saved conversation history for context; file paths may refer to the former workspace location. Use the current project working directory.\n<previous_conversation>\n${JSON.stringify(previousMessages)}\n</previous_conversation>\n\nCurrent user request:\n${expandedContent}`
           : expandedContent;
         await agents.start({ ...runContext, session: { ...runContext.session, turn_id: messageId } }, prompt, undefined, images);
         return { sessionId: id, messageId, status: 'running' };

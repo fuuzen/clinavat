@@ -280,8 +280,10 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
     const entry: ActiveAcpPrompt = { rounds, ...(steerMessageId ? { steerMessageId } : {}), consumed: !steerMessageId };
     activePrompts.push(entry);
     latestPrompt = rounds;
-    const blocks = [...input.images.map(image => ({ type: 'image', mimeType: image.mediaType, data: image.data })),
-      ...(input.text ? [{ type: 'text', text: input.text }] : [])];
+    const textBlocks = input.text ? [{ type: 'text', text: input.text }] : [];
+    const imageBlocks = input.images.map(image => ({ type: 'image', mimeType: image.mediaType, data: image.data }));
+    // Keep leading slash commands (e.g. `/goal ...`) in the first content block so ACP command parsing recognizes them with images attached.
+    const blocks = input.text?.startsWith('/') ? [...textBlocks, ...imageBlocks] : [...imageBlocks, ...textBlocks];
     void rpc.request('session/prompt', { sessionId, prompt: blocks }, PROMPT_TIMEOUT_MS)
       .then(result => promptEnded(entry, result), (error: unknown) => promptEnded(entry, undefined, error instanceof Error ? error : new Error(String(error))));
   };

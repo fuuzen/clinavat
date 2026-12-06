@@ -12,7 +12,10 @@ export interface EngineProfile {
   /** A slot may log in with a long-lived token instead of a browser login. */
   setupToken: boolean;
   rolePresets: boolean;
+  /** Native RPC Goal controller with dedicated Goal panel (Codex thread/goal/*). */
   goal: boolean;
+  /** Slash commands forwarded directly in the prompt text to the underlying CLI (e.g. Antigravity `/goal`). */
+  nativeSlashCommands: readonly string[];
   /** `/compact` summarizes the native conversation. */
   compact: boolean;
   /** Offers speed tiers such as Fast alongside the standard speed. */
@@ -31,6 +34,7 @@ export const engineProfiles: Record<AgentEngine, EngineProfile> = {
     setupToken: true,
     rolePresets: false,
     goal: false,
+    nativeSlashCommands: [],
     compact: true,
     serviceTier: false,
     orchestration: true,
@@ -43,6 +47,7 @@ export const engineProfiles: Record<AgentEngine, EngineProfile> = {
     setupToken: false,
     rolePresets: true,
     goal: true,
+    nativeSlashCommands: [],
     compact: true,
     serviceTier: true,
     orchestration: true,
@@ -55,6 +60,7 @@ export const engineProfiles: Record<AgentEngine, EngineProfile> = {
     setupToken: false,
     rolePresets: false,
     goal: false,
+    nativeSlashCommands: ["goal"],
     compact: false,
     serviceTier: false,
     orchestration: true,
