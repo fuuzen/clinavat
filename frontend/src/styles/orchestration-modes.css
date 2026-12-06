@@ -68,6 +68,18 @@
   border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
   color: var(--text);
 }
+.mode-step.is-error {
+  border-color: color-mix(in srgb, var(--danger) 50%, var(--line));
+  background: var(--danger-bg);
+  color: var(--danger);
+  font-weight: 600;
+}
+.mode-step.is-stopped {
+  border-color: color-mix(in srgb, var(--warning) 50%, var(--line));
+  background: var(--warning-bg);
+  color: var(--warning);
+  font-weight: 600;
+}
 .mode-chips {
   display: flex;
   flex-wrap: wrap;

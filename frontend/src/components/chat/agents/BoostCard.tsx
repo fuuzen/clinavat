@@ -1,4 +1,4 @@
-import { CheckCircle2, ExternalLink, Flame, GitMerge, LoaderCircle, ShieldAlert, Square } from "lucide-react";
+import { AlertCircle, CheckCircle2, ExternalLink, Flame, GitMerge, LoaderCircle, RotateCw, ShieldAlert, Square } from "lucide-react";
 import type { BoostPhase, BoostRunView } from "../../../orchestration-types";
 import "../../../styles/orchestration-modes.css";
 
@@ -31,11 +31,13 @@ interface Props {
   pending: boolean;
   onOpen: (sessionId: string) => void;
   onStop: (boostId: string) => void;
+  onResume: (boostId: string) => void;
   onMerge: (coderSessionId: string) => void;
 }
 
-export default function BoostCard({ boost, pending, onOpen, onStop, onMerge }: Props) {
+export default function BoostCard({ boost, pending, onOpen, onStop, onResume, onMerge }: Props) {
   const phaseIndex = stages.findIndex((stage) => stage.key === boost.phase);
+  const canResume = boost.status === "error" || boost.status === "stopped";
   const canMerge = boost.status !== "running" && !!boost.coderSessionId
     && !!boost.coderWorktreeState && ["changes", "resolving"].includes(boost.coderWorktreeState);
 
@@ -60,8 +62,24 @@ export default function BoostCard({ boost, pending, onOpen, onStop, onMerge }: P
           <div className="mode-subtitle">{boost.problem}</div>
         </div>
         <div className="mode-actions">
+          {canResume && (
+            <button
+              type="button"
+              className="button button-primary button-small"
+              disabled={pending}
+              onClick={() => onResume(boost.id)}
+              title="从当前失败或中断阶段继续，自动复用已完成的取证、编码工作区或单侧审查成果"
+            >
+              <RotateCw size={12} aria-hidden="true" />断点重试
+            </button>
+          )}
           {canMerge && boost.coderSessionId && (
-            <button type="button" className="button button-primary button-small" disabled={pending} onClick={() => onMerge(boost.coderSessionId!)}>
+            <button
+              type="button"
+              className={`button ${canResume ? "button-secondary" : "button-primary"} button-small`}
+              disabled={pending}
+              onClick={() => onMerge(boost.coderSessionId!)}
+            >
               <GitMerge size={12} aria-hidden="true" />合并修复分支
             </button>
           )}
@@ -76,12 +94,18 @@ export default function BoostCard({ boost, pending, onOpen, onStop, onMerge }: P
       <div className="mode-steps" role="list" aria-label="攻关阶段">
         {stages.map((stage, index) => {
           const isCurrent = boost.phase === stage.key && boost.status === "running";
+          const isHalted = boost.phase === stage.key && canResume;
           const isDone = index < phaseIndex || (stage.key === "finished" && boost.status === "completed");
           return (
-            <div key={stage.key} role="listitem" className={`mode-step${isCurrent ? " is-active" : isDone ? " is-done" : ""}`}>
+            <div
+              key={stage.key}
+              role="listitem"
+              className={`mode-step${isCurrent ? " is-active" : isHalted ? (boost.status === "error" ? " is-error" : " is-stopped") : isDone ? " is-done" : ""}`}
+            >
               {isCurrent ? <LoaderCircle size={12} className="spin" aria-hidden="true" />
-                : isDone ? <CheckCircle2 size={12} aria-hidden="true" />
-                  : stage.key === "finished" && boost.status === "escalated" ? <ShieldAlert size={12} aria-hidden="true" /> : null}
+                : isHalted ? <AlertCircle size={12} aria-hidden="true" />
+                  : isDone ? <CheckCircle2 size={12} aria-hidden="true" />
+                    : stage.key === "finished" && boost.status === "escalated" ? <ShieldAlert size={12} aria-hidden="true" /> : null}
               <span>{stage.label}</span>
             </div>
           );

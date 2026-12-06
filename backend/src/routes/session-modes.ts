@@ -29,6 +29,14 @@ export function sessionModeRoutes(app: FastifyInstance, context: Context, orches
     return { boost: run, view: orchestrator.view(id) };
   });
 
+  app.post('/api/sessions/:id/boost/:boostId/resume', async request => {
+    const { id, boostId } = boostParam.parse(request.params);
+    sessionFor(context, id, request.user.id);
+    z.object({}).strict().parse(request.body ?? {});
+    const run = await orchestrator.boost.resume(request.user, id, boostId);
+    return { boost: run, view: orchestrator.view(id) };
+  });
+
   app.post('/api/sessions/:id/swarm', async (request, reply) => {
     const { id } = sessionParam.parse(request.params);
     const input = z.object({

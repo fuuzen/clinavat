@@ -28,6 +28,12 @@ export function useSessionModes(
     onViewUpdate(result.view);
   }), [sessionId, onViewUpdate, run]);
 
+  const resumeBoost = useCallback((boostId: string) => run(async () => {
+    if (!sessionId) return;
+    const result = await post<{ view: AgentPanelView }>(`/sessions/${sessionId}/boost/${boostId}/resume`, {});
+    onViewUpdate(result.view);
+  }), [sessionId, onViewUpdate, run]);
+
   const postSwarm = useCallback(async (swarmId: string, content: string): Promise<boolean> => {
     const result = await run(async () => {
       if (!sessionId) return false;
@@ -83,7 +89,7 @@ export function useSessionModes(
   }), [sessionId, onViewUpdate, run]);
 
   return {
-    busy, stopBoost, postSwarm, stopSwarm,
+    busy, stopBoost, resumeBoost, postSwarm, stopSwarm,
     submitTeamworkInterview, approveTeamworkPlan, pauseTeamwork, resumeTeamwork, stopTeamwork,
   };
 }

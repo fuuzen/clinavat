@@ -253,6 +253,7 @@ export default function AgentPanel({ session, sessions, approvals, connected, on
               pending={actionPending}
               onOpen={openChild}
               onStop={(id) => void modes.stopBoost(id)}
+              onResume={(id) => void modes.resumeBoost(id)}
               onMerge={(coderId) => void merge(coderId, "abort")}
             />
           )}

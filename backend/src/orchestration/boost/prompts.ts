@@ -60,6 +60,15 @@ export function boostImplementPrompt(problem: string, diagnosis: string, round: 
   return sections.join('\n');
 }
 
+export function boostResumeImplementPrompt(problem: string, diagnosis: string, round: number, reworkFeedback?: string): string {
+  return [
+    `Your previous \`/boost\` implementation turn (round ${round}) was interrupted or timed out before completing.`,
+    'You are resuming in the SAME isolated workspace. First inspect `git status` and `git diff` to see what changes are already present, preserve valid progress, finish any remaining work cleanly, and run local verification before reporting back.',
+    '',
+    boostImplementPrompt(problem, diagnosis, round, reworkFeedback),
+  ].join('\n');
+}
+
 export function boostChecksFailedPrompt(command: string, outcome: CheckOutcome): string {
   return [
     `The Hub ran the delivery check command \`${command}\` on your checkout and it failed (exit ${outcome.exitCode}, ${outcome.seconds}s).`,

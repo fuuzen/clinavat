@@ -94,6 +94,28 @@ export function appendBoostEvent(context: Context, id: string, event: Omit<Boost
   );
 }
 
+export function matchesBoostRound(agentName: string | null | undefined, round: number): boolean {
+  if (!agentName) return false;
+  return new RegExp(`-r${round}(?:$|-)`).test(agentName);
+}
+
+/** Recovers the active phase for historical failed/stopped rows whose phase had been overwritten to `finished`. */
+export function resolveBoostPhase(context: Context, row: BoostRunRow): BoostPhase {
+  if (row.phase !== 'finished' || row.status === 'completed' || row.status === 'escalated') {
+    return row.phase;
+  }
+  const hasRoundReviewer = (sessionId: string | null) => {
+    if (!sessionId) return false;
+    const child = context.store.get<Pick<Session, 'agent_name'>>('SELECT agent_name FROM sessions WHERE id=?', sessionId);
+    return matchesBoostRound(child?.agent_name, Math.max(1, row.round));
+  };
+  if (hasRoundReviewer(row.verifier_session_id) || hasRoundReviewer(row.challenger_session_id)) {
+    return 'challenging';
+  }
+  if (row.coder_session_id) return 'implementing';
+  return 'investigating';
+}
+
 export function toBoostView(context: Context, row: BoostRunRow): BoostRunView {
   let coderBranch: string | null = null;
   let coderWorktreeState: string | null = null;
@@ -117,7 +139,7 @@ export function toBoostView(context: Context, row: BoostRunRow): BoostRunView {
     id: row.id,
     problem: row.problem,
     status: row.status,
-    phase: row.phase,
+    phase: resolveBoostPhase(context, row),
     round: row.round,
     maxRounds: row.max_rounds,
     explorerSessionId: row.explorer_session_id,
