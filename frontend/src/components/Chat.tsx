@@ -286,7 +286,7 @@ export default function Chat(props: Props) {
                     <LoaderCircle className="spin" size={22} />
                     <span>正在加载对话…</span>
                   </div>
-                ) : props.messages.length === 0 && props.turns.length === 0 && btw.exchanges.length === 0 && !props.streaming ? (
+                ) : props.messages.length === 0 && props.turns.length === 0 && btw.exchanges.length === 0 && !props.streaming && !(session && (session.parent_session_id || session.agent_name)) ? (
                   <ProjectWelcome
                     project={project}
                     host={host}
@@ -300,7 +300,7 @@ export default function Chat(props: Props) {
                 ) : (
                   <>
                     {session && <ForkOrigin session={session} sessions={overview.sessions} onOpen={props.onOpenSession} />}
-                    {session && <AgentOrigin session={session} sessions={overview.sessions} onOpen={props.onOpenSession} />}
+                    {session && <AgentOrigin session={session} sessions={overview.sessions} connected={props.streamConnected} readOnly={maintenance || !!session.archived_at} onOpen={props.onOpenSession} onNotice={props.onNotice} />}
                     <ConversationTurns
                       messages={props.messages}
                       turns={props.turns}

@@ -239,6 +239,12 @@ export interface ArchivedSessionsResponse {
   totalPages: number;
 }
 
+export interface SessionBackgroundActivity {
+  session_id: string;
+  monitors: number;
+  tasks: number;
+}
+
 export interface Overview {
   user: User;
   slots: Slot[];
@@ -249,6 +255,7 @@ export interface Overview {
   questionDefaults: QuestionPolicy;
   agentDefaults: AgentPreferences;
   deferredQuestions: { session_id: string; count: number }[];
+  backgroundActivity?: SessionBackgroundActivity[];
   agentProfiles: AgentProfile[];
   maintenance?: MaintenanceState;
 }

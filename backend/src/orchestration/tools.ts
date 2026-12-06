@@ -192,7 +192,7 @@ export const toolInputs = {
     probe: z.string().trim().min(1).max(2000).optional()
       .describe('Optional read-only shell command the Hub runs on the project host before waking the monitor agent (e.g. process/GPU/log check). Outside full-access/yolo modes, the user approves this command with the start_monitor call.'),
     probeMode: z.enum(monitorProbeModes).optional()
-      .describe('How probe controls AI wakeups: "on_failure" skips AI when probe exits 0 (zero tokens); "on_change" skips AI when probe output is unchanged; "always" (default) passes probe output to the monitor agent every check.'),
+      .describe('How probe controls AI wakeups: "on_failure" skips AI whenever probe exits 0 (zero tokens) — ONLY use this when the probe exits 0 while running AND exits non-zero on BOTH completion and failure (e.g. pgrep/kill -0); if progress, stalls, or completion must be read from log output or metrics while exit code stays 0, use "on_change" (skips AI only when probe output is unchanged) or "always" (default, wakes the monitor agent every check).'),
     stopOnAlert: z.boolean().default(false)
       .describe('If true, automatically ends the monitor after sending an alert; default false keeps watching while suppressing duplicate alerts.'),
     immediate: z.boolean().default(true)

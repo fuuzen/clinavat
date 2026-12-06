@@ -20,6 +20,18 @@ function normalizeSignature(exitCode: number, output: string): string {
   return createHash('sha256').update(`${exitCode}\0${normalized}`).digest('hex').slice(0, 24);
 }
 
+/** Extracts a compact 1–2 line tail preview from probe output for silent-skip summaries. */
+export function summarizeProbeOutput(output: string, maxChars = 180): string {
+  const lines = output
+    .split(/\r\n|\n|\r/)
+    .map(line => line.trim().replace(/\s+/g, ' '))
+    .filter(Boolean);
+  if (!lines.length) return '';
+  const tail = lines.slice(-2).map(line => (line.length > 96 ? `${line.slice(0, 95)}…` : line));
+  const joined = tail.join(' | ');
+  return joined.length > maxChars ? `${joined.slice(0, maxChars - 1)}…` : joined;
+}
+
 /** Runs a lightweight read-only probe command in the project's execution host with abort support. */
 export async function runMonitorProbe(
   context: Context,

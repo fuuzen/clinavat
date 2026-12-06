@@ -11,7 +11,7 @@ import type { AgentRoster } from '../profiles/roster.js';
 import type { ReportDelivery } from '../reports.js';
 import type { AgentTask, AgentTasks } from '../tasks.js';
 import { toolInputs } from '../tools.js';
-import { runMonitorProbe, type MonitorProbeOutcome } from './probe.js';
+import { runMonitorProbe, summarizeProbeOutput, type MonitorProbeOutcome } from './probe.js';
 import { monitorCheckPrompt, monitorMasterReport, parseMonitorVerdict, type MonitorProbeMode } from './prompts.js';
 import {
   buildMonitorOrchestrationSnapshot, findMonitorRow, getMonitorRow, listMonitorRows, toMonitorView,
@@ -300,9 +300,11 @@ export class MonitorService {
         const silentFailureSkip = row.probe_mode === 'on_failure' && probeResult.ok;
         const silentUnchangedSkip = row.probe_mode === 'on_change' && row.checks_run > 0 && probeResult.signature === row.last_probe_hash;
         if (silentFailureSkip || silentUnchangedSkip) {
-          const summary = silentFailureSkip
+          const preview = summarizeProbeOutput(probeResult.output);
+          const summary = (silentFailureSkip
             ? `探针通过（退出码 0，${probeResult.seconds}s），跳过模型研判。`
-            : `探针输出无变化（退出码 ${probeResult.exitCode}，${probeResult.seconds}s），跳过模型研判。`;
+            : `探针输出无变化（退出码 ${probeResult.exitCode}，${probeResult.seconds}s），跳过模型研判。`)
+            + (preview ? ` 输出：${preview}` : '');
           runtime.consecutiveErrors = 0;
           this.context.store.run(
             `UPDATE agent_monitors SET checks_run=?,last_status='ok',last_summary=?,last_probe_hash=?,last_checked_at=? WHERE id=?`,

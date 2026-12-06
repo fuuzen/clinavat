@@ -71,9 +71,53 @@
   background: var(--hover);
   color: var(--text);
 }
+.task-row.is-clickable {
+  cursor: pointer;
+  transition: border-color 0.14s, background 0.14s;
+}
+.task-row.is-clickable:hover,
+.task-row.is-clickable:focus-visible {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--hover) 55%, var(--surface));
+  outline: none;
+}
+.task-row-chevron {
+  flex: 0 0 auto;
+  color: var(--muted);
+  opacity: 0.7;
+}
 .task-row-archived {
   opacity: 0.76;
 }
 .task-code-staged {
   color: var(--muted);
+}
+
+@media (max-width: 700px) {
+  .task-row {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    padding: 7px 9px;
+  }
+  .task-row .task-title {
+    flex: 1 1 55%;
+    white-space: normal;
+    line-height: 1.4;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  .task-row .task-summary {
+    order: 5;
+    flex: 1 0 100%;
+    padding-left: 20px;
+    white-space: normal;
+    line-height: 1.4;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  .task-row .task-deps {
+    order: 4;
+  }
 }

@@ -54,6 +54,16 @@ export class AgentManager {
   isUserBusy(userId: string): boolean { return this.failovers.matches({ userId }) || [...this.active.values()].some(state => state.userId === userId); }
   activitySummary(): { activeSessions: number; idleResidentSessions: number } { return summarizeActiveRuns(this.active, sessionId => this.failovers.has(sessionId)); }
   hasBackgroundWork(sessionId: string): boolean { return hasResidentBackgroundWork(this.active.get(sessionId)); }
+  /** Counts active CLI background/scheduled tasks per session for a user (used by sidebar indicators). */
+  backgroundTaskCounts(userId: string): Map<string, number> {
+    const counts = new Map<string, number>();
+    for (const [sessionId, state] of this.active) {
+      if (state.userId !== userId || state.finishing || state.closing || !state.run) continue;
+      const count = state.run.tasks().length;
+      if (count > 0) counts.set(sessionId, count);
+    }
+    return counts;
+  }
   accepts(sessionId: string, context: AgentContext): boolean { return acceptsResidentContext(this.active.get(sessionId), context, this.failovers.has(sessionId)); }
 
   view(sessionId: string): RuntimeView {

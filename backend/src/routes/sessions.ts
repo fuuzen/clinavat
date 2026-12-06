@@ -195,15 +195,37 @@ export function sessionRoutes(app: FastifyInstance, context: Context) {
   app.get('/api/overview', async request => {
     const key = await ssh.ensureUserKey(request.user.id);
     if (request.user.role === 'admin') ensureLocalHost(store, request.user.id);
+    const sessions = store.all<{ id: string }>(`SELECT sessions.* FROM sessions JOIN projects ON projects.id=sessions.project_id
+      JOIN dev_hosts ON dev_hosts.id=projects.dev_host_id WHERE sessions.user_id=? AND sessions.archived_at IS NULL
+      AND (dev_hosts.kind IN ('ssh','client') OR ?='admin') ORDER BY sessions.updated_at DESC`, request.user.id, request.user.role);
+    const visibleSessionIds = new Set(sessions.map(session => session.id));
+    const activityMap = new Map<string, { monitors: number; tasks: number }>();
+    const bump = (sessionId: string | null, field: 'monitors' | 'tasks', delta: number) => {
+      if (!sessionId || delta <= 0 || !visibleSessionIds.has(sessionId)) return;
+      const entry = activityMap.get(sessionId) ?? { monitors: 0, tasks: 0 };
+      entry[field] += delta;
+      activityMap.set(sessionId, entry);
+    };
+    const runningMonitors = store.all<{ master_session_id: string; monitor_session_id: string | null }>(
+      `SELECT agent_monitors.master_session_id, agent_monitors.monitor_session_id
+       FROM agent_monitors JOIN sessions ON sessions.id=agent_monitors.master_session_id
+       WHERE sessions.user_id=? AND agent_monitors.status='running' AND sessions.archived_at IS NULL`,
+      request.user.id,
+    );
+    for (const item of runningMonitors) {
+      bump(item.master_session_id, 'monitors', 1);
+      bump(item.monitor_session_id, 'monitors', 1);
+    }
+    for (const [sessionId, count] of agents.backgroundTaskCounts(request.user.id)) {
+      bump(sessionId, 'tasks', count);
+    }
     return {
       user: publicUser(request.user, key.publicKey),
       slots: availableSlots(store, request.user.id).map(slot => serializeUserSlot(context, slot, request.user.id)),
       hosts: listVisibleHosts(context, request.user.id, request.user.role),
       projects: store.all(`SELECT projects.* FROM projects JOIN dev_hosts ON dev_hosts.id=projects.dev_host_id
         WHERE projects.user_id=? AND (dev_hosts.kind IN ('ssh','client') OR ?='admin') ORDER BY projects.created_at`, request.user.id, request.user.role),
-      sessions: store.all(`SELECT sessions.* FROM sessions JOIN projects ON projects.id=sessions.project_id
-        JOIN dev_hosts ON dev_hosts.id=projects.dev_host_id WHERE sessions.user_id=? AND sessions.archived_at IS NULL
-        AND (dev_hosts.kind IN ('ssh','client') OR ?='admin') ORDER BY sessions.updated_at DESC`, request.user.id, request.user.role),
+      sessions,
       archivedSessionsCount: store.get<{ count: number }>(`SELECT COUNT(*) AS count FROM sessions
         JOIN projects ON projects.id=sessions.project_id JOIN dev_hosts ON dev_hosts.id=projects.dev_host_id
         WHERE sessions.user_id=? AND sessions.archived_at IS NOT NULL
@@ -215,6 +237,7 @@ export function sessionRoutes(app: FastifyInstance, context: Context) {
       deferredQuestions: store.all<{ session_id: string; count: number }>(`SELECT deferred_questions.session_id,COUNT(*) AS count
         FROM deferred_questions JOIN sessions ON sessions.id=deferred_questions.session_id
         WHERE sessions.user_id=? AND sessions.archived_at IS NULL GROUP BY deferred_questions.session_id`, request.user.id),
+      backgroundActivity: [...activityMap.entries()].map(([session_id, counts]) => ({ session_id, ...counts })),
       maintenance: context.maintenance.getState(),
     };
   });

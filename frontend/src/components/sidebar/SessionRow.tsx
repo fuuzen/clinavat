@@ -1,13 +1,15 @@
 import { useRef, type ReactNode } from "react";
-import { Archive, ExternalLink, MessageCircleQuestion, MoreHorizontal, Pause, Pencil, Trash2 } from "lucide-react";
+import { Activity, Archive, Clock3, ExternalLink, MessageCircleQuestion, MoreHorizontal, Pause, Pencil, Trash2 } from "lucide-react";
 import { isActive } from "../../api";
 import type { Session } from "../../types";
 import SidebarContextMenu from "./SidebarContextMenu";
+import type { BackgroundActivityCounts } from "./useSidebarActivity";
 
 interface Props {
   session: Session;
   selected: boolean;
   waiting: boolean;
+  background?: BackgroundActivityCounts;
   readOnly?: boolean;
   menuOpen: boolean;
   openStandaloneLabel: string;
@@ -22,10 +24,19 @@ interface Props {
   accessory?: ReactNode;
 }
 
+function backgroundTip(background?: BackgroundActivityCounts): string {
+  if (!background) return "";
+  const parts: string[] = [];
+  if (background.monitors > 0) parts.push(`后台巡检中（${background.monitors}）`);
+  if (background.tasks > 0) parts.push(`后台/定时任务运行中（${background.tasks}）`);
+  return parts.join(" · ");
+}
+
 export default function SessionRow({
   session,
   selected,
   waiting,
+  background,
   readOnly,
   menuOpen,
   openStandaloneLabel,
@@ -40,6 +51,9 @@ export default function SessionRow({
 }: Props) {
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const readOnlyTip = "系统维护中，暂不支持修改对话";
+  const hasMonitors = (background?.monitors ?? 0) > 0;
+  const hasTasks = (background?.tasks ?? 0) > 0;
+  const bgTip = backgroundTip(background);
   return (
     <div className={`session-row ${selected ? "selected" : ""}${menuOpen ? " menu-open" : ""}${accessory ? " has-accessory" : ""}`}>
       {accessory}
@@ -47,9 +61,17 @@ export default function SessionRow({
         {session.status === "paused" ? (
           <Pause size={13} aria-label="已暂停" />
         ) : isActive(session.status) ? (
-          <span className="running-dot" />
+          <span className="running-dot" title="对话进行中" aria-label="对话进行中" />
         ) : waiting ? (
           <MessageCircleQuestion size={13} className="session-waiting" aria-label="有待回答的问题" />
+        ) : hasMonitors ? (
+          <span className="session-bg-indicator session-bg-monitor" title={bgTip} aria-label={bgTip}>
+            <Activity size={13} aria-hidden="true" />
+          </span>
+        ) : hasTasks ? (
+          <span className="session-bg-indicator session-bg-task" title={bgTip} aria-label={bgTip}>
+            <Clock3 size={13} aria-hidden="true" />
+          </span>
         ) : null}
         <span>{session.agent_name && session.parent_session_id ? <><strong className="session-agent-name">{session.agent_name}</strong> {session.title.replace(`${session.agent_name} · `, "")}</> : session.title}</span>
       </button>

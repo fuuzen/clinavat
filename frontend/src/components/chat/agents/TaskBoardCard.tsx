@@ -1,16 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  AlertTriangle,
-  Archive,
-  CheckCircle2,
-  ChevronRight,
-  Circle,
-  Eye,
-  LoaderCircle,
-  MinusCircle,
-  Search,
-  X,
-} from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { Archive, ChevronRight, LoaderCircle, Search, X } from "lucide-react";
 import {
   archiveSessionTasks,
   errorText,
@@ -18,38 +7,23 @@ import {
   isMaintenanceMode,
   onMaintenanceChange,
 } from "../../../api";
-import type { ChildAgent, Session, WorkItemStatus, WorkItemView } from "../../../types";
+import type { ChildAgent, Session, WorkItemView } from "../../../types";
+import TaskDetailModal, { TaskStatusIcon, taskStatusLabel } from "./TaskDetailModal";
 import "./TaskBoardCard.css";
 
 type TaskFilter = "all" | "open" | "completed";
-
-const statusLabel: Record<WorkItemStatus, string> = {
-  pending: "待处理",
-  in_progress: "进行中",
-  verifying: "待验收",
-  blocked: "受阻",
-  completed: "已完成",
-  cancelled: "已取消",
-};
-
-function StatusIcon({ status }: { status: WorkItemStatus }) {
-  if (status === "completed") return <CheckCircle2 size={13} className="task-icon-done" aria-hidden="true" />;
-  if (status === "in_progress") return <LoaderCircle size={13} className="spin task-icon-running" aria-hidden="true" />;
-  if (status === "verifying") return <Eye size={13} className="task-icon-verifying" aria-hidden="true" />;
-  if (status === "blocked") return <AlertTriangle size={13} className="task-icon-blocked" aria-hidden="true" />;
-  if (status === "cancelled") return <MinusCircle size={13} className="task-icon-muted" aria-hidden="true" />;
-  return <Circle size={13} className="task-icon-muted" aria-hidden="true" />;
-}
 
 function TaskRow({
   task,
   archived,
   childByName,
+  onInspect,
   onOpenAssignee,
 }: {
   task: WorkItemView;
   archived?: boolean;
   childByName: Map<string, ChildAgent>;
+  onInspect: (task: WorkItemView, archived: boolean) => void;
   onOpenAssignee: (name: string) => void;
 }) {
   const detail = [
@@ -59,13 +33,25 @@ function TaskRow({
   ].filter(Boolean).join("\n");
   const hasSession = !!task.assignedAgent && !!childByName.get(task.assignedAgent)?.sessionId;
   const codeText = archived ? `S${task.stage ?? 1}·${task.code}` : task.code;
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return;
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      onInspect(task, Boolean(archived));
+    }
+  };
 
   return (
     <div
-      className={`task-row task-status-${task.status}${archived ? " task-row-archived" : ""}`}
+      role="button"
+      tabIndex={0}
+      className={`task-row is-clickable task-status-${task.status}${archived ? " task-row-archived" : ""}`}
       title={detail || task.title}
+      onClick={() => onInspect(task, Boolean(archived))}
+      onKeyDown={onKeyDown}
+      aria-label={`查看任务详情 ${codeText} ${task.title}`}
     >
-      <StatusIcon status={task.status} />
+      <TaskStatusIcon status={task.status} />
       <code className={`task-code${archived ? " task-code-staged" : ""}`}>{codeText}</code>
       <span className="task-title">{task.title}</span>
       {!archived && task.dependsOn.length > 0 && task.status === "pending" && (
@@ -77,7 +63,10 @@ function TaskRow({
           <button
             type="button"
             className="task-assignee"
-            onClick={() => onOpenAssignee(task.assignedAgent!)}
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpenAssignee(task.assignedAgent!);
+            }}
             title={`打开子对话 ${task.assignedAgent}`}
           >
             @{task.assignedAgent}
@@ -86,7 +75,8 @@ function TaskRow({
           <span className="task-assignee muted">@{task.assignedAgent}</span>
         )
       )}
-      <span className="task-state-label">{statusLabel[task.status]}</span>
+      <span className="task-state-label">{taskStatusLabel[task.status]}</span>
+      <ChevronRight size={12} className="task-row-chevron" aria-hidden="true" />
     </div>
   );
 }
@@ -119,6 +109,7 @@ export default function TaskBoardCard({
   const [loadingArchived, setLoadingArchived] = useState(false);
   const [archivedTasks, setArchivedTasks] = useState<WorkItemView[] | null>(null);
   const [archivedError, setArchivedError] = useState<string | null>(null);
+  const [inspected, setInspected] = useState<{ id: string; archived: boolean } | null>(null);
 
   useEffect(() => onMaintenanceChange(setMaintenance), []);
 
@@ -126,6 +117,7 @@ export default function TaskBoardCard({
     setShowArchived(false);
     setArchivedTasks(null);
     setArchivedError(null);
+    setInspected(null);
   }, [sessionId]);
 
   const isReadOnly = Boolean(readOnly) || maintenance;
@@ -197,6 +189,12 @@ export default function TaskBoardCard({
     if (!child?.sessionId) return;
     onOpen(sessions.find((item) => item.id === child.sessionId) ?? child.sessionId);
   };
+  const inspectTask = (task: WorkItemView, archived: boolean) => setInspected({ id: task.id, archived });
+  const inspectedTask = inspected
+    ? (inspected.archived
+      ? (archivedTasks ?? []).find((item) => item.id === inspected.id)
+      : tasks.find((item) => item.id === inspected.id)) ?? null
+    : null;
 
   return (
     <div className="agent-tray-section" aria-label="任务看板">
@@ -255,6 +253,7 @@ export default function TaskBoardCard({
                 key={task.id}
                 task={task}
                 childByName={childByName}
+                onInspect={inspectTask}
                 onOpenAssignee={openAssignee}
               />
             ))}
@@ -299,6 +298,7 @@ export default function TaskBoardCard({
                       task={task}
                       archived
                       childByName={childByName}
+                      onInspect={inspectTask}
                       onOpenAssignee={openAssignee}
                     />
                   ))}
@@ -308,6 +308,15 @@ export default function TaskBoardCard({
           </div>
         )}
       </div>
+      {inspectedTask && (
+        <TaskDetailModal
+          task={inspectedTask}
+          archived={inspected?.archived}
+          canOpenAssignee={!!inspectedTask.assignedAgent && !!childByName.get(inspectedTask.assignedAgent)?.sessionId}
+          onOpenAssignee={openAssignee}
+          onClose={() => setInspected(null)}
+        />
+      )}
     </div>
   );
 }

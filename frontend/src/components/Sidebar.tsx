@@ -28,6 +28,7 @@ import HostMenu from "./sidebar/HostMenu";
 import SessionRow from "./sidebar/SessionRow";
 import SessionGroup, { groupSessions } from "./sidebar/SessionGroup";
 import SidebarContextMenu from "./sidebar/SidebarContextMenu";
+import { resolveSessionBackground, useSidebarActivity } from "./sidebar/useSidebarActivity";
 import ClientDeviceCard from "./hosts/ClientDeviceCard";
 import {
   clientPlatformLabel,
@@ -92,6 +93,7 @@ export default function Sidebar(props: Props) {
   const maintenanceEnabled = !!overview.maintenance?.enabled;
   const maintenanceTip = "系统维护中，当前为只读模式，暂不支持新建对话或变更资源";
   const waiting = new Set(overview.deferredQuestions.map((item) => item.session_id));
+  const backgroundActivity = useSidebarActivity(overview);
   const activeSessions = overview.sessions.filter((session) => !session.archived_at);
   const worktreeParents = new Map(
     overview.projects.flatMap((project) => project.parent_project_id ? [[project.id, project.parent_project_id] as const] : []),
@@ -396,6 +398,7 @@ export default function Sidebar(props: Props) {
                                     session={session}
                                     selected={selectedSession?.id === session.id}
                                     waiting={waiting.has(session.id) || (session.id === entry.session.id && entry.children.some((child) => waiting.has(child.id)))}
+                                    background={resolveSessionBackground(backgroundActivity, session.id, session.id === entry.session.id ? entry.children.map((child) => child.id) : undefined)}
                                     readOnly={maintenanceEnabled}
                                     menuOpen={menu === session.id}
                                     openStandaloneLabel={openSessionLabel}
