@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Command, LoaderCircle, ShieldCheck } from "lucide-react";
+import { useChatAutoScroll } from "../hooks/useChatAutoScroll";
 import Welcome from "./Welcome";
 import MaintenanceBanner from "./MaintenanceBanner";
 import ConversationTurns from "./chat/ConversationTurns";
@@ -47,6 +48,7 @@ interface Props {
   syncProgress?: SyncProgress;
   messages: Message[];
   turns: Turn[];
+  onLoadTurnItems?: (sessionId: string, turnId: string) => Promise<void>;
   streaming: string;
   tools: ToolEvent[];
   approvals: Approval[];
@@ -90,12 +92,9 @@ export default function Chat(props: Props) {
     reasoningEffort: session?.reasoning_effort || null,
     serviceTier: session?.service_tier || null,
   });
-  const [stickToBottom, setStickToBottom] = useState(true);
   const [inspectedTask, setInspectedTask] = useState<RuntimeTask | null>(null);
-  const stickToBottomRef = useRef(true);
-  const lastScrollTopRef = useRef(0);
-  const programmaticScrollRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const revealAnchorRef = useRef<((domId: string) => boolean) | null>(null);
   const composerRef = useRef<ComposerHandle>(null);
   const sessionRuntime = useSessionRuntime(session?.id, props.streamConnected, props.onNotice);
   const btw = useSessionBtw(session?.id, props.streamConnected, props.onNotice);
@@ -123,31 +122,19 @@ export default function Chat(props: Props) {
   });
   const { behavior, behaviorSaving, changeBehavior } = useAgentBehavior(session, project?.id, currentEngine, active, props.onBehaviorChange);
   const goal = useCodexGoal({ sessionId: session?.id, enabled: engineProfiles[currentEngine].goal && !session?.archived_at, connected: props.streamConnected, executing: active, onNotice: props.onNotice });
-  const scrollToBottomInstant = useCallback(() => {
-    const element = scrollRef.current;
-    if (!element) return;
-    const target = Math.max(0, element.scrollHeight - element.clientHeight);
-    if (Math.abs(element.scrollTop - target) <= 1) {
-      lastScrollTopRef.current = element.scrollTop;
-      return;
-    }
-    programmaticScrollRef.current = true;
-    element.scrollTo({ top: element.scrollHeight, behavior: "instant" });
-    lastScrollTopRef.current = element.scrollTop;
-    requestAnimationFrame(() => {
-      programmaticScrollRef.current = false;
-    });
-  }, []);
-  const unstickFromBottom = useCallback(() => {
-    programmaticScrollRef.current = false;
-    stickToBottomRef.current = false;
-    setStickToBottom(false);
-  }, []);
-  const stickBottom = useCallback(() => {
-    stickToBottomRef.current = true;
-    setStickToBottom(true);
-    scrollToBottomInstant();
-  }, [scrollToBottomInstant]);
+  const {
+    stickToBottom, stickToBottomRef, stickBottom, unstickFromBottom, handleWheel, handleScroll,
+  } = useChatAutoScroll({
+    scrollRef,
+    sessionId: session?.id,
+    projectId: project?.id,
+    loading: props.loading,
+    followDeps: [
+      props.messages, props.turns, props.streaming, props.tools, props.approvals,
+      goal.goal, goal.visible, goal.editing, btw.exchanges,
+    ],
+  });
+  const revealAnchor = useCallback((domId: string) => revealAnchorRef.current?.(domId) ?? false, []);
   const modeLauncher = useModeLauncher({
     project, session, accountSelection, selection, permissionMode, behavior,
     onFocusComposer: () => composerRef.current?.focus(),
@@ -182,8 +169,6 @@ export default function Chat(props: Props) {
   const { models: catalogModels } = useModelCatalog(currentEngine, accountKey, catalogSlot?.id || "", catalogAvailable);
   const selectionAccountKey = accountSelection.slotMode === "auto" ? "auto" : slotKey;
   useEffect(() => {
-    stickToBottomRef.current = true;
-    setStickToBottom(true);
     setInspectedTask(null);
   }, [session?.id, project?.id]);
   useEffect(() => {
@@ -193,23 +178,6 @@ export default function Chat(props: Props) {
       serviceTier: session?.service_tier || null,
     });
   }, [session?.id, project?.id, currentEngine, session?.model, session?.reasoning_effort, session?.service_tier, selectionAccountKey]);
-  useLayoutEffect(() => {
-    if (stickToBottomRef.current) scrollToBottomInstant();
-  }, [
-    props.messages, props.turns, props.streaming, props.tools, props.approvals,
-    goal.goal, goal.visible, goal.editing, btw.exchanges, scrollToBottomInstant,
-  ]);
-  useLayoutEffect(() => {
-    const scroll = scrollRef.current;
-    if (!scroll) return;
-    const observer = new ResizeObserver(() => {
-      if (stickToBottomRef.current) scrollToBottomInstant();
-    });
-    observer.observe(scroll);
-    const conversation = scroll.querySelector(".conversation");
-    if (conversation) observer.observe(conversation);
-    return () => observer.disconnect();
-  }, [session?.id, project?.id, props.loading, scrollToBottomInstant]);
   const composerWarning = getComposerWarning({
     maintenance, active, slotAvailable, accountSelection, occupied, slot, slotId, project, host, syncReady,
   });
@@ -236,32 +204,8 @@ export default function Chat(props: Props) {
         <div
           className="chat-scroll"
           ref={scrollRef}
-          onWheel={(event) => {
-            // Immediately release bottom-stick on upward wheel intent so content-visibility height recalculations never snap back down.
-            if (event.deltaY < 0 && stickToBottomRef.current) unstickFromBottom();
-          }}
-          onScroll={() => {
-            const element = scrollRef.current;
-            if (!element) return;
-            const top = element.scrollTop;
-            const distance = element.scrollHeight - top - element.clientHeight;
-            if (programmaticScrollRef.current && top >= lastScrollTopRef.current - 1) {
-              lastScrollTopRef.current = top;
-              if (distance <= 4) programmaticScrollRef.current = false;
-              return;
-            }
-            const movingUp = top < lastScrollTopRef.current - 1;
-            lastScrollTopRef.current = top;
-            if (movingUp) {
-              if (stickToBottomRef.current) unstickFromBottom();
-              return;
-            }
-            const atBottom = distance <= 24;
-            if (atBottom !== stickToBottomRef.current) {
-              stickToBottomRef.current = atBottom;
-              setStickToBottom(atBottom);
-            }
-          }}
+          onWheel={handleWheel}
+          onScroll={handleScroll}
         >
           {!project ? (
             <Welcome
@@ -303,13 +247,18 @@ export default function Chat(props: Props) {
                     <ConversationTurns
                       messages={props.messages}
                       turns={props.turns}
+                      onLoadTurnItems={props.onLoadTurnItems}
+                      scrollRef={scrollRef}
+                      stickToBottomRef={stickToBottomRef}
+                      onUnstickBottom={unstickFromBottom}
+                      revealAnchorRef={revealAnchorRef}
                       session={session}
                       models={catalogModels}
                       preference={overview.agentDefaults?.[session?.engine ?? currentEngine]}
                       btwExchanges={btw.exchanges}
                       btwReadOnly={maintenance || !!session?.archived_at}
-                      onCancelBtw={(id) => void btw.cancel(id)}
-                      onRemoveBtw={(id) => void btw.remove(id)}
+                      onCancelBtw={btw.cancel}
+                      onRemoveBtw={btw.remove}
                       streaming={props.streaming}
                       tools={props.tools}
                       username={overview.user.username}
@@ -344,6 +293,7 @@ export default function Chat(props: Props) {
             turns={props.turns}
             scrollRef={scrollRef}
             onNavigate={unstickFromBottom}
+            onRevealAnchor={revealAnchor}
           />
         )}
       </div>

@@ -1,8 +1,6 @@
 .autonomous-run {
   margin: 0 0 24px;
   min-width: 0;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 48px;
 }
 .autonomous-run-toggle {
   display: flex;

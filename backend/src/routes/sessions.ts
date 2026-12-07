@@ -400,8 +400,16 @@ export function sessionRoutes(app: FastifyInstance, context: Context) {
   });
   app.get('/api/sessions/:id/turns', async request => {
     const { id } = identifier.parse(request.params);
+    const { full } = z.object({ full: z.enum(['1', 'true']).optional() }).parse(request.query ?? {});
     sessionFor(context, id, request.user.id);
-    return turns.list(id);
+    return full ? turns.list(id) : turns.listSummaries(id);
+  });
+  app.get('/api/sessions/:id/turns/:turnId', async request => {
+    const { id, turnId } = z.object({ id: z.uuid(), turnId: z.uuid() }).parse(request.params);
+    sessionFor(context, id, request.user.id);
+    const turn = turns.get(id, turnId);
+    if (!turn) throw new HttpError(404, '轮次不存在');
+    return turn;
   });
   app.get('/api/sessions/:id/runtime', async request => {
     const { id } = identifier.parse(request.params);

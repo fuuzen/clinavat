@@ -64,8 +64,6 @@
   border-color: color-mix(in srgb, var(--accent) 30%, var(--line));
   border-left: 3px solid color-mix(in srgb, var(--accent) 72%, var(--line));
   background: color-mix(in srgb, var(--accent) 4%, var(--panel));
-  content-visibility: auto;
-  contain-intrinsic-size: auto 120px;
 }
 .btw-inline-title {
   display: inline-flex;

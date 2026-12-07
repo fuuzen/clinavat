@@ -209,6 +209,8 @@ export interface Turn {
   orchestration_mode?: OrchestrationMode | null;
   status: "running" | "pausing" | "paused" | "completed" | "interrupted" | "error";
   items: ActivityItem[];
+  /** False when historical turn items were omitted from the summary list and should be loaded on expand. */
+  items_loaded?: boolean;
   /** Where the turn ends in the CLI's history; only turns that have one can be branched from. */
   native_ref?: string | null;
 }

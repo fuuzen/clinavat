@@ -1,11 +1,6 @@
 .turn-process {
   margin: -10px 0 24px;
   min-width: 0;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 44px;
-}
-.turn-process.turn-process-latest {
-  content-visibility: visible;
 }
 .activity-toggle {
   display: flex;
@@ -206,6 +201,11 @@
   color: var(--muted);
   font-size: 12px;
   padding: 2px 0 10px;
+}
+.activity-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .execution-group {
   margin-bottom: 9px;

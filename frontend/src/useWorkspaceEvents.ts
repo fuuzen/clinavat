@@ -47,6 +47,22 @@ export function useWorkspaceEvents({
     void refreshApprovals();
     let source: EventSource;
     let stallTimer: ReturnType<typeof setTimeout> | undefined;
+    let reloadTimer: ReturnType<typeof setTimeout> | undefined;
+    let reloadTargetSession = "";
+    let hasConnected = false;
+    function scheduleReloadMessages(sessionId: string, reportErrors = false) {
+      if (!sessionId) return;
+      reloadTargetSession = sessionId;
+      if (reloadTimer) clearTimeout(reloadTimer);
+      reloadTimer = setTimeout(() => {
+        reloadTimer = undefined;
+        const target = reloadTargetSession;
+        if (!target || target !== selectedSessionRef.current) return;
+        void reloadMessages(target).catch((cause) => {
+          if (reportErrors) notify(errorText(cause));
+        });
+      }, 60);
+    }
     // A proxy can keep the stream open while no longer forwarding it, and EventSource never notices.
     // The server sends a heartbeat event every 20 seconds, so a silent minute means the stream has stalled.
     function watchStall() {
@@ -62,10 +78,14 @@ export function useWorkspaceEvents({
       source.onopen = () => {
         watchStall();
         setStreamConnected(true);
+        const reconnected = hasConnected;
+        hasConnected = true;
+        // Skip duplicate hydration on initial connect; App/SessionWindow already loads overview, approvals and session history.
+        if (!reconnected) return;
         void refresh().catch(() => {});
         void refreshApprovals();
         if (selectedSessionRef.current)
-          void reloadMessages(selectedSessionRef.current).catch(() => {});
+          scheduleReloadMessages(selectedSessionRef.current);
       };
       source.onerror = () => {
         setStreamConnected(false);
@@ -163,9 +183,7 @@ export function useWorkspaceEvents({
       if (data.type === "message" && current) {
         setStreaming("");
         if (object.role === "user") setTools([]);
-        void reloadMessages(selectedSessionRef.current).catch((cause) =>
-          notify(errorText(cause)),
-        );
+        scheduleReloadMessages(selectedSessionRef.current, true);
       }
       if (data.type === "slot-usage" && object.usage)
         receiveSlotUsage(object.usage as SlotUsage);
@@ -187,9 +205,7 @@ export function useWorkspaceEvents({
         setInspectorRefresh((value) => value + 1);
       if (data.type === "done" && current) {
         setStreaming("");
-        void reloadMessages(selectedSessionRef.current).catch((cause) =>
-          notify(errorText(cause)),
-        );
+        scheduleReloadMessages(selectedSessionRef.current, true);
         void refreshApprovals();
       }
       if (data.type === "notice")
@@ -202,12 +218,13 @@ export function useWorkspaceEvents({
             : String(object.message || object.error || "任务执行失败"),
         );
         if (current)
-          void reloadMessages(selectedSessionRef.current).catch(() => {});
+          scheduleReloadMessages(selectedSessionRef.current);
       }
     }
     connect();
     return () => {
       clearTimeout(stallTimer);
+      clearTimeout(reloadTimer);
       source.close();
       setStreamConnected(false);
       if (refreshTimer.current) {

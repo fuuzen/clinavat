@@ -98,10 +98,30 @@
   padding: 0 5px;
   color: var(--muted);
 }
+.history-window-bar {
+  display: flex;
+  justify-content: center;
+  margin: 0 0 22px;
+}
+.history-window-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 12px;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+.history-window-button:hover {
+  background: var(--hover);
+  border-color: var(--line-strong);
+  color: var(--text);
+}
 .message {
   padding: 0 0 29px;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 140px;
 }
 .message-author {
   display: flex;

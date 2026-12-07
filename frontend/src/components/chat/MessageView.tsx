@@ -33,12 +33,27 @@ function Collapsible({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     const element = content.current;
     if (!element) return;
-    const measure = () => setOverflowing(element.scrollHeight > collapseAbove);
+    let frame = 0;
+    const measure = () => {
+      if (!element.isConnected) return;
+      const next = element.scrollHeight > collapseAbove;
+      setOverflowing((previous) => (previous === next ? previous : next));
+    };
+    const scheduleMeasure = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        measure();
+      });
+    };
     measure();
     // The inner content changes size with the column width and with diagrams finishing their rendering.
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(scheduleMeasure);
     observer.observe(element.firstElementChild ?? element);
-    return () => observer.disconnect();
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
   }, []);
   const collapsed = overflowing && !expanded;
   function toggle() {
@@ -121,16 +136,7 @@ export function AuthorMetaBadges({ meta }: { meta?: TurnAuthorMeta }) {
   );
 }
 
-const MessageView = memo(function MessageView({
-  message,
-  username,
-  agentName,
-  engine,
-  authorMeta,
-  pendingSteer,
-  forkTurn,
-  onFork,
-}: {
+interface MessageViewProps {
   message: Message;
   username: string;
   agentName: string;
@@ -141,7 +147,41 @@ const MessageView = memo(function MessageView({
   /** The finished turn that can be branched from this assistant message. */
   forkTurn?: Turn;
   onFork?: (turn: Turn) => void;
-}) {
+}
+
+function sameAuthorMeta(a?: TurnAuthorMeta, b?: TurnAuthorMeta): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.modelLabel === b.modelLabel
+    && a.effortLabel === b.effortLabel
+    && a.tierLabel === b.tierLabel
+    && a.tierFast === b.tierFast
+    && a.workModeLabel === b.workModeLabel;
+}
+
+function areMessageViewPropsEqual(previous: MessageViewProps, next: MessageViewProps): boolean {
+  return previous.message === next.message
+    && previous.username === next.username
+    && previous.agentName === next.agentName
+    && previous.engine === next.engine
+    && previous.pendingSteer === next.pendingSteer
+    && previous.onFork === next.onFork
+    && previous.forkTurn?.id === next.forkTurn?.id
+    && previous.forkTurn?.native_ref === next.forkTurn?.native_ref
+    && previous.forkTurn?.status === next.forkTurn?.status
+    && sameAuthorMeta(previous.authorMeta, next.authorMeta);
+}
+
+const MessageView = memo(function MessageView({
+  message,
+  username,
+  agentName,
+  engine,
+  authorMeta,
+  pendingSteer,
+  forkTurn,
+  onFork,
+}: MessageViewProps) {
   const user = message.role === "user";
   // A master's task to its child, or the children's reports to their master: written by agents, not by the user.
   const source = user ? message.source : undefined;
@@ -191,6 +231,6 @@ const MessageView = memo(function MessageView({
       )}
     </article>
   );
-});
+}, areMessageViewPropsEqual);
 
 export default MessageView;

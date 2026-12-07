@@ -89,7 +89,7 @@ export default function SessionWindow({ target, overview, setOverview, onRefresh
   }, [session?.title, target.title, project?.name, siteSettings.name]);
 
   const { sending, beginSend } = usePendingSends(resolvedProjectId, sessionId);
-  const { messages, turns, reloadMessages, receiveTurn, resetHistory } = useConversationHistory(selectedSessionRef);
+  const { messages, turns, reloadMessages, loadTurnItems, receiveTurn, resetHistory } = useConversationHistory(selectedSessionRef);
   const receiveMaintenance = useCallback((maintenance: MaintenanceState) => {
     setOverview((current) => (current ? { ...current, maintenance } : current));
   }, [setOverview]);
@@ -272,6 +272,7 @@ export default function SessionWindow({ target, overview, setOverview, onRefresh
         syncProgress={project && syncProgress[project.id]}
         messages={messages}
         turns={turns}
+        onLoadTurnItems={loadTurnItems}
         streaming={streaming}
         tools={tools}
         approvals={approvals}

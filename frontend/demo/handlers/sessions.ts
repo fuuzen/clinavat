@@ -217,6 +217,10 @@ export const sessionHandlers = [
   }),
   http.get("/api/sessions/:id/turns", ({ params }) =>
     HttpResponse.json(db.turns.filter((turn) => turn.session_id === params.id))),
+  http.get("/api/sessions/:id/turns/:turnId", ({ params }) => {
+    const turn = db.turns.find((item) => item.session_id === params.id && item.id === params.turnId);
+    return turn ? HttpResponse.json({ ...turn, items_loaded: true }) : fail(404, "轮次不存在");
+  }),
   http.post("/api/sessions/:id/messages", async ({ params, request }) => {
     const session = findSession(String(params.id));
     if (!session) return fail(404, "对话不存在");

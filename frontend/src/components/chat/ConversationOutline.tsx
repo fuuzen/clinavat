@@ -9,6 +9,7 @@ interface Props {
   turns: Turn[];
   scrollRef: RefObject<HTMLDivElement | null>;
   onNavigate: () => void;
+  onRevealAnchor?: (domId: string) => boolean;
 }
 
 const statusNames: Record<OutlineStatus, string> = {
@@ -29,7 +30,7 @@ function displayDate(value: string) {
   });
 }
 
-const ConversationOutline = memo(function ConversationOutline({ messages, turns, scrollRef, onNavigate }: Props) {
+const ConversationOutline = memo(function ConversationOutline({ messages, turns, scrollRef, onNavigate, onRevealAnchor }: Props) {
   const { entries, currentId, setCurrentId } = useConversationOutline(messages, turns, scrollRef);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [previewTop, setPreviewTop] = useState(0);
@@ -117,24 +118,38 @@ const ConversationOutline = memo(function ConversationOutline({ messages, turns,
 
   function navigate(id: string) {
     const scroll = scrollRef.current;
-    const target = document.getElementById(id);
-    if (!scroll || !target || !scroll.contains(target)) return;
+    if (!scroll) return;
+    let target = document.getElementById(id);
+    const revealed = (!target || !scroll.contains(target)) && !!onRevealAnchor?.(id);
+    if (!revealed && (!target || !scroll.contains(target))) return;
     onNavigate();
     close();
-    // Expand collapsed autonomous runs first; hidden targets have no layout to scroll to.
-    for (let details = target.closest<HTMLElement>(".autonomous-run-details[hidden]"); details;
-      details = details.parentElement?.closest<HTMLElement>(".autonomous-run-details[hidden]") ?? null) {
-      details.closest(".autonomous-run")?.querySelector<HTMLButtonElement>('.autonomous-run-toggle[aria-expanded="false"]')?.click();
-    }
-    // Stop following new output before scrolling; animation can re-enable following near the bottom.
-    window.requestAnimationFrame(() => {
-      // Expanding a lazy autonomous run replaces the stub anchor with the real message node.
+    const scrollToResolved = (attemptsLeft: number) => {
       const resolved = document.getElementById(id);
-      if (!resolved || !scroll.contains(resolved)) return;
-      scroll.scrollTo({ top: scroll.scrollTop + resolved.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 20, behavior: "instant" });
-      resolved.focus({ preventScroll: true });
-      setCurrentId(id);
-    });
+      if (!resolved || !scroll.contains(resolved)) {
+        if (attemptsLeft > 0) window.requestAnimationFrame(() => scrollToResolved(attemptsLeft - 1));
+        return;
+      }
+      // Expand collapsed autonomous runs first; hidden targets have no layout to scroll to.
+      let expanded = false;
+      for (let details = resolved.closest<HTMLElement>(".autonomous-run-details[hidden]"); details;
+        details = details.parentElement?.closest<HTMLElement>(".autonomous-run-details[hidden]") ?? null) {
+        details.closest(".autonomous-run")?.querySelector<HTMLButtonElement>('.autonomous-run-toggle[aria-expanded="false"]')?.click();
+        expanded = true;
+      }
+      const finalize = () => {
+        const current = document.getElementById(id);
+        if (!current || !scroll.contains(current)) return;
+        onNavigate();
+        scroll.scrollTo({ top: scroll.scrollTop + current.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 20, behavior: "instant" });
+        current.focus({ preventScroll: true });
+        setCurrentId(id);
+      };
+      if (expanded) window.requestAnimationFrame(finalize);
+      else finalize();
+    };
+    // Stop following new output before scrolling; wait until React commits when newly revealing windowed history.
+    window.requestAnimationFrame(() => scrollToResolved(revealed ? 12 : 0));
   }
 
   if (!entries.length) return null;

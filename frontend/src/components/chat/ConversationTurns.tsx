@@ -1,4 +1,5 @@
-import { Fragment, memo, useCallback, useMemo, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useMemo, type ReactNode, type RefObject } from "react";
+import { ChevronUp } from "lucide-react";
 import type { AgentModel, AgentPreference, Message, Session, ToolEvent, Turn } from "../../types";
 import ExecutionGroup from "./ExecutionGroup";
 import MessageView, { AgentAvatar, AuthorMetaBadges, Markdown } from "./MessageView";
@@ -6,6 +7,7 @@ import TurnProcess, { type TurnContextUsage } from "./TurnProcess";
 import AutonomousRunGroup, { CycleNoticeFrame } from "./agents/AutonomousRunGroup";
 import { buildConversationBlocks, type ConversationBlock } from "./agents/autonomousRuns";
 import { planConversationTurns } from "./native/turnSegments";
+import { useTimelineWindow, type TimelineEntry } from "./native/useTimelineWindow";
 import BtwExchangeCard from "./native/BtwPanel";
 import type { BtwExchange } from "./native/btwTypes";
 import { inferFallbackContextWindow, resolveTurnAuthorMeta, type TurnAuthorMeta } from "./turnMeta";
@@ -15,6 +17,11 @@ import { engineLabel, type AgentEngine } from "../../engines";
 interface Props {
   messages: Message[];
   turns: Turn[];
+  onLoadTurnItems?: (sessionId: string, turnId: string) => Promise<void>;
+  scrollRef?: RefObject<HTMLDivElement | null>;
+  stickToBottomRef?: RefObject<boolean>;
+  onUnstickBottom?: () => void;
+  revealAnchorRef?: RefObject<((domId: string) => boolean) | null>;
   session?: Session;
   models?: AgentModel[];
   preference?: AgentPreference;
@@ -30,11 +37,6 @@ interface Props {
 }
 
 const finished = new Set<Turn["status"]>(["completed", "interrupted", "error"]);
-
-type TimelineEntry =
-  | { kind: "block"; key: string; block: ConversationBlock }
-  | { kind: "turn"; key: string; turn: Turn }
-  | { kind: "btw"; key: string; exchange: BtwExchange };
 
 function blockTimestamp(block: ConversationBlock): number {
   const first = block.kind === "run" ? block.cycles[0]?.messages[0] : block.messages[0];
@@ -85,6 +87,11 @@ function buildChronologicalTimeline(
 const ConversationHistory = memo(function ConversationHistory({
   messages,
   turns,
+  onLoadTurnItems,
+  scrollRef,
+  stickToBottomRef,
+  onUnstickBottom,
+  revealAnchorRef,
   session,
   models,
   preference,
@@ -100,6 +107,11 @@ const ConversationHistory = memo(function ConversationHistory({
 }: {
   messages: Message[];
   turns: Turn[];
+  onLoadTurnItems?: (sessionId: string, turnId: string) => Promise<void>;
+  scrollRef?: RefObject<HTMLDivElement | null>;
+  stickToBottomRef?: RefObject<boolean>;
+  onUnstickBottom?: () => void;
+  revealAnchorRef?: RefObject<((domId: string) => boolean) | null>;
   session?: Session;
   models?: AgentModel[];
   preference?: AgentPreference;
@@ -119,6 +131,14 @@ const ConversationHistory = memo(function ConversationHistory({
     () => buildChronologicalTimeline(blocks, plan.unanchoredTurns, btwExchanges),
     [blocks, plan.unanchoredTurns, btwExchanges],
   );
+  const { visibleTimeline, hiddenCount, nextBatchCount, loadEarlier } = useTimelineWindow({
+    sessionId: session?.id,
+    timeline,
+    scrollRef,
+    stickToBottomRef,
+    onUnstickBottom,
+    revealAnchorRef,
+  });
   const latestTurnProcessKey = useMemo(() => {
     let latest: string | null = null;
     for (const item of timeline) {
@@ -173,6 +193,7 @@ const ConversationHistory = memo(function ConversationHistory({
           turn={segment.turn}
           segment={segment}
           contextUsage={segment.key === latestTurnProcessKey ? contextUsage : undefined}
+          onLoadItems={onLoadTurnItems}
         />
       ))}
       <MessageView
@@ -191,14 +212,23 @@ const ConversationHistory = memo(function ConversationHistory({
           turn={segment.turn}
           segment={segment}
           contextUsage={segment.key === latestTurnProcessKey ? contextUsage : undefined}
+          onLoadItems={onLoadTurnItems}
         />
       ))}
     </Fragment>
-  ), [plan, latestTurnProcessKey, contextUsage, username, agentName, engine, authorMetaByMessage, forkable, onFork]);
+  ), [plan, latestTurnProcessKey, contextUsage, onLoadTurnItems, username, agentName, engine, authorMetaByMessage, forkable, onFork]);
 
   return (
     <>
-      {timeline.map((item) => {
+      {hiddenCount > 0 && (
+        <div className="history-window-bar">
+          <button type="button" className="history-window-button" onClick={() => loadEarlier()}>
+            <ChevronUp size={13} aria-hidden="true" />
+            <span>显示更早的 {nextBatchCount} 条记录（还有 {hiddenCount} 条）</span>
+          </button>
+        </div>
+      )}
+      {visibleTimeline.map((item) => {
         if (item.kind === "btw") {
           return (
             <BtwExchangeCard
@@ -216,6 +246,7 @@ const ConversationHistory = memo(function ConversationHistory({
               <TurnProcess
                 turn={item.turn}
                 contextUsage={`unanchored:${item.turn.id}` === latestTurnProcessKey ? contextUsage : undefined}
+                onLoadItems={onLoadTurnItems}
               />
             </div>
           );
@@ -256,6 +287,11 @@ const ConversationTurns = memo(function ConversationTurns(props: Props) {
       <ConversationHistory
         messages={props.messages}
         turns={props.turns}
+        onLoadTurnItems={props.onLoadTurnItems}
+        scrollRef={props.scrollRef}
+        stickToBottomRef={props.stickToBottomRef}
+        onUnstickBottom={props.onUnstickBottom}
+        revealAnchorRef={props.revealAnchorRef}
         session={props.session}
         models={props.models}
         preference={props.preference}

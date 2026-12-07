@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Store } from './database.js';
 import { copyImages } from './message-images.js';
+import { sanitizeBase64InText, sanitizeToolOutput, sanitizeTurnItems, summarizeTurnItems, truncatedBanner } from './db/conversation-items.js';
 
 export interface ActivityItem {
   id: string;
@@ -45,13 +46,21 @@ export interface ConversationTurn {
   native_inspect_tools: number;
   status: 'running' | 'pausing' | 'paused' | 'completed' | 'interrupted' | 'error';
   items: ActivityItem[];
+  /** False when historical turn items were omitted from a summary list and should be loaded on demand. */
+  items_loaded?: boolean;
 }
 
-type StoredTurn = Omit<ConversationTurn, 'items'> & { items: string };
+type StoredTurn = Omit<ConversationTurn, 'items' | 'items_loaded'> & { items: string };
+type StoredSummaryTurn = Omit<ConversationTurn, 'items' | 'items_loaded'> & {
+  items: string | null;
+  user_message_source: string | null;
+  user_message_missing: number;
+  items_empty: number;
+};
 interface PendingTurn { turn: ConversationTurn; timer?: NodeJS.Timeout }
 const outputLimit = 128 * 1024;
 const turnTextLimit = 2 * 1024 * 1024;
-const truncated = '[此前输出已截断]\n';
+const truncated = truncatedBanner;
 const tail = (text: string, limit: number) => text.length > limit ? truncated + text.slice(-limit) : text;
 /** Turn-level singleton items that always stay at the end of a turn, never sealed inside an earlier steer segment. */
 const isTurnTailItem = (item: Pick<ActivityItem, 'id'>) => item.id === 'turn-diff' || item.id === 'native-plan';
@@ -90,6 +99,68 @@ export class ConversationStore {
     return this.store.all<StoredTurn>('SELECT * FROM session_turns WHERE session_id=? ORDER BY rowid', sessionId)
       .map(row => this.active.get(sessionId)?.turn.id === row.id
         ? this.active.get(sessionId)!.turn : { ...row, items: JSON.parse(row.items) as ActivityItem[] });
+  }
+
+  /**
+   * Lists turns for initial UI hydration without shipping multi-megabyte tool payloads for collapsed historical turns.
+   * Active turns keep full items; steered, report-linked, or unanchored finished turns keep only lightweight structural metadata.
+   */
+  listSummaries(sessionId: string): ConversationTurn[] {
+    const activeTurn = this.active.get(sessionId)?.turn;
+    const rows = this.store.all<StoredSummaryTurn>(
+      `SELECT
+        t.id, t.session_id, t.user_message_id, t.assistant_message_id,
+        t.started_at, t.completed_at, t.duration_ms, t.paused_at, t.paused_ms,
+        t.slot_id, t.credential_revision, t.model, t.reasoning_effort, t.service_tier,
+        t.agent_mode, t.orchestration_mode, t.native_ref, t.native_session_id,
+        t.native_inspect_tools, t.status,
+        m.source AS user_message_source,
+        CASE WHEN m.id IS NULL THEN 1 ELSE 0 END AS user_message_missing,
+        CASE WHEN length(t.items) <= 2 THEN 1 ELSE 0 END AS items_empty,
+        CASE
+          WHEN t.status IN ('running', 'pausing', 'paused')
+            OR instr(t.items, '"steer"') > 0
+            OR m.source = 'report'
+            OR m.id IS NULL
+            OR t.assistant_message_id IS NULL
+          THEN t.items
+          ELSE NULL
+        END AS items
+      FROM session_turns t
+      LEFT JOIN messages m ON m.id = t.user_message_id
+      WHERE t.session_id = ?
+      ORDER BY t.rowid`,
+      sessionId,
+    );
+    return rows.map(({ user_message_source, user_message_missing, items_empty, items, ...base }) => {
+      if (activeTurn?.id === base.id) return { ...activeTurn, items_loaded: true };
+      if (base.status === 'running' || base.status === 'pausing' || base.status === 'paused') {
+        return { ...base, items: items ? (JSON.parse(items) as ActivityItem[]) : [], items_loaded: true };
+      }
+      if (items_empty) return { ...base, items: [], items_loaded: true };
+      if (items === null) return { ...base, items: [], items_loaded: false };
+      const parsed = JSON.parse(items) as ActivityItem[];
+      return {
+        ...base,
+        items: summarizeTurnItems(parsed, {
+          isReport: user_message_source === 'report',
+          needsPreview: Boolean(user_message_missing) || !base.assistant_message_id,
+        }),
+        items_loaded: false,
+      };
+    });
+  }
+
+  get(sessionId: string, turnId: string): ConversationTurn | null {
+    const activeTurn = this.active.get(sessionId)?.turn;
+    if (activeTurn?.id === turnId) return { ...activeTurn, items_loaded: true };
+    const row = this.store.get<StoredTurn>('SELECT * FROM session_turns WHERE id=? AND session_id=?', turnId, sessionId);
+    if (!row) return null;
+    return {
+      ...row,
+      items: sanitizeTurnItems(JSON.parse(row.items) as ActivityItem[]),
+      items_loaded: true,
+    };
   }
 
   start(
@@ -158,14 +229,13 @@ export class ConversationStore {
     const existing = pending.turn.items.find(item => item.id === id);
     if (type === 'tool') {
       const previous = existing?.tool;
-      const update = typeof payload.output === 'string' ? payload.output
-        : payload.output !== undefined ? JSON.stringify(payload.output) : undefined;
-      const output = payload.append === true && update !== undefined
-        ? (previous?.output || '') + update : update ?? previous?.output;
+      const update = sanitizeToolOutput(payload.output);
+      const combined = payload.append === true && update !== undefined
+        ? sanitizeBase64InText((previous?.output || '') + update) : update ?? previous?.output;
       const tool: ActivityItem['tool'] = {
         id, name: String(payload.name || payload.tool || previous?.name || '工具调用'),
         input: payload.input ?? previous?.input,
-        output: output === undefined ? undefined : tail(output, outputLimit),
+        output: combined === undefined ? undefined : tail(combined, outputLimit),
         status: typeof payload.status === 'string' ? payload.status : previous?.status,
         agent: typeof payload.agent === 'string' ? payload.agent : previous?.agent,
       };

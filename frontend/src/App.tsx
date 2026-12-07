@@ -68,7 +68,7 @@ export default function App() {
     project, session, select, openSession, archiveSession, handleSessionDeleted, clearOpenedArchived,
   } = useSelectedSession({ overview, setOverview, sendRequestRef, onNavigate: closeAdmin, refresh, notify });
   const { sending, beginSend, clearPendingSends } = usePendingSends(projectId, sessionId);
-  const { messages, turns, reloadMessages, receiveTurn, resetHistory } = useConversationHistory(selectedSessionRef);
+  const { messages, turns, reloadMessages, loadTurnItems, receiveTurn, resetHistory } = useConversationHistory(selectedSessionRef);
   const receiveMaintenance = useCallback((maintenance: MaintenanceState) => {
     setOverview((current) => (current ? { ...current, maintenance } : current));
   }, []);
@@ -389,6 +389,7 @@ export default function App() {
           syncProgress={project && syncProgress[project.id]}
           messages={messages}
           turns={turns}
+          onLoadTurnItems={loadTurnItems}
           streaming={streaming}
           tools={tools}
           approvals={approvals}
