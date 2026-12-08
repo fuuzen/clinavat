@@ -120,6 +120,21 @@ function parseJson<T>(raw: string | null | undefined, fallback: T): T {
   }
 }
 
+export function parseAuditReport(raw: string | null | undefined): MilestoneAuditReport | null {
+  const parsed = parseJson<MilestoneAuditReport | null>(raw, null);
+  return parsed && typeof parsed === 'object' && Array.isArray(parsed.entries) ? parsed : null;
+}
+
+/** Rolls back interrupted in-flight milestones so resuming replays the interrupted round instead of skipping it. */
+export function resetInFlightMilestones(context: Context, runId: string): void {
+  context.store.run(
+    `UPDATE teamwork_milestones
+     SET status='pending',audit_round=CASE WHEN audit_round > 0 THEN audit_round - 1 ELSE 0 END,updated_at=datetime('now')
+     WHERE run_id=? AND status IN ('executing','auditing')`,
+    runId,
+  );
+}
+
 export function getTeamworkRow(context: Context, id: string): TeamworkRunRow | undefined {
   return context.store.get<TeamworkRunRow>('SELECT * FROM teamwork_runs WHERE id=?', id);
 }
@@ -180,7 +195,7 @@ export function toTeamworkView(context: Context, row: TeamworkRunRow): TeamworkR
       coderWorktreeState,
       auditRound: item.audit_round,
       maxAuditRounds: item.max_audit_rounds,
-      auditReport: parseJson<MilestoneAuditReport | null>(item.audit_report, null),
+      auditReport: parseAuditReport(item.audit_report),
       summary: item.summary,
       updatedAt: item.updated_at,
     };

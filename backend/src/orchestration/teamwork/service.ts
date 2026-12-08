@@ -17,7 +17,7 @@ import {
 } from './runner.js';
 import {
   activeTeamworkRow, activeTeamworkStatuses, getTeamworkRow, latestTeamworkRow,
-  listTeamworkMilestones, toTeamworkView,
+  listTeamworkMilestones, parseAuditReport, resetInFlightMilestones, toTeamworkView,
   type InterviewQuestion, type TeamworkMilestoneRow, type TeamworkRunRow, type TeamworkRunView, type TeamworkStatus,
 } from './store.js';
 
@@ -181,10 +181,10 @@ export class TeamworkService {
         await entry.done?.catch(() => undefined);
       }
       this.context.store.run(
-        `UPDATE teamwork_runs SET status='paused',detail='已手动暂停；点击「断点继续」可从当前里程碑无缝恢复',updated_at=datetime('now') WHERE id=?`,
+        `UPDATE teamwork_runs SET status='paused',detail='已手动暂停；点击「断点继续」可从当前里程碑无缝恢复',updated_at=datetime('now') WHERE id=? AND status NOT IN ('completed','stopped')`,
         runId,
       );
-      this.context.store.run(`UPDATE teamwork_milestones SET status='pending',updated_at=datetime('now') WHERE run_id=? AND status IN ('executing','auditing')`, runId);
+      resetInFlightMilestones(this.context, runId);
       this.agents.publish(masterId);
       return toTeamworkView(this.context, getTeamworkRow(this.context, runId)!);
     });
@@ -205,7 +205,12 @@ export class TeamworkService {
         this.context.store.run(`UPDATE teamwork_runs SET status='planning',detail='恢复生成规格书与里程碑规划…',updated_at=datetime('now') WHERE id=?`, runId);
         this.launch(user, master, runId, entry => this.runPlanning(user, master, entry));
       } else {
-        this.context.store.run(`UPDATE teamwork_milestones SET status='pending',audit_round=0,updated_at=datetime('now') WHERE run_id=? AND status='failed'`, runId);
+        this.context.store.run(
+          `UPDATE teamwork_milestones SET status='pending',audit_round=0,updated_at=datetime('now')
+           WHERE run_id=? AND (status='failed' OR (status NOT IN ('passed','skipped') AND audit_round >= max_audit_rounds))`,
+          runId,
+        );
+        resetInFlightMilestones(this.context, runId);
         this.context.store.run(`UPDATE teamwork_runs SET status='executing',detail='从断点恢复里程碑执行…',updated_at=datetime('now') WHERE id=?`, runId);
         this.launch(user, master, runId, entry => this.runMilestones(user, master, entry));
       }
@@ -269,6 +274,7 @@ export class TeamworkService {
           `UPDATE teamwork_runs SET status='paused',detail=?,updated_at=datetime('now') WHERE id=? AND status NOT IN ('stopped','completed')`,
           `阶段异常已自动暂停（可点击「断点继续」重试）：${message}`, id,
         );
+        resetInFlightMilestones(this.context, id);
         postTeamworkSystemMessage(this.context, user.id, master.id, `### /teamwork 阶段异常（已暂停保存断点）\n\n原因：${message}`);
       }
       this.agents.publish(master.id);
@@ -282,7 +288,7 @@ export class TeamworkService {
     const row = getTeamworkRow(this.context, entry.id)!;
     const main = projectFor(this.context, master.project_id, user.id);
     const prompt = teamworkInterviewPrompt(row.objective);
-    const child = await spawnTeamworkReadChild(deps, user, master, main, `tw-int-${entry.id.slice(0, 6)}`, 'explorer', prompt);
+    const child = await spawnTeamworkReadChild(deps, user, master, main, `tw-int-${entry.id.slice(0, 6)}-${randomUUID().slice(0, 4)}`.slice(0, 32), 'explorer', prompt);
     entry.childIds.add(child.id);
     try {
       const output = await runTeamworkChildTurn(deps, user, master, child, prompt, entry.controller.signal);
@@ -304,7 +310,7 @@ export class TeamworkService {
     const questions = row.interview_questions ? JSON.parse(row.interview_questions) as InterviewQuestion[] : [];
     const answers = row.interview_answers ? JSON.parse(row.interview_answers) as Record<string, string> : {};
     const prompt = teamworkPlanPrompt(row.objective, questions, answers, revisionFeedback, row.spec_markdown);
-    const child = await spawnTeamworkReadChild(deps, user, master, main, `tw-plan-${entry.id.slice(0, 6)}-${Date.now().toString(36).slice(-3)}`.slice(0, 32), 'explorer', prompt);
+    const child = await spawnTeamworkReadChild(deps, user, master, main, `tw-plan-${entry.id.slice(0, 6)}-${randomUUID().slice(0, 4)}`.slice(0, 32), 'explorer', prompt);
     entry.childIds.add(child.id);
     try {
       const output = await runTeamworkChildTurn(deps, user, master, child, prompt, entry.controller.signal);
@@ -380,18 +386,20 @@ export class TeamworkService {
       `UPDATE teamwork_runs SET status='executing',current_milestone_seq=?,detail=?,updated_at=datetime('now') WHERE id=?`,
       milestone.seq, `正在执行里程碑 M${milestone.seq}：${milestone.title}`, run.id,
     );
-    this.context.store.run(`UPDATE teamwork_milestones SET status='executing',updated_at=datetime('now') WHERE id=?`, milestone.id);
     this.agents.publish(master.id);
 
     const coder = await ensureMilestoneCoder(deps, user, master, main, run, milestone);
     entry.childIds.add(coder.id);
-    let reworkFeedback: string | undefined;
+    const previousAudit = parseAuditReport(milestone.audit_report);
+    let reworkFeedback: string | undefined = previousAudit && !previousAudit.passed ? formatAuditRework(previousAudit) : undefined;
     let lastCoderReport = '';
+    const maxRounds = Math.max(1, milestone.max_audit_rounds);
+    const startRound = milestone.audit_round >= maxRounds ? 1 : Math.max(1, milestone.audit_round + 1);
 
-    for (let round = Math.max(1, milestone.audit_round + 1); round <= milestone.max_audit_rounds; round++) {
+    for (let round = startRound; round <= maxRounds; round++) {
       if (signal.aborted) return false;
       this.context.store.run(`UPDATE teamwork_runs SET status='executing',detail=?,updated_at=datetime('now') WHERE id=?`,
-        `M${milestone.seq} 第 ${round}/${milestone.max_audit_rounds} 轮编码实施中…`, run.id);
+        `M${milestone.seq} 第 ${round}/${maxRounds} 轮编码实施中…`, run.id);
       this.context.store.run(`UPDATE teamwork_milestones SET status='executing',audit_round=?,updated_at=datetime('now') WHERE id=?`, round, milestone.id);
       this.agents.publish(master.id);
 
@@ -420,7 +428,7 @@ export class TeamworkService {
 
       if (signal.aborted) return false;
       this.context.store.run(`UPDATE teamwork_runs SET status='auditing',detail=?,updated_at=datetime('now') WHERE id=?`,
-        `M${milestone.seq} 第 ${round}/${milestone.max_audit_rounds} 轮独立审计中（Critic / Challenger / Auditor）…`, run.id);
+        `M${milestone.seq} 第 ${round}/${maxRounds} 轮独立审计中（Critic / Challenger / Auditor）…`, run.id);
       this.context.store.run(`UPDATE teamwork_milestones SET status='auditing',updated_at=datetime('now') WHERE id=?`, milestone.id);
       this.agents.publish(master.id);
 
@@ -436,6 +444,7 @@ export class TeamworkService {
         },
         { user, master, main, run, milestone, round, branch: branchInfo.branch, base: branchInfo.base, checksNote, signal },
       );
+      if (signal.aborted) return false;
       this.context.store.run(
         `UPDATE teamwork_milestones SET audit_report=?,updated_at=datetime('now') WHERE id=?`,
         JSON.stringify(auditReport), milestone.id,
@@ -446,6 +455,7 @@ export class TeamworkService {
         if (coder.agent_isolation === 'worktree') {
           const merged = await this.agents.merge(coder, 'merge', 'abort', `feat(teamwork): complete M${milestone.seq} ${milestone.title}`);
           if (merged.status !== 'merged') {
+            resetInFlightMilestones(this.context, run.id);
             this.context.store.run(
               `UPDATE teamwork_runs SET status='paused',detail=?,updated_at=datetime('now') WHERE id=?`,
               `里程碑 M${milestone.seq} 审计已通过但合并存在冲突（${merged.files?.join('、') || merged.detail || ''}），请处理后点击「断点继续」`, run.id,
@@ -462,11 +472,11 @@ export class TeamworkService {
         return true;
       }
 
-      if (round >= milestone.max_audit_rounds) {
+      if (round >= maxRounds) {
         this.context.store.run(`UPDATE teamwork_milestones SET status='failed',updated_at=datetime('now') WHERE id=?`, milestone.id);
         this.context.store.run(
           `UPDATE teamwork_runs SET status='paused',detail=?,updated_at=datetime('now') WHERE id=?`,
-          `里程碑 M${milestone.seq} 经 ${milestone.max_audit_rounds} 轮三方审计仍有阻断项，已暂停待人工核查`, run.id,
+          `里程碑 M${milestone.seq} 经 ${maxRounds} 轮三方审计仍有阻断项，已暂停待人工核查`, run.id,
         );
         postTeamworkSystemMessage(this.context, user.id, master.id, [
           `### /teamwork 里程碑 M${milestone.seq} 审计未通过（已暂停保存断点）`,
@@ -477,6 +487,9 @@ export class TeamworkService {
         return false;
       }
       reworkFeedback = formatAuditRework(auditReport);
+    }
+    if (!signal.aborted) {
+      throw new Error(`里程碑 M${milestone.seq} 未能启动执行轮次（round=${startRound}/${maxRounds}）`);
     }
     return false;
   }

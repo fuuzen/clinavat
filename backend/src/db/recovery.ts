@@ -37,7 +37,12 @@ export function runStartupRecovery(store: Store): void {
      WHERE status IN ('planning','executing','auditing') OR (status='interviewing' AND interview_questions IS NULL)`,
     interruptedAt,
   );
-  store.run(`UPDATE teamwork_milestones SET status='pending',updated_at=? WHERE status IN ('executing','auditing')`, interruptedAt);
+  store.run(
+    `UPDATE teamwork_milestones
+     SET status='pending',audit_round=CASE WHEN audit_round > 0 THEN audit_round - 1 ELSE 0 END,updated_at=?
+     WHERE status IN ('executing','auditing')`,
+    interruptedAt,
+  );
   const stoppedMonitors = store.all<{ master_session_id: string; name: string }>(
     "SELECT master_session_id,name FROM agent_monitors WHERE status='running'",
   );

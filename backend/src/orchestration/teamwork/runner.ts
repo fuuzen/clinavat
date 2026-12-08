@@ -32,7 +32,7 @@ export async function ensureMilestoneCoder(
     const existing = deps.context.store.get<Session>('SELECT * FROM sessions WHERE id=? AND archived_at IS NULL', milestone.coder_session_id);
     if (existing) return existing;
   }
-  const name = `tw-m${milestone.seq}-${run.id.slice(0, 6)}-${Date.now().toString(36).slice(-3)}`.slice(0, 32);
+  const name = `tw-m${milestone.seq}-${run.id.slice(0, 6)}-${randomUUID().slice(0, 4)}`.slice(0, 32);
   const engines = availableEngines(deps.context, user.id);
   const resolved = deps.roster.resolve(master, toolInputs.start_agent.parse({
     name, profile: 'coder', access: 'write', isolation: 'worktree', prompt: milestone.title, notify: false,

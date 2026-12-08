@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Project, Session, User } from '../../models.js';
 import type { Context } from '../../context.js';
 import type { AgentTasks } from '../tasks.js';
@@ -47,7 +48,8 @@ export async function runMilestoneAudit(
 
   const runOne = async (role: TeamworkAuditRole): Promise<MilestoneAuditEntry> => {
     const prompt = teamworkAuditPrompt(role, run, milestone, branch, base, checksNote);
-    const child = await deps.spawnReadChild(user, master, main, `tw-m${milestone.seq}-${role.slice(0, 4)}-${tag}-r${round}`.slice(0, 32), role, prompt);
+    const childName = `tw-m${milestone.seq}-${role.slice(0, 4)}-${tag}-r${round}-${randomUUID().slice(0, 4)}`.slice(0, 32);
+    const child = await deps.spawnReadChild(user, master, main, childName, role, prompt);
     deps.trackChild(child.id);
     try {
       const text = await deps.runAndRead(user, master, child, prompt, signal);
