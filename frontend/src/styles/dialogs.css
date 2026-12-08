@@ -386,6 +386,16 @@
   font-size: 12px;
   color: var(--text-secondary);
   font-family: var(--mono);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.sync-manage-usage > svg {
+  flex: none;
+}
+.sync-manage-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .sync-manage-actions {
   display: flex;

@@ -1,6 +1,6 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { FolderPlus, LoaderCircle, Plus, ShieldCheck, WifiOff } from "lucide-react";
-import { errorText, post } from "../../api";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { ArrowLeft, ArrowRight, FolderPlus, LoaderCircle, Plus, ShieldCheck, WifiOff } from "lucide-react";
+import { api, errorText, post } from "../../api";
 import type { ClientProjectMode, DevHost, Overview, Project, SyncScan } from "../../types";
 import { Modal } from "../Dialogs";
 import {
@@ -10,7 +10,7 @@ import {
   isWindowsPlatform,
 } from "../hosts/client-device";
 import DirectoryCombobox, { isAbsoluteDirectoryPath } from "./DirectoryCombobox";
-import SyncScanSummary from "./SyncScanSummary";
+import SyncRulesPanel, { appendRulePaths } from "./SyncRulesPanel";
 import "../../styles/client-devices.css";
 
 interface Props {
@@ -48,6 +48,7 @@ function hostOptionLabel(host: DevHost): string {
 }
 
 export default function ProjectDialog({ overview, initialHost, onClose, onCreated }: Props) {
+  const [step, setStep] = useState<"info" | "sync">("info");
   const [hostId, setHostId] = useState(
     initialHost?.id || overview.hosts.find((host) => host.kind === "local")?.id || overview.hosts[0]?.id || "",
   );
@@ -59,9 +60,15 @@ export default function ProjectDialog({ overview, initialHost, onClose, onCreate
   const [nameEdited, setNameEdited] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [rules, setRules] = useState("");
+  const [defaults, setDefaults] = useState<string[] | null>(null);
   const [scan, setScan] = useState<SyncScan | null>(null);
-  const [scanFailed, setScanFailed] = useState(false);
-  const [excluded, setExcluded] = useState<Set<string>>(new Set());
+  const [scanning, setScanning] = useState(false);
+  const [scanError, setScanError] = useState("");
+
+  const rulesEditedRef = useRef(false);
+  const loadedTargetKeyRef = useRef("");
+  const scanSeqRef = useRef(0);
 
   const selectedHost = overview.hosts.find((host) => host.id === hostId);
   const local = selectedHost?.kind === "local";
@@ -70,53 +77,73 @@ export default function ProjectDialog({ overview, initialHost, onClose, onCreate
   const windowsClient = client && isWindowsPlatform(selectedHost?.device?.platform);
   const remotePath = normalizedPath(path, windowsClient);
   const projectName = nameEdited ? name : defaultProjectName(remotePath, windowsClient);
-  // Only the first sync of an existing SSH directory is scanned for large outputs.
-  const needsScan = !local && !client && source === "existing";
-  const scanPending = needsScan && !scan && !scanFailed;
+  const usesMirrorSync = (!local && !client) || (client && clientMode === "mirrored");
+  const canScan = !local && !client && source === "existing";
+  const syncTargetKey = `${hostId}\0${source}\0${remotePath}`;
 
   useEffect(() => {
-    setScan(null);
-    setScanFailed(false);
-    setExcluded(new Set());
-  }, [hostId, remotePath, source]);
+    return () => {
+      scanSeqRef.current += 1;
+    };
+  }, []);
 
-  async function scanRemote() {
+  useEffect(() => {
+    scanSeqRef.current += 1;
+    loadedTargetKeyRef.current = "";
+    rulesEditedRef.current = false;
+    setScan(null);
+    setScanning(false);
+    setScanError("");
+    setRules("");
+  }, [syncTargetKey]);
+
+  const runScan = useCallback(async (initial: boolean) => {
+    if (!canScan) return;
+    const seq = ++scanSeqRef.current;
+    setScanning(true);
+    setScanError("");
     try {
       const result = await post<SyncScan>(`/hosts/${hostId}/sync-scan`, { remotePath });
+      if (seq !== scanSeqRef.current) return;
       setScan(result);
-      setExcluded(new Set(result.entries.filter((entry) => entry.tracked === false).map((entry) => entry.path)));
+      if (result.defaults?.length) setDefaults(result.defaults);
+      if (initial && !rulesEditedRef.current) {
+        const untracked = result.entries.filter((entry) => entry.tracked === false).map((entry) => entry.path);
+        setRules(appendRulePaths(result.rules ?? "", untracked));
+      }
     } catch (cause) {
-      setScanFailed(true);
-      setError(`体积扫描失败：${errorText(cause)}。可直接创建项目，不添加排除规则。`);
+      if (seq !== scanSeqRef.current) return;
+      setScanError(`体积扫描失败：${errorText(cause)}。仍可在下方手动编辑排除规则并创建项目。`);
+    } finally {
+      if (seq === scanSeqRef.current) setScanning(false);
     }
+  }, [canScan, hostId, remotePath]);
+
+  useEffect(() => {
+    if (step !== "sync") return;
+    let cancelled = false;
+    if (defaults === null) {
+      api<{ defaults: string[] }>("/sync-rules/defaults").then((result) => {
+        if (!cancelled) setDefaults(result.defaults);
+      }).catch(() => undefined);
+    }
+    if (canScan && loadedTargetKeyRef.current !== syncTargetKey) {
+      loadedTargetKeyRef.current = syncTargetKey;
+      void runScan(true);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [step, canScan, syncTargetKey, defaults, runScan]);
+
+  function handleChangeRules(next: string) {
+    rulesEditedRef.current = true;
+    setRules(next);
   }
 
-  function toggleExcluded(entryPath: string) {
-    setExcluded((current) => {
-      const next = new Set(current);
-      if (next.has(entryPath)) next.delete(entryPath);
-      else next.add(entryPath);
-      return next;
-    });
-  }
-
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    setError("");
-    if ((source === "existing" || local || client) && !isAbsoluteDirectoryPath(path, windowsClient)) {
-      setError(windowsClient
-        ? "请输入有效的 Windows 绝对路径（例如 C:\\Projects\\my-app 或 D:/work/demo）。"
-        : client
-          ? "请输入客户端本机的绝对路径（例如 /Users/name/project）。"
-          : "请输入以 / 开头的绝对路径。");
-      return;
-    }
+  async function createProject() {
     setBusy(true);
-    if (scanPending) {
-      await scanRemote();
-      setBusy(false);
-      return;
-    }
+    setError("");
     try {
       const project = await post<Project>("/projects", {
         name: projectName.trim(),
@@ -125,7 +152,7 @@ export default function ProjectDialog({ overview, initialHost, onClose, onCreate
         ...((source === "existing" || local || client) ? { remotePath } : {}),
         ...(!local && !client && source === "existing" ? { pathMode } : {}),
         ...(client ? { clientMode } : {}),
-        ...(needsScan && excluded.size ? { ignorePaths: [...excluded] } : {}),
+        ...(usesMirrorSync ? { syncRules: rules } : {}),
       });
       onClose();
       await onCreated(project);
@@ -133,6 +160,90 @@ export default function ProjectDialog({ overview, initialHost, onClose, onCreate
       setError(errorText(cause));
       setBusy(false);
     }
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setError("");
+    if (step === "sync") {
+      await createProject();
+      return;
+    }
+    if (!projectName.trim()) {
+      setError("请输入项目名称。");
+      return;
+    }
+    if ((source === "existing" || local || client) && !isAbsoluteDirectoryPath(path, windowsClient)) {
+      setError(windowsClient
+        ? "请输入有效的 Windows 绝对路径（例如 C:\\Projects\\my-app 或 D:/work/demo）。"
+        : client
+          ? "请输入客户端本机的绝对路径（例如 /Users/name/project）。"
+          : "请输入以 / 开头的绝对路径。");
+      return;
+    }
+    if (usesMirrorSync) {
+      setStep("sync");
+      return;
+    }
+    await createProject();
+  }
+
+  if (step === "sync") {
+    const summaryLabel = client
+      ? `客户端镜像同步 · ${remotePath}`
+      : source === "existing"
+        ? `Mutagen 镜像同步 · ${remotePath}`
+        : "Mutagen 镜像同步 · 远端新建目录";
+    return (
+      <Modal
+        title="镜像同步管理"
+        subtitle={projectName.trim()}
+        wide
+        onClose={() => { if (!busy) onClose(); }}
+      >
+        <form className="modal-form" onSubmit={submit}>
+          <SyncRulesPanel
+            summaryLabel={summaryLabel}
+            summaryTitle={remotePath || undefined}
+            canScan={canScan}
+            scan={scan}
+            scanning={scanning}
+            scanError={scanError}
+            onRescan={() => void runScan(false)}
+            rules={rules}
+            onChangeRules={handleChangeRules}
+            defaults={defaults}
+            disabled={busy}
+            scanHeadingPrefix="首次同步约"
+            scanHint="勾选的路径会实时加入下方排除规则，不再同步到号池机；也可以在下方手动补充目录或文件规则。"
+            secondaryHint="点击「创建并开始同步」后，项目会在后台按以上规则完成首次同步；后续可在项目菜单的「镜像同步管理」中继续调整。"
+            autoFocusEditor={!canScan}
+          />
+          {error && <div className="inline-error" role="alert">{error}</div>}
+          <div className="modal-actions">
+            <button
+              type="button"
+              className="button button-ghost modal-action-start"
+              disabled={busy}
+              onClick={() => {
+                setError("");
+                setStep("info");
+              }}
+            >
+              <ArrowLeft size={15} />
+              上一步
+            </button>
+            <button type="button" className="button button-ghost" disabled={busy} onClick={onClose}>
+              取消
+            </button>
+            <button className="button button-primary" disabled={busy || (client && !clientOnline)}>
+              {busy ? <LoaderCircle className="spin" size={15} /> : <Plus size={15} />}
+              {busy ? "正在创建项目…" : "创建并开始同步"}
+            </button>
+          </div>
+        </form>
+      </Modal>
+    );
   }
 
   return (
@@ -294,7 +405,6 @@ export default function ProjectDialog({ overview, initialHost, onClose, onCreate
                 </p>
               </>
             )}
-            {scan && <SyncScanSummary scan={scan} excluded={excluded} disabled={busy} onToggle={toggleExcluded} />}
             {(local || client) && source === "new" && <p className="form-hint">请输入要创建的新目录，父目录必须已存在。</p>}
           </>
         ) : (
@@ -311,8 +421,8 @@ export default function ProjectDialog({ overview, initialHost, onClose, onCreate
               : client
                 ? clientMode === "direct"
                   ? "零镜像零同步，秒开使用。所有文件读写与终端命令都在你的客户端本机直接执行，修改即时生效。"
-                  : "源码双向同步至 Hub 镜像以便 CLI 使用原生文件工具，终端命令仍在你的客户端本机执行。"
-                : "源码通过 Mutagen 双向同步，创建后在后台完成首次同步，可在侧栏查看进度。依赖与构建产物留在开发机，终端命令始终远程执行。"}
+                  : "源码双向同步至 Hub 镜像以便 CLI 使用原生文件工具，终端命令仍在你的客户端本机执行。下一步可配置首次同步的排除规则。"
+                : "源码通过 Mutagen 双向同步，下一步可扫描并编辑同步排除规则，确认后在后台完成首次同步。"}
           </p>
         </div>
         {error && <div className="inline-error" role="alert">{error}</div>}
@@ -321,15 +431,11 @@ export default function ProjectDialog({ overview, initialHost, onClose, onCreate
             取消
           </button>
           <button className="button button-primary" disabled={busy || !hostId || (client && !clientOnline)}>
-            {busy ? <LoaderCircle className="spin" size={15} /> : <Plus size={15} />}
+            {busy ? <LoaderCircle className="spin" size={15} /> : usesMirrorSync ? <ArrowRight size={15} /> : <Plus size={15} />}
             {busy
-              ? local || (client && clientMode === "direct")
-                ? "正在打开项目…"
-                : scanPending
-                  ? "正在扫描远端目录…"
-                  : "正在创建项目…"
-              : scanPending
-                ? "扫描并继续"
+              ? "正在打开项目…"
+              : usesMirrorSync
+                ? "下一步"
                 : "创建项目"}
           </button>
         </div>

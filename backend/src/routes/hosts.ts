@@ -11,6 +11,7 @@ import {
 import { mapClientRpcError } from '../client-host/workspace-adapter.js';
 import { ensureLocalHost } from '../local-host.js';
 import { localDirectories } from './local-projects.js';
+import { DEFAULT_IGNORES } from '../runtime/sync-policy.js';
 import { readLegacyRules } from '../runtime/sync-rules.js';
 import { scanSyncCandidates } from '../runtime/sync-scan.js';
 import { TargetPolicyError, type ClassifiedTarget } from '../runtime/target-policy.js';
@@ -403,7 +404,8 @@ export function hostRoutes(app: FastifyInstance, context: Context) {
       if (host.kind === 'client') throw new HttpError(400, '客户端设备暂不支持 SSH 同步扫描');
       try {
         const rules = await readLegacyRules(ssh, request.user.id, host, remotePath) ?? '';
-        return await scanSyncCandidates(context.config, ssh, request.user.id, host, remotePath, rules);
+        const scan = await scanSyncCandidates(context.config, ssh, request.user.id, host, remotePath, rules);
+        return { ...scan, rules, defaults: DEFAULT_IGNORES };
       }
       catch (error) { throw new HttpError(502, error instanceof Error ? error.message : String(error)); }
     });

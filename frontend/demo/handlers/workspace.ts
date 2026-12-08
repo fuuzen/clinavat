@@ -163,6 +163,7 @@ export const workspaceHandlers = [
     const { remotePath = "/" } = await readBody<{ remotePath?: string }>(request);
     return HttpResponse.json({
       remotePath, totalBytes: 48_600_000, totalFiles: 1_284, truncated: false,
+      links: [], linkCount: 0, rules: "", defaults: demoDefaultIgnores,
       entries: [
         { path: "src", type: "directory", bytes: 2_400_000, files: 214, tracked: true },
         { path: "node_modules", type: "directory", bytes: 45_800_000, files: 1_060, tracked: false },
@@ -171,9 +172,10 @@ export const workspaceHandlers = [
     });
   }),
 
+  http.get("/api/sync-rules/defaults", () => HttpResponse.json({ defaults: demoDefaultIgnores })),
   http.get("/api/projects", () => HttpResponse.json(db.projects)),
   http.post("/api/projects", async ({ request }) => {
-    const input = await readBody<{ name?: string; devHostId?: string; remotePath?: string }>(request);
+    const input = await readBody<{ name?: string; devHostId?: string; remotePath?: string; syncRules?: string }>(request);
     const host = db.hosts.find((item) => item.id === input.devHostId);
     if (!host) return fail(400, "请选择开发机");
     const name = input.name || "new-project";
@@ -183,6 +185,7 @@ export const workspaceHandlers = [
       local_path: local ? input.remotePath || `/srv/${name}` : `/data/mirrors/${name}`, path_mode: "auto",
       execution_mode: local ? "local" : null, sync_status: local ? "LOCAL" : "CREATING",
     };
+    if (!local && input.syncRules !== undefined) syncRules.set(project.id, input.syncRules);
     db.projects.push(project);
     emit({ type: "project", payload: { id: project.id } });
     if (local) return HttpResponse.json(project, { status: 201 });

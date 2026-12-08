@@ -113,6 +113,10 @@ export interface SyncScan {
   links: SyncScanLink[];
   linkCount: number;
   truncated: boolean;
+  /** Legacy .clinavatignore content returned by pre-create host sync-scan, if any. */
+  rules?: string;
+  /** Built-in ignore patterns returned alongside pre-create host sync-scan. */
+  defaults?: string[];
 }
 
 export interface SyncProgress {

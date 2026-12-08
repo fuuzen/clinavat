@@ -207,7 +207,7 @@ export class WorkspaceManager {
       if (reuse) await this.flush(project);
       else {
         const sameRoot = session.alpha?.path === policy.remotePath;
-        if (sameRoot) await this.assertSynced(project);
+        if (sameRoot) await this.assertSessionSynced(project);
         else await this.flushBarrier(project);
         await this.mutagen(project, ['sync', 'terminate', project.sync_name]);
         if (sameRoot) await pruneChangedPaths(project.local_path, session.ignore?.paths ?? [], policy.ignores);
@@ -251,6 +251,12 @@ export class WorkspaceManager {
       await this.client!.mirror.assertSynced(project);
       return;
     }
+    // Without an active session (e.g. after a failed first sync or rebuild), initialize() clears and refills the mirror.
+    if (!(await this.session(project))) return;
+    await this.assertSessionSynced(project);
+  }
+
+  private async assertSessionSynced(project: WorkspaceProject): Promise<void> {
     await this.flushBarrier(project);
     const result = await this.mutagen(project, ['sync', 'list', project.sync_name, '--template', '{{json .}}']);
     const blockers = syncBlockers(result.stdout);

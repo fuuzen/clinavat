@@ -24,6 +24,7 @@ const projectInput = z.object({
   clientMode: z.enum(['direct', 'mirrored']).default('direct'),
   remotePath: z.string().min(1).max(4096).refine(value => !/[\0\n\r]/.test(value), '路径包含无效字符').optional(),
   ignorePaths: z.array(z.string().refine(path => { try { assertIgnorePath(path); return true; } catch { return false; } }, '排除路径无效')).max(50).default([]),
+  syncRules: z.string().max(SYNC_RULES_LIMIT).optional(),
 }).refine(input => input.source === 'new' || !!input.remotePath, { message: '请选择已有目录', path: ['remotePath'] });
 
 const projectPatchInput = z.object({
@@ -61,12 +62,18 @@ export function resourceRoutes(app: FastifyInstance, context: Context) {
     if (project.sync_status === 'CREATING') throw new HttpError(409, '项目正在建立同步，请等待完成');
   }
 
+  app.get('/api/sync-rules/defaults', async () => ({ defaults: DEFAULT_IGNORES }));
+
   app.get('/api/projects', async request => store.all(`SELECT projects.* FROM projects
     JOIN dev_hosts ON dev_hosts.id=projects.dev_host_id
     WHERE projects.user_id=? AND (dev_hosts.kind IN ('ssh','client') OR ?='admin') ORDER BY projects.created_at`, request.user.id, request.user.role));
 
   app.post('/api/projects', async (request, reply) => {
     const input = projectInput.parse(request.body);
+    if (input.syncRules !== undefined) {
+      try { assertSyncRules(input.syncRules); }
+      catch (error) { throw new HttpError(400, error instanceof Error ? error.message : String(error)); }
+    }
     const id = randomUUID();
     const userId = request.user.id;
     const created = await withResourceLocks(context, [`host:${input.devHostId}`, `project:${id}`], async () => {
@@ -89,10 +96,15 @@ export function resourceRoutes(app: FastifyInstance, context: Context) {
           catch (error) { throw mapClientRpcError(error); }
         }
         const clientMode = input.clientMode;
+        if (clientMode !== 'mirrored' && (input.ignorePaths.length || input.syncRules?.trim())) {
+          throw new HttpError(400, '客户端直连模式无需同步排除规则');
+        }
         const vmPath = clientMode === 'mirrored'
           ? vmTargetPath(device.platform, remotePath, localPath, [config.dataDir, config.workspaceDir])
           : null;
-        const rules = clientMode === 'mirrored' ? input.ignorePaths.map(literalIgnore).join('\n') : '';
+        const rules = clientMode === 'mirrored'
+          ? (input.syncRules ?? input.ignorePaths.map(literalIgnore).join('\n'))
+          : '';
         const syncStatus = clientMode === 'direct' ? 'READY' : 'CREATING';
         const project: Project = {
           id, user_id: userId, dev_host_id: host.id, name: input.name, remote_path: remotePath, local_path: localPath,
@@ -113,14 +125,21 @@ export function resourceRoutes(app: FastifyInstance, context: Context) {
       }
       const remotePath = local ? localPath : input.source === 'new' ? localPath : input.remotePath!;
       if (store.get('SELECT id FROM projects WHERE dev_host_id=? AND remote_path=?', host.id, remotePath)) throw new HttpError(409, '该远端目录已创建项目');
-      if (input.ignorePaths.length && (local || input.source === 'new')) throw new HttpError(400, '仅连接已有远端目录时可以添加同步排除规则');
+      if (local && (input.ignorePaths.length || input.syncRules?.trim())) {
+        throw new HttpError(400, '本机项目直接使用实际目录，无需同步排除规则');
+      }
+      if (input.ignorePaths.length && input.source === 'new') throw new HttpError(400, '仅连接已有远端目录时可以添加同步排除规则');
       let rules = '';
       if (!local && input.source === 'existing') {
         try {
           const legacy = await readLegacyRules(ssh, userId, host, remotePath);
-          rules = [legacy?.trimEnd(), ...input.ignorePaths.map(literalIgnore)].filter(Boolean).join('\n');
+          rules = input.syncRules !== undefined
+            ? input.syncRules
+            : [legacy?.trimEnd(), ...input.ignorePaths.map(literalIgnore)].filter(Boolean).join('\n');
           if (legacy !== null) await removeLegacyRules(ssh, userId, host, remotePath);
         } catch (error) { throw new HttpError(502, error instanceof Error ? error.message : String(error)); }
+      } else if (!local && input.source === 'new') {
+        rules = input.syncRules ?? '';
       }
       if (!local && input.source === 'new') {
         const made = await ssh.exec(userId, host, `set -e; umask 077; if [ -L ${shellQuote(config.workspaceDir)} ]; then printf '%s\\n' '远端工作区根目录不能是软链接' >&2; exit 73; fi; if [ ! -d ${shellQuote(config.workspaceDir)} ]; then mkdir -m 1777 -- ${shellQuote(config.workspaceDir)}; fi; mkdir -m 700 -- ${shellQuote(remotePath)}`);
