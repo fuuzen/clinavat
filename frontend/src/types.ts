@@ -398,7 +398,10 @@ export interface TokenUsageRow {
 }
 
 export interface TokenUsageReport {
-  days: number;
+  days: number | null;
+  hours?: number | null;
+  from: string | null;
+  to: string | null;
   priceSnapshotDate: string;
   rows: TokenUsageRow[];
 }

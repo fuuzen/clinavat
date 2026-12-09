@@ -6,6 +6,9 @@ import type { AgentEngine } from '../agent/engines.js';
 
 export interface UsageOwner { userId: string; slotId: string; sessionId: string; turnId: string | null; engine: AgentEngine }
 
+/** Inclusive lower bound and exclusive upper bound in SQLite UTC `YYYY-MM-DD HH:MM:SS` format. */
+export interface UsageWindow { since?: string | null; until?: string | null }
+
 export type TokenUsageUpdate =
   | { records: UsageRecord[]; contextTokens?: number | null; contextWindow?: number | null; contextModel?: string | null }
   | { context: { tokens: number; window?: number | null; model?: string | null } }
@@ -107,8 +110,8 @@ export class TokenUsageLedger {
     return true;
   }
 
-  /** Totals per user, slot and model since `since` (UTC, SQLite format); `userId` limits them to one user. */
-  report(since: string | null, userId?: string): UsageRow[] {
+  /** Totals per user, slot and model within `window` (UTC, SQLite format); `userId` limits them to one user. */
+  report(window: UsageWindow, userId?: string): UsageRow[] {
     const estimated = (column: string) => `SUM(CASE WHEN t.cost_source='cli' THEN 0 ELSE t.${column} END)`;
     return this.store.all<ReportRow>(`SELECT t.user_id,u.username,t.slot_id,s.label AS slot_label,t.engine,t.model,
         SUM(t.input_tokens) AS input_tokens,SUM(t.cache_read_tokens) AS cache_read_tokens,
@@ -118,8 +121,9 @@ export class TokenUsageLedger {
         ${estimated('cache_read_tokens')} AS estimated_cache_read,${estimated('cache_write_tokens')} AS estimated_cache_write,
         ${estimated('output_tokens')} AS estimated_output,MAX(t.recorded_at) AS last_used_at
       FROM token_usage t LEFT JOIN users u ON u.id=t.user_id LEFT JOIN account_slots s ON s.id=t.slot_id
-      WHERE (?1 IS NULL OR t.user_id=?1) AND (?2 IS NULL OR t.recorded_at>=?2)
-      GROUP BY t.user_id,t.slot_id,t.engine,t.model ORDER BY u.username,t.slot_id,t.model`, userId ?? null, since)
+      WHERE (?1 IS NULL OR t.user_id=?1) AND (?2 IS NULL OR t.recorded_at>=?2) AND (?3 IS NULL OR t.recorded_at<?3)
+      GROUP BY t.user_id,t.slot_id,t.engine,t.model ORDER BY u.username,t.slot_id,t.model`,
+    userId ?? null, window.since ?? null, window.until ?? null)
       .map(({ cli_cost, estimated, estimated_input, estimated_cache_read, estimated_cache_write, estimated_output, ...row }) => {
         const found = this.prices.find(row.model);
         // An administrator's correction prices every record of the model, including those the CLI estimated.

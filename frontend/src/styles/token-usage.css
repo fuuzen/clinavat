@@ -5,6 +5,18 @@
 .token-usage-summary > span { display: flex; flex-direction: column; gap: 3px; }
 .token-usage-summary small { font-size: 11px; color: var(--muted); }
 .token-usage-summary strong { font-size: 18px; font-weight: 500; color: var(--text); font-variant-numeric: tabular-nums; }
+.token-usage-range { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); }
+.token-usage-range-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; }
+.token-usage-range-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.token-usage-range-label { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.token-usage-range input[type="date"],
+.token-usage-range select { width: auto; padding: 6px 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.token-usage-range select { padding-right: 22px; }
+.token-usage-range input:disabled,
+.token-usage-range select:disabled { opacity: 0.45; cursor: not-allowed; }
+.token-usage-until-now { flex-direction: row; align-items: center; gap: 6px; font-size: 12px; font-weight: 400; color: var(--text-secondary); cursor: pointer; white-space: nowrap; }
+.token-usage-range-error { margin: 0; font-size: 12px; color: var(--warning); }
+.token-usage-window { margin: -4px 0 0; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .token-usage-scroll { overflow-x: auto; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--surface); }
 .token-usage-table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
 .token-usage-table th,
@@ -38,6 +50,7 @@
 .model-price-row-actions { display: flex; justify-content: flex-end; gap: 2px; }
 .model-prices .token-usage-table td:first-child { overflow-wrap: anywhere; }
 @media (max-width: 700px) {
+  .token-usage-range-controls { flex-direction: column; align-items: flex-start; gap: 8px; }
   .model-price-form { grid-template-columns: 1fr 1fr; }
   .model-price-form > label:first-child { grid-column: 1 / -1; }
   .token-usage-secondary { display: none; }

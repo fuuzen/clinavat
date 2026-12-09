@@ -125,7 +125,7 @@ export const adminHandlers = [
     return HttpResponse.json({ ok: true });
   }),
   http.get("/api/admin/token-usage", ({ request }) => HttpResponse.json(
-    tokenUsageReport(Number(new URL(request.url).searchParams.get("days") ?? 30)))),
+    tokenUsageReport(new URL(request.url).searchParams))),
   http.get("/api/admin/model-prices", () => HttpResponse.json(priceList())),
   http.put("/api/admin/model-prices/overrides", async ({ request }) => {
     const input = await readBody<{ model: string; input: number; cacheRead: number | null; cacheWrite: number | null; output: number }>(request);

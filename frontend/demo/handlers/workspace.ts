@@ -98,7 +98,7 @@ export const workspaceHandlers = [
     outcome: "nothingToReset", message: "预览环境不会执行真实的额度重置", detail: null, usage: usage(String(params.id)),
   })),
   http.get("/api/token-usage", ({ request }) => HttpResponse.json(
-    tokenUsageReport(Number(new URL(request.url).searchParams.get("days") ?? 30), db.user.id))),
+    tokenUsageReport(new URL(request.url).searchParams, db.user.id))),
   http.get("/api/agent/models", ({ request }) =>
     HttpResponse.json({ models: models[new URL(request.url).searchParams.get("engine") || "claude"] || [], refreshedAt: timestamp(-60) })),
   http.get("/api/settings/agent", () => HttpResponse.json(agentSettings())),
