@@ -174,6 +174,38 @@ export function teamworkMilestonePrompt(
   return parts.join('\n');
 }
 
+/** Concise continuation prompt sent to an existing milestone coder for checkpoint resume or audit rework. */
+export function teamworkResumeMilestonePrompt(
+  milestone: TeamworkMilestoneRow,
+  round: number,
+  reworkFeedback?: string,
+  resuming = true,
+): string {
+  const opener = !resuming && reworkFeedback
+    ? `Continuing **Milestone M${milestone.seq}: ${milestone.title}** (round ${round}) in your existing session to address audit findings.`
+    : `Resuming **Milestone M${milestone.seq}: ${milestone.title}** (round ${round}) in your existing session after a pause or interruption.`;
+  const parts = [
+    opener,
+    '**CRITICAL**: Do NOT restart from scratch or re-run already completed long-running experiments, training jobs, or test suites.',
+    '1. First inspect your previous turn(s), current workspace files/artifacts, and `git status`.',
+    reworkFeedback
+      ? '2. Address EVERY Blocker and High finding from the independent audit below, reusing existing outputs where valid.'
+      : `2. If Milestone M${milestone.seq} is **already complete and verified** based on your prior completed report and workspace artifacts, do NOT redo the work—simply confirm everything is clean and output a concise readiness summary for three-gate audit.`,
+    '3. Otherwise, finish ONLY the remaining incomplete parts and return a concise completion report (changed files, verification outputs, caveats).',
+    ...(milestone.checks ? [`- **Milestone Checks**: \`${milestone.checks}\``] : []),
+  ];
+  if (reworkFeedback) {
+    parts.push(
+      '',
+      '## Blocking Findings From Independent Audit Gates (Critic / Challenger / Auditor)',
+      '<teamwork_audit_rework>',
+      clip(reworkFeedback, 16_000),
+      '</teamwork_audit_rework>',
+    );
+  }
+  return parts.join('\n');
+}
+
 export function teamworkAuditPrompt(
   role: TeamworkAuditRole,
   run: TeamworkRunRow,

@@ -27,10 +27,24 @@ export const orchestrationDefaults: OrchestrationSettings = {
 };
 
 const configuredRolloverTokens = Number(process.env.CLINAVAT_SUPER_AUTO_ROLLOVER_TOKENS);
+const configuredBoostHardTimeoutMs = Number(process.env.CLINAVAT_BOOST_HARD_TIMEOUT_MS);
+const configuredTeamworkHardTimeoutMs = Number(process.env.CLINAVAT_TEAMWORK_HARD_TIMEOUT_MS);
+
+function boundedDurationMs(value: number, fallbackMs: number, minMs: number, maxMs: number): number {
+  return Number.isSafeInteger(value) && value > 0 ? Math.min(maxMs, Math.max(minMs, value)) : fallbackMs;
+}
 
 export const orchestrationConstants = {
   superAutoRolloverTokens: Number.isSafeInteger(configuredRolloverTokens) && configuredRolloverTokens > 0
     ? Math.max(32_000, configuredRolloverTokens) : 140_000,
+  /** Max silence without observed progress or live background tasks before an orchestrated child is treated as stalled. */
+  childInactivityTimeoutMs: 30 * 60_000,
+  /** Interval between activity-fingerprint checks while waiting; task completion still wakes immediately. */
+  childActivityCheckSliceMs: 60_000,
+  /** Hard wall-clock ceiling for a single /boost subagent phase (default 6h, configurable via env). */
+  boostHardTimeoutMs: boundedDurationMs(configuredBoostHardTimeoutMs, 6 * 60 * 60_000, 60 * 60_000, 72 * 60 * 60_000),
+  /** Hard wall-clock ceiling for a single /teamwork subagent phase (default 12h, configurable via env). */
+  teamworkHardTimeoutMs: boundedDurationMs(configuredTeamworkHardTimeoutMs, 12 * 60 * 60_000, 60 * 60_000, 72 * 60 * 60_000),
   /** A report longer than this is cut; the master can read the rest with read_agent. */
   reportCharacters: 16 * 1024,
   /** Compact report budget injected into a Super Agent's prompt; full text stays available via read_agent. */

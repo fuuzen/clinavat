@@ -101,6 +101,14 @@ export class ConversationStore {
         ? this.active.get(sessionId)!.turn : { ...row, items: JSON.parse(row.items) as ActivityItem[] });
   }
 
+  /** Returns only the latest turn (preferring live in-memory items) without parsing historical turns. */
+  latest(sessionId: string): ConversationTurn | undefined {
+    const active = this.active.get(sessionId)?.turn;
+    if (active) return active;
+    const row = this.store.get<StoredTurn>('SELECT * FROM session_turns WHERE session_id=? ORDER BY rowid DESC LIMIT 1', sessionId);
+    return row ? { ...row, items: JSON.parse(row.items) as ActivityItem[] } : undefined;
+  }
+
   /**
    * Lists turns for initial UI hydration without shipping multi-megabyte tool payloads for collapsed historical turns.
    * Active turns keep full items; steered, report-linked, or unanchored finished turns keep only lightweight structural metadata.

@@ -3,6 +3,8 @@ import { withResourceLocks, type Context } from '../../context.js';
 import type { Project, Session, User } from '../../models.js';
 import { setSessionArchived } from '../../routes/sessions.js';
 import { assertChildRoom, availableEngines, createChild, type Placement } from '../children.js';
+import { waitForChildActivity } from '../child-wait.js';
+import { orchestrationConstants } from '../limits.js';
 import type { AgentRoster } from '../profiles/roster.js';
 import type { ReportDelivery } from '../reports.js';
 import type { AgentTask, AgentTasks } from '../tasks.js';
@@ -18,13 +20,6 @@ export interface BoostRunnerDeps {
   stopChild(user: User, child: Session): Promise<void>;
   publish(masterId: string): void;
 }
-
-/** Max silence without any observed tool/text/reasoning progress before a child is treated as stalled. */
-const inactivityTimeoutMs = 30 * 60_000;
-/** Hard wall-clock ceiling for a single subagent phase so runaway loops still terminate cleanly. */
-const hardTimeoutMs = 3 * 60 * 60_000;
-/** Interval between activity-fingerprint checks while waiting; completion still wakes immediately. */
-const activityCheckSliceMs = 60_000;
 
 export function uniqueBoostChildName(context: Context, masterId: string, base: string): string {
   const cleanBase = base.slice(0, 32);
@@ -124,42 +119,9 @@ export function findBoostRoundReviewer(
   return rows.find(session => matchesBoostRound(session.agent_name, round));
 }
 
-function childActivityState(context: Context, childId: string): { fingerprint: string; waitingForExternal: boolean } {
-  const runtime = context.agents.view(childId);
-  const turn = context.turns.list(childId).at(-1);
-  let totalTextLen = 0;
-  let totalOutputLen = 0;
-  let statusHash = '';
-  for (const item of turn?.items ?? []) {
-    totalTextLen += item.text?.length ?? 0;
-    totalOutputLen += item.tool?.output?.length ?? 0;
-    if (item.tool?.status) statusHash += item.tool.status[0];
-  }
-  const lastItem = turn?.items.at(-1);
-  const fingerprint = [
-    turn?.id ?? 'none',
-    turn?.status ?? 'idle',
-    turn?.items.length ?? 0,
-    lastItem?.id ?? 'none',
-    totalTextLen,
-    totalOutputLen,
-    statusHash,
-    runtime.tasks.length,
-    runtime.queue.length,
-    runtime.switching ? `sw:${runtime.switching.attempt}` : '',
-  ].join('|');
-  const pendingApproval = !!context.store.get(
-    "SELECT 1 FROM approvals WHERE session_id=? AND status='pending' LIMIT 1",
-    childId,
-  );
-  const pendingQuestion = context.agents.questions.list(childId).length > 0;
-  const waitingForExternal = turn?.status === 'paused' || !!runtime.switching || pendingApproval || pendingQuestion;
-  return { fingerprint, waitingForExternal };
-}
-
 /**
- * Waits for a child task with activity-based timeout renewal: active tool/text/reasoning progress or pending
- * user interaction extends the deadline up to `hardTimeoutMs`; genuine stalls stop the child cleanly before throwing.
+ * Waits for a child task with activity-based timeout renewal: active tool/text/reasoning progress, live background
+ * commands, or pending user interaction extend the deadline up to `boostHardTimeoutMs`.
  */
 export async function waitForBoostChild(
   deps: BoostRunnerDeps,
@@ -168,47 +130,15 @@ export async function waitForBoostChild(
   taskId: string,
   signal: AbortSignal,
 ): Promise<string> {
-  const startedAt = Date.now();
-  let lastActiveAt = startedAt;
-  let lastFingerprint = childActivityState(deps.context, child.id).fingerprint;
-
-  while (true) {
-    if (signal.aborted) throw new Error('已取消');
-    const now = Date.now();
-    const hardRemaining = startedAt + hardTimeoutMs - now;
-    const idleRemaining = lastActiveAt + inactivityTimeoutMs - now;
-    if (hardRemaining <= 0 || idleRemaining <= 0) {
-      await deps.stopChild(user, child).catch(() => undefined);
-      const reason = hardRemaining <= 0
-        ? `超过单阶段最长运行上限（${Math.round(hardTimeoutMs / 3_600_000)} 小时）`
-        : `连续 ${Math.round(inactivityTimeoutMs / 60_000)} 分钟无新活动进展`;
-      throw new Error(`子智能体 ${child.agent_name} 执行超时（${reason}），可点击「断点重试」继续`);
-    }
-    const slice = Math.min(activityCheckSliceMs, hardRemaining, idleRemaining);
-    const done = await deps.reports.wait([child.id], slice, signal);
-    if (signal.aborted) throw new Error('已取消');
-    if (done) break;
-
-    const state = childActivityState(deps.context, child.id);
-    if (state.waitingForExternal || state.fingerprint !== lastFingerprint) {
-      lastFingerprint = state.fingerprint;
-      lastActiveAt = Date.now();
-    }
-  }
-
-  const latest = deps.tasks.latest(child.id);
-  const current = latest?.id === taskId
-    ? latest
-    : deps.context.store.get<AgentTask>('SELECT * FROM agent_tasks WHERE id=?', taskId);
-  if (!current || current.status !== 'completed') {
-    throw new Error(`子智能体 ${child.agent_name} 未正常完成（${current?.status || 'unknown'}）：${current?.report || ''}`);
-  }
-  return current.report?.trim()
-    || deps.context.store.get<{ content: string }>(
-      "SELECT content FROM messages WHERE session_id=? AND role='assistant' AND trim(content)<>'' ORDER BY rowid DESC LIMIT 1",
-      child.id,
-    )?.content
-    || '';
+  return waitForChildActivity(deps, {
+    user,
+    child,
+    taskId,
+    signal,
+    hardTimeoutMs: orchestrationConstants.boostHardTimeoutMs,
+    inactivityTimeoutMs: orchestrationConstants.childInactivityTimeoutMs,
+    retryHint: '可点击「断点重试」继续',
+  });
 }
 
 export async function runAndReadBoostChild(

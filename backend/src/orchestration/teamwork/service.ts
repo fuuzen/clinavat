@@ -3,17 +3,17 @@ import { projectFor, sessionFor, withResourceLocks, type Context } from '../../c
 import { HttpError, type Project, type Session, type User } from '../../models.js';
 import type { AgentRoster } from '../profiles/roster.js';
 import type { ReportDelivery } from '../reports.js';
-import { projectChecks, runDeliveryChecks } from '../review/checks.js';
+import { projectChecks } from '../review/checks.js';
 import type { AgentTask, AgentTasks } from '../tasks.js';
-import { boostChecksFailedPrompt } from '../boost/prompts.js';
 import { runMilestoneAudit } from './audit.js';
 import {
   formatAuditRework, parseInterviewQuestions, parseTeamworkPlan,
-  teamworkInterviewPrompt, teamworkMilestonePrompt, teamworkPlanPrompt,
+  teamworkInterviewPrompt, teamworkPlanPrompt,
 } from './prompts.js';
 import {
-  ensureMilestoneCoder, postTeamworkSystemMessage, retireTeamworkReadChild, runTeamworkChildTurn,
-  spawnTeamworkReadChild, stopTeamworkChildren, teamworkBranchOf, type TeamworkRunnerDeps,
+  ensureMilestoneCoder, postTeamworkSystemMessage, resolveMilestoneCoderTurn, retireTeamworkReadChild,
+  runMilestoneChecksWithFix, runTeamworkChildTurn, spawnTeamworkReadChild, stopTeamworkChildren,
+  teamworkBranchOf, type TeamworkRunnerDeps,
 } from './runner.js';
 import {
   activeTeamworkRow, activeTeamworkStatuses, getTeamworkRow, latestTeamworkRow,
@@ -42,8 +42,6 @@ interface ActiveTeamwork {
   pausing?: boolean;
   done?: Promise<void>;
 }
-
-const maxCheckRetries = 2;
 
 /**
  * Hub-hosted `/teamwork` milestone-driven engineering team:
@@ -212,7 +210,7 @@ export class TeamworkService {
         );
         resetInFlightMilestones(this.context, runId);
         this.context.store.run(`UPDATE teamwork_runs SET status='executing',detail='从断点恢复里程碑执行…',updated_at=datetime('now') WHERE id=?`, runId);
-        this.launch(user, master, runId, entry => this.runMilestones(user, master, entry));
+        this.launch(user, master, runId, entry => this.runMilestones(user, master, entry, true));
       }
       this.agents.publish(masterId);
       return toTeamworkView(this.context, getTeamworkRow(this.context, runId)!);
@@ -335,10 +333,11 @@ export class TeamworkService {
     }
   }
 
-  private async runMilestones(user: User, master: Session, entry: ActiveTeamwork): Promise<void> {
+  private async runMilestones(user: User, master: Session, entry: ActiveTeamwork, isResume = false): Promise<void> {
     const signal = entry.controller.signal;
     const main = projectFor(this.context, master.project_id, user.id);
     const defaultChecks = projectChecks(this.context, main);
+    let resumeCurrent = isResume;
 
     while (!signal.aborted) {
       const run = getTeamworkRow(this.context, entry.id)!;
@@ -364,7 +363,8 @@ export class TeamworkService {
       const priorSummaries = milestones
         .filter(item => item.status === 'passed')
         .map(item => `- M${item.seq} (${item.title}): ${item.summary || 'Completed & verified'}`);
-      const ok = await this.executeOneMilestone(user, master, main, run, next, priorSummaries, defaultChecks, entry);
+      const ok = await this.executeOneMilestone(user, master, main, run, next, priorSummaries, defaultChecks, entry, resumeCurrent);
+      resumeCurrent = false;
       if (!ok) return;
     }
   }
@@ -378,6 +378,7 @@ export class TeamworkService {
     priorSummaries: string[],
     defaultChecks: string | null,
     entry: ActiveTeamwork,
+    isResume: boolean,
   ): Promise<boolean> {
     const deps = this.runnerDeps();
     const signal = entry.controller.signal;
@@ -388,44 +389,34 @@ export class TeamworkService {
     );
     this.agents.publish(master.id);
 
-    const coder = await ensureMilestoneCoder(deps, user, master, main, run, milestone);
+    const { coder, reused: reusedCoder } = await ensureMilestoneCoder(deps, user, master, main, run, milestone);
     entry.childIds.add(coder.id);
-    const previousAudit = parseAuditReport(milestone.audit_report);
-    let reworkFeedback: string | undefined = previousAudit && !previousAudit.passed ? formatAuditRework(previousAudit) : undefined;
+    let currentAudit = parseAuditReport(milestone.audit_report);
+    let reworkFeedback: string | undefined = currentAudit && !currentAudit.passed ? formatAuditRework(currentAudit) : undefined;
     let lastCoderReport = '';
     const maxRounds = Math.max(1, milestone.max_audit_rounds);
     const startRound = milestone.audit_round >= maxRounds ? 1 : Math.max(1, milestone.audit_round + 1);
+    const updateDetail = (detail: string) => {
+      this.context.store.run(`UPDATE teamwork_runs SET status='executing',detail=?,updated_at=datetime('now') WHERE id=?`, detail, run.id);
+      this.agents.publish(master.id);
+    };
 
     for (let round = startRound; round <= maxRounds; round++) {
       if (signal.aborted) return false;
-      this.context.store.run(`UPDATE teamwork_runs SET status='executing',detail=?,updated_at=datetime('now') WHERE id=?`,
-        `M${milestone.seq} 第 ${round}/${maxRounds} 轮编码实施中…`, run.id);
       this.context.store.run(`UPDATE teamwork_milestones SET status='executing',audit_round=?,updated_at=datetime('now') WHERE id=?`, round, milestone.id);
-      this.agents.publish(master.id);
+      updateDetail(`M${milestone.seq} 第 ${round}/${maxRounds} 轮编码实施中…`);
 
-      lastCoderReport = await runTeamworkChildTurn(
-        deps, user, master, coder, teamworkMilestonePrompt(run, milestone, priorSummaries, reworkFeedback), signal,
-      );
+      lastCoderReport = await resolveMilestoneCoderTurn(deps, {
+        user, master, run, milestone, coder,
+        resumingRound: isResume && reusedCoder && round === startRound,
+        round, maxRounds, priorSummaries, previousAudit: currentAudit, reworkFeedback, signal, onDetail: updateDetail,
+      });
       if (signal.aborted) return false;
 
-      let checksNote: string | undefined;
-      if (checksCommand) {
-        const coderProject = projectFor(this.context, coder.project_id, user.id);
-        for (let attempt = 0; attempt <= maxCheckRetries; attempt++) {
-          const outcome = await runDeliveryChecks(this.context, coderProject, checksCommand, signal);
-          if (signal.aborted) return false;
-          if (outcome.ok) {
-            checksNote = `Passed \`${checksCommand}\` in ${outcome.seconds}s.`;
-            break;
-          }
-          if (attempt >= maxCheckRetries) {
-            checksNote = `Failed \`${checksCommand}\` (exit ${outcome.exitCode}):\n${outcome.output.slice(-2000)}`;
-            break;
-          }
-          lastCoderReport = await runTeamworkChildTurn(deps, user, master, coder, boostChecksFailedPrompt(checksCommand, outcome), signal);
-        }
-      }
-
+      const checksNote = await runMilestoneChecksWithFix(deps, {
+        user, master, coder, checksCommand, signal,
+        onReport: report => { lastCoderReport = report; },
+      });
       if (signal.aborted) return false;
       this.context.store.run(`UPDATE teamwork_runs SET status='auditing',detail=?,updated_at=datetime('now') WHERE id=?`,
         `M${milestone.seq} 第 ${round}/${maxRounds} 轮独立审计中（Critic / Challenger / Auditor）…`, run.id);
@@ -486,6 +477,7 @@ export class TeamworkService {
         this.agents.publish(master.id);
         return false;
       }
+      currentAudit = auditReport;
       reworkFeedback = formatAuditRework(auditReport);
     }
     if (!signal.aborted) {

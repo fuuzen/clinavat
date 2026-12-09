@@ -14,6 +14,7 @@ import type { WorkBoard } from './board.js';
 import type { AgentTask, AgentTasks } from './tasks.js';
 
 const finishedStatuses = new Set(['completed', 'interrupted', 'error']);
+export const interimBackgroundReportNote = '[子智能体的后台工作仍在运行，以上是它最近一轮的回复]';
 const fallbackReports: Record<string, string> = {
   completed: '子智能体没有给出最终回复。',
   interrupted: '子智能体的执行被中断，没有给出最终回复。',
@@ -21,7 +22,7 @@ const fallbackReports: Record<string, string> = {
 };
 
 /** A child whose turn ended while its CLI still ran work of its own; `idle` says whether that work has ended since. */
-interface DeferredReport { turnId?: string; idle: boolean; timer: NodeJS.Timeout; mode: 'timeout' | 'idle' | 'exited' }
+interface DeferredReport { turnId?: string; idle: boolean; timer: NodeJS.Timeout; mode: 'timeout' | 'idle' | 'exited'; startedAt: number }
 
 const messageLimit = 90_000;
 
@@ -95,7 +96,11 @@ export class ReportDelivery {
       });
     }
     if (event.type === 'runtime') { this.runtimeChanged(event.sessionId, event.payload as RuntimeView); return; }
-    if (event.type === 'turn-state' && payload?.status === 'running') { this.errors.delete(event.sessionId); return; }
+    if (event.type === 'turn-state' && payload?.status === 'running') {
+      this.errors.delete(event.sessionId);
+      this.clearDeferred(event.sessionId);
+      return;
+    }
     if (event.type !== 'turn-state' || !finishedStatuses.has(payload?.status ?? '')) return;
     const session = this.context.store.get<Session>('SELECT * FROM sessions WHERE id=?', event.sessionId);
     if (!session) return;
@@ -181,10 +186,10 @@ export class ReportDelivery {
     void this.complete(child, status, parts.join('\n\n'), turnId);
   }
 
-  private defer(childId: string, turnId?: string): void {
+  private defer(childId: string, turnId?: string, startedAt = Date.now()): void {
     const timer = setTimeout(() => this.settleDeferred(childId, 'timeout'), orchestrationConstants.backgroundReportWaitMs);
     timer.unref();
-    this.deferred.set(childId, { turnId, idle: false, timer, mode: 'timeout' });
+    this.deferred.set(childId, { turnId, idle: false, timer, mode: 'timeout', startedAt });
   }
 
   private clearDeferred(childId: string): void {
@@ -197,7 +202,11 @@ export class ReportDelivery {
     const entry = this.deferred.get(childId);
     if (!entry) return;
     if (runtime.resident) {
-      const idle = !runtime.turnActive && !runtime.tasks.length && !this.context.agents.hasBackgroundWork(childId);
+      if (runtime.turnActive) {
+        this.clearDeferred(childId);
+        return;
+      }
+      const idle = !runtime.tasks.length && !this.context.agents.hasBackgroundWork(childId);
       entry.idle = idle;
       if (idle && entry.mode !== 'idle') {
         clearTimeout(entry.timer);
@@ -222,12 +231,38 @@ export class ReportDelivery {
   private settleDeferred(childId: string, reason: 'idle' | 'exited' | 'timeout'): void {
     const entry = this.deferred.get(childId);
     this.clearDeferred(childId);
+    const runtime = this.context.agents.view(childId);
     // A turn under way reports when it ends.
-    if (!entry || this.context.agents.view(childId).turnActive) return;
+    if (!entry || runtime.turnActive) return;
     const child = this.context.store.get<Session>('SELECT * FROM sessions WHERE id=?', childId);
     if (!child) return;
+    if (reason === 'timeout') {
+      if (!runtime.resident) {
+        this.finishChild(child, 'interrupted', entry.turnId, '\n\n[子智能体的进程在后台工作结束前退出]');
+        return;
+      }
+      const hasLiveBackground = runtime.tasks.length > 0 || this.context.agents.hasBackgroundWork(childId);
+      if (!hasLiveBackground) {
+        this.finishChild(child, 'completed', entry.turnId);
+        return;
+      }
+      const running = this.tasks.running(childId);
+      const maxDeferMs = Math.max(orchestrationConstants.teamworkHardTimeoutMs, orchestrationConstants.boostHardTimeoutMs);
+      // Actively awaited Hub orchestrators (notify=0) manage their own activity-aware timeouts; keep deferring while
+      // live background commands run instead of settling with an interim "Waiting..." reply.
+      if (
+        running.length > 0
+        && running.every(task => task.notify === 0)
+        && this.awaited.has(childId)
+        && Date.now() - entry.startedAt < maxDeferMs
+      ) {
+        this.defer(childId, entry.turnId, entry.startedAt);
+        return;
+      }
+      this.finishChild(child, 'completed', entry.turnId, `\n\n${interimBackgroundReportNote}`);
+      return;
+    }
     if (entry.idle || reason === 'idle') this.finishChild(child, 'completed', entry.turnId);
-    else if (reason === 'timeout') this.finishChild(child, 'completed', entry.turnId, '\n\n[子智能体的后台工作仍在运行，以上是它最近一轮的回复]');
     else this.finishChild(child, 'interrupted', entry.turnId, '\n\n[子智能体的进程在后台工作结束前退出]');
   }
 
