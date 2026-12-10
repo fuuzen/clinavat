@@ -2,9 +2,11 @@
   flex-shrink: 0;
   padding: 10px 28px 18px;
   width: 100%;
+  min-width: 0;
   position: relative;
 }
 .composer {
+  min-width: 0;
   background: var(--panel);
   border: 1px solid var(--line);
   box-shadow:
@@ -18,6 +20,7 @@
 }
 .composer-body {
   position: relative;
+  min-width: 0;
 }
 .archived-notice {
   display: flex;
@@ -34,6 +37,7 @@
 .archived-notice > span { flex: 1; min-width: 0; }
 .composer-pane {
   position: relative;
+  min-width: 0;
 }
 .composer-pane:not([hidden]) {
   transform-origin: bottom right;
@@ -54,7 +58,11 @@
   padding: 15px 46px 6px 16px;
   outline: none;
   width: 100%;
-  field-sizing: content;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overflow-wrap: break-word;
   font-size: 14px;
   line-height: 1.8;
   min-height: 76px;

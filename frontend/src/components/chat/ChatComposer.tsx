@@ -72,9 +72,6 @@ interface Props {
   children: ReactNode;
 }
 
-const supportsFieldSizing =
-  typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("field-sizing", "content");
-
 function countNewlines(text: string) {
   let count = 0;
   for (let index = 0; index < text.length; index++) {
@@ -84,7 +81,7 @@ function countNewlines(text: string) {
 }
 
 function resizeInput(input: HTMLTextAreaElement, mayShrink: boolean) {
-  if (supportsFieldSizing || !input.clientWidth) return;
+  if (!input.clientWidth) return;
   if (!mayShrink && input.style.height) {
     if (input.scrollHeight > input.clientHeight) {
       input.style.height = `${input.scrollHeight}px`;
@@ -153,7 +150,6 @@ export default function ChatComposer(props: Props) {
   const lastMeasuredDraft = useRef({ length: 0, newlines: 0, initialized: false });
 
   useLayoutEffect(() => {
-    if (supportsFieldSizing) return;
     if (minimized || !inputRef.current) return;
     const nextLength = props.draft.length;
     const nextNewlines = countNewlines(props.draft);
@@ -164,11 +160,15 @@ export default function ChatComposer(props: Props) {
   }, [props.draft, minimized]);
 
   useLayoutEffect(() => {
-    if (supportsFieldSizing) return;
     const input = inputRef.current;
     if (!input) return;
     let width = input.clientWidth;
+    let zoomFrame = 0;
     const resize = () => resizeInput(input, true);
+    const onZoom = () => {
+      window.cancelAnimationFrame(zoomFrame);
+      zoomFrame = window.requestAnimationFrame(resize);
+    };
     const observer = new ResizeObserver(() => {
       if (input.clientWidth === width) return;
       width = input.clientWidth;
@@ -176,10 +176,13 @@ export default function ChatComposer(props: Props) {
     });
     observer.observe(input);
     window.addEventListener("resize", resize);
+    window.addEventListener("clinavat:zoom", onZoom);
     window.visualViewport?.addEventListener("resize", resize);
     return () => {
+      window.cancelAnimationFrame(zoomFrame);
       observer.disconnect();
       window.removeEventListener("resize", resize);
+      window.removeEventListener("clinavat:zoom", onZoom);
       window.visualViewport?.removeEventListener("resize", resize);
     };
   }, []);

@@ -76,6 +76,16 @@ pub fn run() {
       }
     })
     .on_window_event(|window, event| {
+      #[cfg(target_os = "macos")]
+      match event {
+        tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Moved(_) => {
+          windows::complete_pending_fullscreen_hide(window);
+        }
+        tauri::WindowEvent::Destroyed => {
+          windows::clear_pending_fullscreen_hide_for(window.app_handle(), window.label());
+        }
+        _ => {}
+      }
       if window.label() != MAIN_WINDOW {
         return;
       }

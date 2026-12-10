@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 use std::sync::Mutex;
+#[cfg(target_os = "macos")]
+use std::time::Duration;
 
 use tauri::{AppHandle, Manager, Runtime, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
@@ -17,6 +19,8 @@ struct ManagerState {
   hub_epoch: u64,
   hidden_children: Vec<String>,
   hidden_to_tray: bool,
+  #[cfg(target_os = "macos")]
+  pending_fullscreen_hide: HashSet<String>,
 }
 
 #[derive(Default)]
@@ -94,6 +98,42 @@ impl WindowManager {
       guard.hub_epoch = guard.hub_epoch.wrapping_add(1);
       guard.hidden_children.clear();
       guard.hidden_to_tray = false;
+      #[cfg(target_os = "macos")]
+      guard.pending_fullscreen_hide.clear();
+    }
+  }
+
+  #[cfg(target_os = "macos")]
+  fn mark_pending_fullscreen_hide(&self, label: &str) -> bool {
+    self
+      .state
+      .lock()
+      .map(|mut guard| guard.pending_fullscreen_hide.insert(label.to_string()))
+      .unwrap_or(false)
+  }
+
+  #[cfg(target_os = "macos")]
+  fn is_pending_fullscreen_hide(&self, label: &str) -> bool {
+    self
+      .state
+      .lock()
+      .map(|guard| guard.pending_fullscreen_hide.contains(label))
+      .unwrap_or(false)
+  }
+
+  #[cfg(target_os = "macos")]
+  fn take_pending_fullscreen_hide(&self, label: &str) -> bool {
+    self
+      .state
+      .lock()
+      .map(|mut guard| guard.pending_fullscreen_hide.remove(label))
+      .unwrap_or(false)
+  }
+
+  #[cfg(target_os = "macos")]
+  fn clear_pending_fullscreen_hide(&self) {
+    if let Ok(mut guard) = self.state.lock() {
+      guard.pending_fullscreen_hide.clear();
     }
   }
 }
@@ -250,6 +290,8 @@ pub fn close_window<R: Runtime>(app: &AppHandle<R>, label: &str) {
 
 /// Brings the main workbench window out of minimization and focuses it.
 pub fn focus_main<R: Runtime>(app: &AppHandle<R>) {
+  #[cfg(target_os = "macos")]
+  clear_pending_fullscreen_hide_for(app, MAIN_WINDOW);
   let app = app.clone();
   tauri::async_runtime::spawn(async move {
     if let Some(main) = app.get_webview_window(MAIN_WINDOW) {
@@ -258,6 +300,75 @@ pub fn focus_main<R: Runtime>(app: &AppHandle<R>) {
       let _ = main.set_focus();
     }
   });
+}
+
+/// Hides a single window to the tray. On macOS, native fullscreen windows must exit their fullscreen
+/// Space before `orderOut:` (`hide`), otherwise macOS leaves the user stranded on a black Space.
+fn hide_window_to_tray<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>) {
+  #[cfg(target_os = "macos")]
+  if matches!(window.is_fullscreen(), Ok(true)) {
+    let label = window.label().to_string();
+    let newly_pending = app
+      .try_state::<WindowManager>()
+      .is_some_and(|manager| manager.mark_pending_fullscreen_hide(&label));
+    let _ = window.set_fullscreen(false);
+    if newly_pending {
+      let app = app.clone();
+      tauri::async_runtime::spawn_blocking(move || {
+        // Fallback in case macOS completes the fullscreen exit without emitting Resized/Moved.
+        for _ in 0..30 {
+          std::thread::sleep(Duration::from_millis(100));
+          let Some(manager) = app.try_state::<WindowManager>() else { return };
+          if !manager.is_pending_fullscreen_hide(&label) {
+            return;
+          }
+          if !manager.is_hidden_to_tray() {
+            let _ = manager.take_pending_fullscreen_hide(&label);
+            return;
+          }
+          let Some(target) = app.get_webview_window(&label) else {
+            let _ = manager.take_pending_fullscreen_hide(&label);
+            return;
+          };
+          if matches!(target.is_fullscreen(), Ok(false)) {
+            if manager.take_pending_fullscreen_hide(&label) && manager.is_hidden_to_tray() {
+              let _ = target.hide();
+            }
+            return;
+          }
+        }
+        if let Some(manager) = app.try_state::<WindowManager>() {
+          let _ = manager.take_pending_fullscreen_hide(&label);
+        }
+      });
+    }
+    return;
+  }
+  #[cfg(not(target_os = "macos"))]
+  let _ = app;
+  let _ = window.hide();
+}
+
+/// Completes a deferred tray hide once macOS finishes exiting native fullscreen for `window`.
+#[cfg(target_os = "macos")]
+pub fn complete_pending_fullscreen_hide<R: Runtime>(window: &tauri::Window<R>) {
+  let app = window.app_handle();
+  let Some(manager) = app.try_state::<WindowManager>() else { return };
+  if !manager.is_pending_fullscreen_hide(window.label()) {
+    return;
+  }
+  if matches!(window.is_fullscreen(), Ok(false)) {
+    if manager.take_pending_fullscreen_hide(window.label()) && manager.is_hidden_to_tray() {
+      let _ = window.hide();
+    }
+  }
+}
+
+#[cfg(target_os = "macos")]
+pub fn clear_pending_fullscreen_hide_for<R: Runtime>(app: &AppHandle<R>, label: &str) {
+  if let Some(manager) = app.try_state::<WindowManager>() {
+    let _ = manager.take_pending_fullscreen_hide(label);
+  }
 }
 
 /// Hides all currently visible detached child windows and the main window to the tray without destroying them.
@@ -272,10 +383,10 @@ pub fn hide_all_to_tray<R: Runtime>(app: &AppHandle<R>) {
     manager.record_hidden_children(labels);
   }
   for (_, child) in visible_children {
-    let _ = child.hide();
+    hide_window_to_tray(app, &child);
   }
   if let Some(main) = app.get_webview_window(MAIN_WINDOW) {
-    let _ = main.hide();
+    hide_window_to_tray(app, &main);
   }
 }
 
@@ -283,7 +394,11 @@ pub fn hide_all_to_tray<R: Runtime>(app: &AppHandle<R>) {
 pub fn restore_from_tray<R: Runtime>(app: &AppHandle<R>) {
   let hidden_children = app
     .try_state::<WindowManager>()
-    .map(|manager| manager.take_hidden_children())
+    .map(|manager| {
+      #[cfg(target_os = "macos")]
+      manager.clear_pending_fullscreen_hide();
+      manager.take_hidden_children()
+    })
     .unwrap_or_default();
   if let Some(main) = app.get_webview_window(MAIN_WINDOW) {
     let _ = main.unminimize();
