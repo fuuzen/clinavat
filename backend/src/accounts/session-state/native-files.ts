@@ -40,6 +40,7 @@ export async function nativeSessionLost(
     if (!(await metadata(root))?.isDirectory()) return false;
     if (transcript && await metadata(transcript)) return false;
     if (engine === 'antigravity') return !await metadata(join(root, 'conversations', `${nativeId}.db`));
+    if (engine === 'pi') return !await anyEntry(join(root, 'sessions'), name => name.includes(nativeId), true);
     if (engine === 'claude') return !await claudeTranscriptExists(root, nativeId);
     return !await codexRolloutExists(root, nativeId);
   } catch {

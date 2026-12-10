@@ -60,6 +60,8 @@ import { sessionAgentRoutes } from './routes/session-agents.js';
 import { sessionModeRoutes } from './routes/session-modes.js';
 import { AccountCredentials } from './accounts/credentials.js';
 import { SlotTokens } from './accounts/slot-tokens.js';
+import { CustomApiSettingsStore, UserApiProviderStore } from './accounts/user-api.js';
+import { userApiProviderRoutes } from './routes/user-api-providers.js';
 import { ensureClaudeSlotIdentity } from './accounts/claude-identity.js';
 import { SlotUsage } from './accounts/usage.js';
 import { UsageSettingsStore } from './accounts/usage-settings.js';
@@ -166,11 +168,17 @@ await usage.init();
 const slotMachines = config.executionHost === 'lxd' ? machines : undefined;
 let gateway: GatewayService | undefined;
 const hostCommands = execution.kind === 'vm' ? new HostCommands(config, ssh.keys) : undefined;
+const customApiSettings = new CustomApiSettingsStore(store);
+const userApiProviders = new UserApiProviderStore(store, ssh.keys, customApiSettings, config.dataDir);
 const agentConfig = { ...config, credentials, usage, execution, catalogs: new SlotModelCatalogs(store),
+  userApiProviders,
   orchestration: undefined as OrchestrationHost | undefined,
   workspaces: undefined as AgentWorkspaceBridge | undefined,
   jobs: undefined as AgentConfig['jobs'],
-  egress: { assertBound: async (slotId: string) => { await gateway?.assertBound(slotId); } },
+  egress: {
+    assertBound: async (slotId: string) => { await gateway?.assertBound(slotId); },
+    assertWorkspaceBound: async (userId: string) => { await gateway?.assertWorkspaceBound(userId); },
+  },
   hostShell: async (context: AgentContext) => context.project.execution_mode === 'local' && hostCommands
     ? hostCommands.ensureReady() : null };
 const questionDefaults = new QuestionDefaults(store, config.approvalTimeoutMs);
@@ -396,7 +404,7 @@ registerAuth(app, store, config, ssh, connections, siteAccess);
 registerMaintenanceGuard(app, maintenanceService);
 events.register(app, connections);
 const context = { config: agentConfig, store, events, ssh, targetPolicy, devHostApprovals, sshRelay, clientHostRegistry, clientSsh, clientWorkspaceAdapter, clientMirrorSync, workspaces, agents, connections, turns, slots, questionDefaults, agentDefaults, tokenUsage, prices, hostCommands,
-  usageSettings, orchestrationSettings: new OrchestrationSettingsStore(store), machineResourceSettings, machineResources: execution instanceof LxdExecutionHost ? execution : undefined, maintenance: maintenanceService, btw: undefined as unknown as BtwService };
+  usageSettings, orchestrationSettings: new OrchestrationSettingsStore(store), machineResourceSettings, machineResources: execution instanceof LxdExecutionHost ? execution : undefined, maintenance: maintenanceService, btw: undefined as unknown as BtwService, customApiSettings, userApiProviders };
 const btw = new BtwService(context);
 const worktrees = new WorktreeManager(context);
 Object.assign(context, { worktrees, btw });
@@ -419,6 +427,7 @@ siteAccessRoutes(app, siteAccess);
 siteSettingsRoutes(app, new SiteSettingsService(store), store, events);
 questionDefaultsRoutes(app, context);
 tokenUsageRoutes(app, context);
+userApiProviderRoutes(app, context);
 gateway = new GatewayService(new GatewayClient(config, ssh.keys), store, slotMachines, config.imageBuilderAddress,
   execution instanceof LxdExecutionHost ? execution : undefined);
 gatewayRoutes(app, gateway, context);

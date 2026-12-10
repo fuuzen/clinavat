@@ -166,14 +166,16 @@ function SlotMenu({ available, slotId, selection, engine, usage, now, onChange, 
                         <SlotUsageRing engine={slot.engine} usage={slotUsage} now={now} slotLimited={limited} plain />
                         <span className="slot-menu-label">
                           {slot.label}
-                          {planName(slot.engine, slotUsage) && <small>{planName(slot.engine, slotUsage)}</small>}
+                          {!slot.is_user_api && planName(slot.engine, slotUsage) && <small>{planName(slot.engine, slotUsage)}</small>}
                         </span>
                         {slot.status !== "IDLE" && <span className="badge">{statusLabel(slot.status)}</span>}
-                        {slot.auth_method === "token" && <span className="badge" title="长期令牌账号不参与自动选择，额度只在对话运行时更新">令牌</span>}
-                        {slot.status !== "DISABLED" && <SlotQuota slot={slot} usage={slotUsage} now={now} />}
+                        {slot.is_user_api
+                          ? <span className="badge" title="用户自定义 API 配置，在个人工作区容器运行">自定义 API</span>
+                          : slot.auth_method === "token" && <span className="badge" title="长期令牌账号不参与自动选择，额度只在对话运行时更新">令牌</span>}
+                        {!slot.is_user_api && slot.status !== "DISABLED" && <SlotQuota slot={slot} usage={slotUsage} now={now} />}
                         <Check size={14} className="settings-item-check" aria-hidden="true" />
                       </button>
-                      {(slot.can_reset_limits || (slot.status !== "DISABLED" && slot.auth_method !== "token")) && (
+                      {!slot.is_user_api && (slot.can_reset_limits || (slot.status !== "DISABLED" && slot.auth_method !== "token")) && (
                         <span className="slot-menu-actions">
                           {slot.can_reset_limits && (
                             <button type="button" className="text-button slot-menu-reset" role="menuitem" tabIndex={-1} disabled={Boolean(resetReason)}

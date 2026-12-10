@@ -49,15 +49,47 @@ export class GatewayService {
   async assertBound(slotId: string): Promise<void> {
     const address = this.machines?.get('slot', slotId)?.address;
     if (!address || !this.client.target) return;
+    const state = await this.readBindingPolicy();
+    if (state?.policy === 'bound' && !state.bindings[address]) {
+      throw new HttpError(409, '该槽位尚未绑定网关出口，请管理员在「网关 → 出口绑定」中为它选择节点');
+    }
+  }
+
+  /**
+   * Under per-source binding, ensures a user's workspace container has an egress node before running Pi custom-API calls.
+   * When an administrator configured a default workspace egress node, binds the workspace automatically on first use.
+   */
+  async assertWorkspaceBound(userId: string): Promise<void> {
+    if (!this.machines || !this.client.target) return;
+    const identity = this.machines.ensure('workspace', userId, machineName('workspace', userId));
+    const state = await this.readBindingPolicy();
+    if (!state || state.policy !== 'bound' || state.bindings[identity.address]) return;
+    const defaultNode = this.store.get<{ default_workspace_egress_node: string | null }>(
+      'SELECT default_workspace_egress_node FROM custom_api_settings WHERE id=1',
+    )?.default_workspace_egress_node?.trim();
+    if (defaultNode) {
+      const user = this.store.get<{ username: string }>('SELECT username FROM users WHERE id=?', userId);
+      const label = `工作区 ${user?.username ?? userId}`;
+      try {
+        await this.client.serialize(() => this.applyMutation(userId, 'binding.set', {
+          address: identity.address, node: defaultNode, label, interrupt: false,
+        }));
+        this.bindingCache = undefined;
+        return;
+      } catch (error) {
+        throw new HttpError(409, `工作区容器自动绑定默认出口「${defaultNode}」失败：${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    throw new HttpError(409, '您的工作区容器尚未绑定网关出口，请管理员在「网关 → 出口绑定」中为该工作区选择节点，或在「对话设置 → 自定义 API」中配置默认工作区出口');
+  }
+
+  private async readBindingPolicy(): Promise<{ policy: string; bindings: Record<string, GatewayBinding> } | undefined> {
     if (!this.bindingCache || Date.now() - this.bindingCache.at > 15_000) {
       this.bindingCache = { at: Date.now(), state: this.client.call<{ state: GatewayState }>('state.get', {}, 20_000)
         .then(({ state }) => ({ policy: state.source_policy ?? 'shared', bindings: state.bindings ?? {} }), () => undefined) };
     }
     // An unreadable gateway does not block runs; the network itself still fails closed.
-    const state = await this.bindingCache.state;
-    if (state?.policy === 'bound' && !state.bindings[address]) {
-      throw new HttpError(409, '该槽位尚未绑定网关出口，请管理员在「网关 → 出口绑定」中为它选择节点');
-    }
+    return this.bindingCache.state;
   }
 
   async info() {

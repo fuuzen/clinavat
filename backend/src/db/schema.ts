@@ -370,5 +370,28 @@ export function initializeSchema(db: DatabaseSync): void {
       completed_at TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_session_btw_exchanges_session ON session_btw_exchanges(session_id, created_at);
+    CREATE TABLE IF NOT EXISTS user_api_providers (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      label TEXT NOT NULL,
+      api_protocol TEXT NOT NULL CHECK(api_protocol IN ('openai-completions','openai-responses','anthropic-messages','google-generative-ai')),
+      base_url TEXT NOT NULL,
+      api_key_encrypted TEXT,
+      auth_header INTEGER NOT NULL DEFAULT 1 CHECK(auth_header IN (0,1)),
+      headers_encrypted TEXT,
+      models_json TEXT NOT NULL DEFAULT '[]',
+      discovered_models_json TEXT,
+      discovered_at TEXT,
+      status TEXT NOT NULL DEFAULT 'IDLE' CHECK(status IN ('IDLE','DISABLED')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS user_api_providers_user ON user_api_providers(user_id);
+    CREATE TABLE IF NOT EXISTS custom_api_settings (
+      id INTEGER PRIMARY KEY CHECK(id=1),
+      enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+      allow_custom_base_url INTEGER NOT NULL DEFAULT 1 CHECK(allow_custom_base_url IN (0,1)),
+      default_workspace_egress_node TEXT
+    );
   `);
 }

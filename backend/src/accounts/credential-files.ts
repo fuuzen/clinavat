@@ -105,6 +105,9 @@ const accountFields: Record<AgentEngine, (document: Document) => Document> = {
     if (document.auth_method !== 'consumer') throw new HttpError(409, '当前仅支持 Google 账号订阅登录 Antigravity，请改用个人 Google 账号重新登录');
     return { token, auth_method: document.auth_method, id_token_email: document.id_token_email };
   },
+  pi() {
+    return {};
+  },
 };
 
 export async function readAccountCredential(home: string, engine: AgentEngine): Promise<string | undefined> {

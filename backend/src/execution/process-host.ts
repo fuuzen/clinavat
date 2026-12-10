@@ -13,9 +13,9 @@ export class ProcessExecutionHost implements ExecutionHost {
   readonly kind = 'process' as const;
   private readonly binaries: Record<ExecutionBinary, string>;
 
-  constructor(config: { claudeBinary: string; codexBinary: string; agyBinary: string; mutagenBinary: string; sshBinary: string }) {
-    this.binaries = { claude: config.claudeBinary, codex: config.codexBinary, agy: config.agyBinary, mutagen: config.mutagenBinary,
-      ssh: config.sshBinary };
+  constructor(config: { claudeBinary: string; codexBinary: string; agyBinary: string; piBinary: string; mutagenBinary: string; sshBinary: string }) {
+    this.binaries = { claude: config.claudeBinary, codex: config.codexBinary, agy: config.agyBinary, pi: config.piBinary,
+      node: process.execPath, mutagen: config.mutagenBinary, ssh: config.sshBinary };
   }
 
   baseEnvironment(): NodeJS.ProcessEnv {
@@ -25,7 +25,7 @@ export class ProcessExecutionHost implements ExecutionHost {
   }
 
   async binary(_scope: unknown, name: ExecutionBinary): Promise<string> {
-    return ['claude', 'codex', 'agy'].includes(name) ? findExecutable(this.binaries[name]) : this.binaries[name];
+    return ['claude', 'codex', 'agy', 'pi'].includes(name) ? findExecutable(this.binaries[name]) : this.binaries[name];
   }
 
   async spawn(binary: string, args: string[], options: ExecutionSpawnOptions): Promise<ChildProcessWithoutNullStreams> {
@@ -65,8 +65,8 @@ export class ProcessExecutionHost implements ExecutionHost {
 
   async health() {
     const available = (binary: string) => findExecutable(binary).then(() => true, () => false);
-    const [claude, codex, agy, mutagen, ssh] = await Promise.all((['claude', 'codex', 'agy', 'mutagen', 'ssh'] as const)
+    const [claude, codex, agy, pi, mutagen, ssh] = await Promise.all((['claude', 'codex', 'agy', 'pi', 'mutagen', 'ssh'] as const)
       .map(name => available(this.binaries[name])));
-    return { kind: this.kind, claude, codex, agy, mutagen, ssh };
+    return { kind: this.kind, claude, codex, agy, pi, mutagen, ssh };
   }
 }

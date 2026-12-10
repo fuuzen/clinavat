@@ -92,7 +92,8 @@ export class SyncBarriers {
       if (this.relays.get(machine.name) !== relay) return;
       this.relays.delete(machine.name);
       // An unexpected exit while the user still holds the machine would fail every later remote command.
-      if (!relay.closed && machine.occupant === userId) setTimeout(() => { if (machine.occupant === userId) this.ensure(machine, userId); }, 1000).unref();
+      const stillOwned = () => machine.kind === 'workspace' ? machine.owner === userId : machine.occupant === userId;
+      if (!relay.closed && stillOwned()) setTimeout(() => { if (stillOwned()) this.ensure(machine, userId); }, 1000).unref();
     });
   }
 

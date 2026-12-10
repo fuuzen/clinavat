@@ -32,6 +32,12 @@ const instructions: Record<AgentEngine, EngineInstructions> = {
     split: () => 'Use your file tools to read, search and edit the local source mirror. Commands are automatically routed to the development host, with synchronization barriers before and after execution. Do not invoke the remote-shell wrapper yourself.',
     clientDirectPrefix: 'mcp_clinavat_',
   },
+  pi: {
+    background: 'Run commands in the foreground; never use `&`, nohup or setsid.',
+    hostShell: () => 'Use read, grep, find and ls to inspect source files, and edit and write to modify them. Commands run via bash are automatically routed to the host machine over SSH, in the same directory. Do not invoke the host-shell wrapper manually.',
+    split: () => 'Use read, grep, find and ls to inspect source files, and edit and write to modify them. Commands run via bash are automatically routed to the development host with synchronization barriers before and after execution. Do not invoke the remote-shell wrapper manually.',
+    clientDirectPrefix: '',
+  },
 };
 
 /** Where commands run through a routing wrapper, which provides project jobs. */

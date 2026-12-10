@@ -200,6 +200,9 @@
 .engine-antigravity {
   color: var(--info);
 }
+.engine-pi {
+  color: var(--success);
+}
 .engine-logo {
   width: 16px;
   height: 16px;
@@ -214,6 +217,118 @@
 }
 .engine-logo-antigravity {
   --engine-logo: url("@lobehub/icons-static-svg/icons/antigravity.svg");
+}
+.engine-logo-pi {
+  --engine-logo: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 7h16'/%3E%3Cpath d='M9 7v11'/%3E%3Cpath d='M16 7v9a2 2 0 0 0 2 2'/%3E%3C/svg%3E");
+}
+.custom-api-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.custom-api-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.custom-api-presets-label {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.custom-api-form h4 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+.custom-api-checkbox-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.checkbox-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.checkbox-inline input[type="checkbox"] {
+  width: auto;
+  margin: 0;
+}
+.custom-api-models-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.custom-api-models-title {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.custom-api-model-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.custom-api-model-add input[type="text"],
+.custom-api-model-add input:not([type]) {
+  flex: 1 1 140px;
+}
+.custom-api-model-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.custom-api-model-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.custom-api-model-chip button {
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 13px;
+  line-height: 1;
+}
+.custom-api-form-actions {
+  display: flex;
+  gap: 8px;
+}
+.custom-api-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.custom-api-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.custom-api-card-head > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.custom-api-meta {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  word-break: break-all;
+}
+.custom-api-egress-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
 }
 .settings-menu {
   padding: 6px;

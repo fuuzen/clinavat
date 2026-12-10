@@ -3,7 +3,7 @@ import type { CommandResult } from '../runtime/types.js';
 import type { MachineKind } from './machine-plan.js';
 
 export type ExecutionKind = 'process' | 'vm';
-export type ExecutionBinary = 'claude' | 'codex' | 'agy' | 'mutagen' | 'ssh';
+export type ExecutionBinary = 'claude' | 'codex' | 'agy' | 'pi' | 'node' | 'mutagen' | 'ssh';
 
 export interface ExecutionMount {
   source: string;
@@ -26,6 +26,8 @@ export interface ExecutionScope {
   readOnlyPaths?: string[];
   /** Additional mounts that may map a host source directory to a distinct guest target path. */
   mounts?: ExecutionMount[];
+  /** Starts the sync barrier relay in a workspace container when an agent CLI runs inside it. */
+  enableBarrier?: boolean;
 }
 
 export interface ExecutionSpawnOptions {
@@ -52,6 +54,7 @@ export interface ExecutionHealth {
   claude: boolean;
   codex: boolean;
   agy: boolean;
+  pi: boolean;
   mutagen: boolean;
   ssh: boolean;
 }

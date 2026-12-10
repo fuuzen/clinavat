@@ -51,6 +51,7 @@ export const db: DemoState = {
     claude: { model: null, reasoningEffort: null, serviceTier: null, permissionMode: null },
     codex: { model: null, reasoningEffort: null, serviceTier: null, permissionMode: null },
     antigravity: { model: null, reasoningEffort: null, serviceTier: null, permissionMode: null },
+    pi: { model: null, reasoningEffort: null, serviceTier: null, permissionMode: null },
   },
   ...createFixtures(),
 };

@@ -4,6 +4,7 @@ import { openContained } from '../runtime/contained-files.js';
 import { clientDirectEmptyDir } from './environment.js';
 import { isClientDirect } from './orchestration-tools.js';
 import { getPermissionMode } from './permissions.js';
+import { engineProfiles } from './engines.js';
 import { RunControl } from './run-control.js';
 import { rescueUnconsumedSteers, settingsKey, type ActiveRun, type RunContinuation } from './resident-run.js';
 import type { UserInputRequests } from './user-input.js';
@@ -171,14 +172,20 @@ export function buildRunServices(hooks: RunServiceHooks): RunServices {
 export async function prepareRunServices(hooks: RunServiceHooks, lease: CredentialLeaseTracker): Promise<RunServices> {
   const { config, callbacks, state } = hooks;
   const { context } = state;
-  await config.egress?.assertBound(context.slot.id);
+  if (engineProfiles[context.session.engine].userApi) {
+    await config.egress?.assertWorkspaceBound?.(context.user.id);
+  } else {
+    await config.egress?.assertBound(context.slot.id);
+  }
   lease.set(await config.credentials.acquire(context));
   if (state.abort.signal.aborted) throw new Error('会话已停止');
   state.verifyShell = await createShellVerifier(config, context, state.abort.signal);
   if (context.session.slot_mode === 'auto') await callbacks.verifyAutomaticSlot?.(context);
   if (state.abort.signal.aborted) throw new Error('会话已停止');
   const services = buildRunServices(hooks);
-  context.account_identity = await config.usage?.captureIdentity(context.slot) ?? null;
+  context.account_identity = engineProfiles[context.session.engine].userApi
+    ? null
+    : (await config.usage?.captureIdentity(context.slot) ?? null);
   if (state.abort.signal.aborted) throw new DOMException('会话已停止', 'AbortError');
   if (context.session.slot_mode === 'auto') {
     if (!callbacks.assertAutomaticSlot) throw new Error('自动账号额度复核尚未配置');

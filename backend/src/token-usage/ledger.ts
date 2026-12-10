@@ -29,6 +29,7 @@ function inferContextWindow(model: string | null | undefined, engine: AgentEngin
   if (/^o[134](?:\b|-)/.test(clean)) return 200_000;
   if (engine === 'claude') return 200_000;
   if (engine === 'antigravity') return 1_000_000;
+  if (engine === 'pi') return 128_000;
   return null;
 }
 
@@ -113,14 +114,16 @@ export class TokenUsageLedger {
   /** Totals per user, slot and model within `window` (UTC, SQLite format); `userId` limits them to one user. */
   report(window: UsageWindow, userId?: string): UsageRow[] {
     const estimated = (column: string) => `SUM(CASE WHEN t.cost_source='cli' THEN 0 ELSE t.${column} END)`;
-    return this.store.all<ReportRow>(`SELECT t.user_id,u.username,t.slot_id,s.label AS slot_label,t.engine,t.model,
+    return this.store.all<ReportRow>(`SELECT t.user_id,u.username,t.slot_id,COALESCE(s.label,p.label) AS slot_label,t.engine,t.model,
         SUM(t.input_tokens) AS input_tokens,SUM(t.cache_read_tokens) AS cache_read_tokens,
         SUM(t.cache_write_tokens) AS cache_write_tokens,SUM(t.output_tokens) AS output_tokens,
         SUM(t.reasoning_tokens) AS reasoning_tokens,SUM(CASE WHEN t.cost_source='cli' THEN t.cost_usd END) AS cli_cost,
         SUM(t.cost_source IS NOT 'cli') AS estimated,${estimated('input_tokens')} AS estimated_input,
         ${estimated('cache_read_tokens')} AS estimated_cache_read,${estimated('cache_write_tokens')} AS estimated_cache_write,
         ${estimated('output_tokens')} AS estimated_output,MAX(t.recorded_at) AS last_used_at
-      FROM token_usage t LEFT JOIN users u ON u.id=t.user_id LEFT JOIN account_slots s ON s.id=t.slot_id
+      FROM token_usage t LEFT JOIN users u ON u.id=t.user_id
+        LEFT JOIN account_slots s ON s.id=t.slot_id
+        LEFT JOIN user_api_providers p ON p.id=t.slot_id
       WHERE (?1 IS NULL OR t.user_id=?1) AND (?2 IS NULL OR t.recorded_at>=?2) AND (?3 IS NULL OR t.recorded_at<?3)
       GROUP BY t.user_id,t.slot_id,t.engine,t.model ORDER BY u.username,t.slot_id,t.model`,
     userId ?? null, window.since ?? null, window.until ?? null)

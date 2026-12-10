@@ -214,6 +214,7 @@ export class LxdExecutionHost implements ExecutionHost, MachineResourceHost {
       if (machine.kind === 'slot' && scope.userId && machine.occupant && machine.occupant !== scope.userId) await this.handOver(machine);
       await attachMounts(this.mountRunner, { dataDir: this.config.dataDir, workspaceDir: this.config.workspaceDir }, machine, scope);
       if (machine.kind === 'slot' && scope.userId) { machine.occupant = scope.userId; this.barriers.ensure(machine, scope.userId); }
+      else if (machine.kind === 'workspace' && scope.enableBarrier && scope.userId) { this.barriers.ensure(machine, scope.userId); }
       return machine;
     });
   }
@@ -356,6 +357,6 @@ export class LxdExecutionHost implements ExecutionHost, MachineResourceHost {
   async health() {
     const image = async (alias: string) => (await this.lxc(['image', 'info', this.target(alias)], 15_000).catch(() => undefined))?.code === 0;
     const [agent, workspace] = await Promise.all([image(this.config.lxdImage), image(this.config.lxdWorkspaceImage)]);
-    return { kind: this.kind, claude: agent, codex: agent, agy: agent, mutagen: workspace, ssh: agent && workspace };
+    return { kind: this.kind, claude: agent, codex: agent, agy: agent, pi: workspace, mutagen: workspace, ssh: agent && workspace };
   }
 }

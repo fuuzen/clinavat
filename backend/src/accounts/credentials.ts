@@ -9,6 +9,7 @@ import { archiveUnboundSlotProfile, initializeSlotProfile, restoreSlotProfile, s
 import type { SlotAuthMethod, SlotTokens } from './slot-tokens.js';
 import type { ExecutionHost } from '../execution/types.js';
 import { engineProfiles, isAgentEngine, type AgentEngine } from '../agent/engines.js';
+import { isUserApiSlotId, userPiHomeDir } from './user-api.js';
 
 interface CredentialContext {
   user: { id: string }; runtime_home: string; runtime_kind?: 'conversation' | 'probe';
@@ -36,6 +37,7 @@ export class AccountCredentials {
   private leases = new Map<string, SlotLease>();
   private sessions = new Map<string, SessionLease>();
   private projects = new Map<string, number>();
+  private userApiRuns = new Map<string, number>();
   private userPreparations = new Map<string, Promise<void>>();
   private pauses = new Map<string, Promise<void>>();
   private failedReleases = new Set<LeaseRelease>();
@@ -75,7 +77,10 @@ export class AccountCredentials {
     for (const hook of [...this.beforeSlotRevokeHooks]) await hook(slotId, reason);
   }
 
-  isUserBusy(userId: string): boolean { return [...this.leases.values()].some(lease => !lease.parked && lease.journal.userId === userId); }
+  isUserBusy(userId: string): boolean {
+    return (this.userApiRuns.get(userId) ?? 0) > 0
+      || [...this.leases.values()].some(lease => !lease.parked && lease.journal.userId === userId);
+  }
   /** Includes parked slots; call `releaseParked` first when the change must not keep the last user's state. */
   isSlotBusy(slotId: string): boolean { return this.leases.has(slotId); }
   isSessionBusy(sessionId: string): boolean { return this.sessions.has(sessionId); }
@@ -131,6 +136,11 @@ export class AccountCredentials {
   }
 
   async fingerprint(context: CredentialContext): Promise<string | null> {
+    if (engineProfiles[context.session.engine].userApi || isUserApiSlotId(context.slot.id)) {
+      const row = this.store.get<{ updated_at: string }>(
+        'SELECT updated_at FROM user_api_providers WHERE id=? AND user_id=?', context.slot.id, context.user.id);
+      return row ? credentialHash(`uapi:${context.slot.id}:${row.updated_at}`) : null;
+    }
     const journal = this.journalFor(context);
     this.currentSlot(journal, true);
     const lease = this.leases.get(journal.slotId);
@@ -172,6 +182,9 @@ export class AccountCredentials {
   }
 
   async acquire(context: CredentialContext, reclaimed = false): Promise<() => Promise<void>> {
+    if (engineProfiles[context.session.engine].userApi || isUserApiSlotId(context.slot.id)) {
+      return this.acquireUserApi(context);
+    }
     for (let pause = this.pauses.get(context.slot.id); pause; pause = this.pauses.get(context.slot.id)) await pause;
     const journal = this.journalFor(context);
     const current = this.currentSlot(journal, true);
@@ -236,6 +249,49 @@ export class AccountCredentials {
       throw error;
     }
     return () => this.release(release);
+  }
+
+  /** Lightweight per-user workspace tracking for custom API (Pi) runs; never touches admin slots or slot VMs. */
+  private async acquireUserApi(context: CredentialContext): Promise<() => Promise<void>> {
+    const setting = this.store.get<{ enabled: number }>('SELECT enabled FROM custom_api_settings WHERE id=1');
+    if (setting && setting.enabled !== 1) throw new HttpError(403, '管理员已关闭自定义 API 引擎功能');
+    const provider = this.store.get<{ status: string }>(
+      'SELECT status FROM user_api_providers WHERE id=? AND user_id=?', context.slot.id, context.user.id);
+    if (!provider) throw new HttpError(403, '自定义 API 配置不存在或无权使用');
+    if (provider.status !== 'IDLE') throw new HttpError(409, '该自定义 API 配置已停用');
+    const piHome = userPiHomeDir(this.dataDir, context.user.id);
+    await privateDirectory(piHome);
+    await privateDirectory(join(piHome, 'sessions'));
+    await privateDirectory(join(piHome, 'runtime'));
+    const sessionId = context.runtime_kind === 'probe' ? '' : context.session.id;
+    if (sessionId) {
+      accountIdentifier(sessionId);
+      const previous = this.sessions.get(sessionId);
+      this.sessions.set(sessionId, { slotId: context.slot.id, userId: context.user.id, count: (previous?.count ?? 0) + 1 });
+    }
+    const projectId = context.project?.id;
+    if (projectId) this.projects.set(projectId, (this.projects.get(projectId) ?? 0) + 1);
+    this.userApiRuns.set(context.user.id, (this.userApiRuns.get(context.user.id) ?? 0) + 1);
+    let released = false;
+    return async () => {
+      if (released) return;
+      released = true;
+      if (sessionId) {
+        const entry = this.sessions.get(sessionId);
+        if (entry) {
+          if (entry.count <= 1) this.sessions.delete(sessionId);
+          else entry.count -= 1;
+        }
+      }
+      if (projectId) {
+        const count = this.projects.get(projectId) ?? 0;
+        if (count <= 1) this.projects.delete(projectId);
+        else this.projects.set(projectId, count - 1);
+      }
+      const userCount = this.userApiRuns.get(context.user.id) ?? 0;
+      if (userCount <= 1) this.userApiRuns.delete(context.user.id);
+      else this.userApiRuns.set(context.user.id, userCount - 1);
+    };
   }
 
   async recover(): Promise<void> {

@@ -1,5 +1,6 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { AccountCredentials } from '../accounts/credentials.js';
+import type { UserApiProviderStore } from '../accounts/user-api.js';
 import type { SlotUsage } from '../accounts/usage.js';
 import type { UsageUpdate } from '../accounts/usage-parsers.js';
 import type { DeferredQuestion, UserInputOutcome, UserInputQuestion } from './user-input.js';
@@ -73,8 +74,10 @@ export interface AgentConfig {
   execution: ExecutionHost;
   usage?: SlotUsage;
   catalogs: SlotModelCatalogs;
-  /** Refuses a run whose slot has no egress yet, instead of letting the CLI fail on network errors. */
-  egress?: { assertBound(slotId: string): Promise<void> };
+  /** Refuses a run whose slot or workspace container has no egress yet, instead of letting the CLI fail on network errors. */
+  egress?: { assertBound(slotId: string): Promise<void>; assertWorkspaceBound?(userId: string): Promise<void> };
+  /** User-configured custom API providers for the workspace-container Pi engine. */
+  userApiProviders?: UserApiProviderStore;
   /** The wrapper that runs a local project's shell commands on the host; null where they run beside the CLI. */
   hostShell?(context: AgentContext): Promise<string | null>;
   /** The tools a master agent uses to start and direct child agents. */

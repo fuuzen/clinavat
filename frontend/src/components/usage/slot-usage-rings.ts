@@ -47,6 +47,9 @@ const windowLayouts: Record<AgentEngine, (windows: UsageWindow[]) => AccountWind
       model: weekly.filter((window) => window !== main).sort((left, right) => (right.usedPercent ?? -1) - (left.usedPercent ?? -1))[0],
     };
   },
+  pi() {
+    return {};
+  },
 };
 
 export function accountWindows(engine: AgentEngine, windows: UsageWindow[]): AccountWindows {

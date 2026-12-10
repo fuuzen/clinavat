@@ -28,8 +28,9 @@ export function adminRoutes(app: FastifyInstance, context: Context) {
   adminDevHostRoutes(app, context);
   adminMaintenanceRoutes(app, context);
   app.get('/api/slots', async request => availableSlots(store, request.user.id).map(slot => serializeUserSlot(context, slot, request.user.id)));
-  const usageSlots = (userId: string, admin: boolean) => admin
-    ? store.all<Slot>('SELECT * FROM account_slots ORDER BY id') : availableSlots(store, userId);
+  const usageSlots = (userId: string, admin: boolean) => (admin
+    ? store.all<Slot>('SELECT * FROM account_slots ORDER BY id') : availableSlots(store, userId))
+    .filter(slot => !engineProfiles[slot.engine].userApi);
   app.get('/api/slots/usage', async request => {
     const { refresh } = z.object({ refresh: z.enum(['0', '1']).default('0') }).parse(request.query);
     const allowRefresh = refresh === '1' && !context.maintenance.isEnabled();
@@ -116,6 +117,9 @@ export function adminRoutes(app: FastifyInstance, context: Context) {
       id: slotId, label: z.string().trim().min(1).max(100), engine: z.enum(agentEngines),
       allowedUserIds: z.array(z.uuid()).max(10000).default([]),
     }).strict().parse(request.body);
+    if (engineProfiles[input.engine].userApi) {
+      throw new HttpError(400, '自定义 API 引擎由用户在个人设置中自行配置，无需创建全局槽位');
+    }
     return withResourceLocks(context, [`slot-config:${input.id}`], async () => {
       if (store.get('SELECT id FROM account_slots WHERE id=?', input.id)) throw new HttpError(409, '槽位编号已存在');
       const userIds = [...new Set(input.allowedUserIds)];

@@ -55,6 +55,7 @@ const subscriptions: Record<AgentEngine, (home: string) => Promise<SlotSubscript
   codex: codexSubscription,
   // agy's login file names no plan; the quota reading only names model groups.
   antigravity: async () => null,
+  pi: async () => null,
 };
 
 export async function readSubscription(home: string, engine: AgentEngine): Promise<SlotSubscription | null> {
@@ -90,6 +91,9 @@ const logins: Record<AgentEngine, (document: Record<string, any> | undefined) =>
   antigravity(document) {
     const token = document?.token;
     return text(token?.refresh_token) ? { ...noLogin, method: 'oauth', accessExpiresAt: timestamp(token.expiry) } : noLogin;
+  },
+  pi() {
+    return { ...noLogin, method: 'apikey' };
   },
 };
 

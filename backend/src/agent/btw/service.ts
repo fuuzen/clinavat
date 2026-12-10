@@ -3,12 +3,14 @@ import { agentHostInfo, projectFor, sessionFor, type Context } from '../../conte
 import { HttpError, type Session, type Slot, type User } from '../../models.js';
 import { slotForUser } from '../../accounts/access.js';
 import { resolveAgentSelection, validateAgentSelection } from '../model-catalog.js';
+import { engineProfiles } from '../engines.js';
 import type { AgentContext } from '../types.js';
 import { BtwStore } from './store.js';
 import { buildBtwContextSnapshot } from './context.js';
 import { runClaudeBtw } from './claude.js';
 import { runCodexBtw } from './codex.js';
 import { runAntigravityBtw } from './antigravity.js';
+import { runPiBtw } from './pi.js';
 import type { BtwEngineInput, BtwEventPayload, BtwExchange } from './types.js';
 
 const MAX_ACTIVE_PER_SESSION = 3;
@@ -32,6 +34,7 @@ const coldRunners = {
   claude: runClaudeBtw,
   codex: runCodexBtw,
   antigravity: runAntigravityBtw,
+  pi: runPiBtw,
 };
 
 /**
@@ -326,7 +329,11 @@ export class BtwService {
   }
 
   private async runWithProbeLease(agentContext: AgentContext, engineInput: BtwEngineInput): Promise<string> {
-    await this.context.config.egress?.assertBound(agentContext.slot.id);
+    if (engineProfiles[agentContext.session.engine].userApi) {
+      await this.context.config.egress?.assertWorkspaceBound?.(agentContext.user.id);
+    } else {
+      await this.context.config.egress?.assertBound(agentContext.slot.id);
+    }
     const release = await this.context.config.credentials.acquire({ ...agentContext, runtime_kind: 'probe' });
     try {
       return await coldRunners[agentContext.session.engine](engineInput);

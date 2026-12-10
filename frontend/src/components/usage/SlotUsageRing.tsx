@@ -15,14 +15,15 @@ interface Props {
 }
 
 export default function SlotUsageRing({ engine, usage, now, slotLimited, saving, plain }: Props) {
+  const isPlain = plain || engine === "pi";
   const { rings, limited, description } = slotUsageRings(engine, usage, now, slotLimited);
-  const label = `${engineLabel(engine)}；${description}`;
+  const label = engine === "pi" ? `${engineLabel(engine)}（用户自定义 API）` : `${engineLabel(engine)}；${description}`;
   // A third, per-model window needs the rings drawn closer together around a smaller mark.
-  const three = !plain && rings.some((item) => item.position === "core");
+  const three = !isPlain && rings.some((item) => item.position === "core");
   const radii = three ? { outer: 15, inner: 12.4, core: 9.8 } : { outer: 14.5, inner: 11, core: 0 };
   return (
     <span className={`slot-usage-ring${three ? " slot-usage-ring-three" : ""}`} role="img" aria-label={label} title={label}>
-      {!plain && <svg className="slot-usage-ring-chart" viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">
+      {!isPlain && <svg className="slot-usage-ring-chart" viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">
         {rings.map(({ position, used, stale, level }) => {
           const radius = radii[position];
           return <g key={position} className={`slot-usage-ring-${position} slot-usage-ring-${level}${stale ? " slot-usage-ring-stale" : ""}`}>

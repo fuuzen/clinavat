@@ -26,6 +26,7 @@ import type { WorktreeManager } from './orchestration/worktrees/index.js';
 import type { MachineResourceHost, MachineResourceSettingsStore } from './execution/machine-resources.js';
 import type { MaintenanceService } from './runtime/maintenance.js';
 import type { BtwService } from './agent/btw/service.js';
+import type { CustomApiSettingsStore, UserApiProviderStore } from './accounts/user-api.js';
 import { HttpError, type ClientDevice, type Host, type Project, type Session } from './models.js';
 
 export interface Context {
@@ -56,6 +57,8 @@ export interface Context {
   hostCommands?: HostCommands;
   maintenance: MaintenanceService;
   btw: BtwService;
+  customApiSettings: CustomApiSettingsStore;
+  userApiProviders: UserApiProviderStore;
 }
 const activeResources = new WeakMap<Context, Set<string>>();
 const sharedResources = new WeakMap<Context, Map<string, number>>();

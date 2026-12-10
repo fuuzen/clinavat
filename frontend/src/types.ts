@@ -30,6 +30,7 @@ export interface Slot {
   /** Whether the current user may spend this slot's resets; listed for the user's own slots. */
   can_reset_limits?: boolean;
   max_concurrent_users: 1;
+  is_user_api?: boolean;
   in_use: boolean;
   in_use_by_you: boolean;
   active_user_id?: string | null;
@@ -414,4 +415,57 @@ export interface ModelPriceList {
   entries: { model: string; price: ModelPrice; snapshot: ModelPrice | null; custom: boolean }[];
   /** Models used without a CLI estimate that no price covers. */
   unpricedModels: string[];
+}
+
+export type UserApiProtocol =
+  | "openai-completions"
+  | "openai-responses"
+  | "anthropic-messages"
+  | "google-generative-ai";
+
+export interface UserApiModelConfig {
+  id: string;
+  name?: string;
+  reasoning?: boolean;
+  input?: ("text" | "image")[];
+  contextWindow?: number;
+  maxTokens?: number;
+  cost?: { input: number; output: number; cacheRead: number; cacheWrite: number };
+}
+
+export interface UserApiProvider {
+  id: string;
+  label: string;
+  apiProtocol: UserApiProtocol;
+  baseUrl: string;
+  hasApiKey: boolean;
+  authHeader: boolean;
+  headerNames: string[];
+  models: UserApiModelConfig[];
+  discoveredModels: UserApiModelConfig[];
+  discoveredAt: string | null;
+  status: "IDLE" | "DISABLED";
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UserApiPreset {
+  id: string;
+  label: string;
+  apiProtocol: UserApiProtocol;
+  baseUrl: string;
+  authHeader: boolean;
+  sampleModels: UserApiModelConfig[];
+}
+
+export interface CustomApiSettings {
+  enabled: boolean;
+  allowCustomBaseUrl: boolean;
+  defaultWorkspaceEgressNode: string | null;
+}
+
+export interface UserApiProvidersResponse {
+  settings: CustomApiSettings;
+  presets: UserApiPreset[];
+  providers: UserApiProvider[];
 }

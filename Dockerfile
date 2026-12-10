@@ -12,6 +12,7 @@ FROM docker.io/library/node:22.23.4-bookworm-slim AS hub
 ARG TARGETARCH
 ARG CLAUDE_CODE_VERSION=2.1.308
 ARG CODEX_VERSION=0.171.0
+ARG PI_VERSION=1.9.0
 ARG MUTAGEN_VERSION=0.18.1
 ARG ANTIGRAVITY_RELEASE=1.5.14-5302690847260672
 ARG ANTIGRAVITY_SHA512_AMD64=83311d3f354567612dc16c1ae2ea9b503d6f6833aa4e138d39aa229da3f3bb99b0e4d7cca0bce4796b0060d6a51d8113eb7449ed5dc0e7900bf217107ea5bff9
@@ -19,7 +20,7 @@ ARG ANTIGRAVITY_SHA512_ARM64=c9b29bba475f63a1a80161ae93ba72b221c7a586d9851e4d006
 RUN apt-get update && apt-get install -y --no-install-recommends \
     bash ca-certificates curl git openssh-client ripgrep bubblewrap xz-utils util-linux python3 \
     && rm -rf /var/lib/apt/lists/*
-RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} @openai/codex@${CODEX_VERSION} \
+RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} @openai/codex@${CODEX_VERSION} @earendil-works/pi-coding-agent@${PI_VERSION} \
     && npm cache clean --force
 RUN set -eu; case "$TARGETARCH" in amd64|arm64) ;; *) exit 1 ;; esac; \
     asset="mutagen_linux_${TARGETARCH}_v${MUTAGEN_VERSION}.tar.gz"; \

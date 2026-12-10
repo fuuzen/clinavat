@@ -95,4 +95,5 @@ export const usageProbes: Record<AgentEngine, (probe: Probe) => Promise<UsageUpd
   claude: claudeProbe,
   codex: codexProbe,
   antigravity: antigravityProbe,
+  pi: async () => ({ windows: [], unavailable: '自定义 API 引擎按模型调用计费，无订阅窗口额度' }),
 };

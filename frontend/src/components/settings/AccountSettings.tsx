@@ -27,9 +27,10 @@ export default function AccountSettings({
   onNotice?: (message: string, kind?: "error" | "success") => void;
 }) {
   const shell = useClientShell();
-  const usage = useSlotUsage(overview.slots.length > 0);
+  const managedSlots = overview.slots.filter((slot) => !slot.is_user_api);
+  const usage = useSlotUsage(managedSlots.length > 0);
   const [resetting, setResetting] = useState("");
-  const resettingSlot = overview.slots.find((slot) => slot.id === resetting && slot.can_reset_limits);
+  const resettingSlot = managedSlots.find((slot) => slot.id === resetting && slot.can_reset_limits);
   const clientHosts = overview.hosts.filter(isClientHost);
   const showClientSection = hasClientDeviceIdentity(shell) || clientHosts.length > 0;
   const maintenanceEnabled = !!overview.maintenance?.enabled;
@@ -82,7 +83,7 @@ export default function AccountSettings({
         <ShieldCheck size={17} />
         <h3>获授权的账号槽位</h3>
       </div>
-      {overview.slots.length ? overview.slots.map((slot) => {
+      {managedSlots.length ? managedSlots.map((slot) => {
         const slotUsage = usage[slot.id];
         const resetReason = limitResetDisabledReason(slot, slotUsage);
         const resetDescription = resetReason ?? (engineProfiles[slot.engine].limitReset === "credits" ? resetCreditsText(slotUsage) : limitResetOffer(slot.engine, slotUsage));

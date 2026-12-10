@@ -18,6 +18,7 @@ export interface AdminHealth {
     claude: boolean;
     codex: boolean;
     agy: boolean;
+    pi: boolean;
     mutagen: boolean;
     ssh: boolean;
   };

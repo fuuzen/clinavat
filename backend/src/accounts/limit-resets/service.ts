@@ -71,4 +71,4 @@ async function resetCodex(usage: SlotUsage, slot: Slot, probe: Probe, identity: 
 }
 
 /** Each CLI's way to reset its limits; null where the service offers none. */
-const resets: Record<AgentEngine, typeof resetCodex | null> = { claude: resetClaude, codex: resetCodex, antigravity: null };
+const resets: Record<AgentEngine, typeof resetCodex | null> = { claude: resetClaude, codex: resetCodex, antigravity: null, pi: null };

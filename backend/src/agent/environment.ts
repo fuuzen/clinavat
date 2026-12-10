@@ -4,6 +4,7 @@ import { constants } from 'node:fs';
 import type { ChildProcess } from 'node:child_process';
 import path from 'node:path';
 import type { ExecutionHost, ExecutionScope } from '../execution/types.js';
+import { engineProfiles } from './engines.js';
 import type { AgentContext } from './types.js';
 
 export const quoteShell = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
@@ -54,12 +55,14 @@ export function vmWorkingDirectory(context: AgentContext, workspaceDir?: string)
 }
 
 export function agentScope(context: AgentContext, workspaceDir?: string): ExecutionScope {
+  const isWorkspaceEngine = Boolean(engineProfiles[context.session.engine].userApi);
+  const slotId = isWorkspaceEngine ? undefined : context.slot.id;
   if (context.host?.kind === 'client') {
     if (context.project.client_mode !== 'mirrored') {
       // Mode 1 (direct): mount only one shared read-only empty directory so the CLI sees no Hub mirror files.
       return {
         userId: context.user.id,
-        slotId: context.slot.id,
+        ...(slotId ? { slotId } : {}),
         paths: [context.runtime_home],
         readOnlyPaths: [clientDirectEmptyDir(workspaceDir)],
       };
@@ -68,14 +71,20 @@ export function agentScope(context: AgentContext, workspaceDir?: string): Execut
     const target = context.project.vm_path || context.project.local_path;
     return {
       userId: context.user.id,
-      slotId: context.slot.id,
+      ...(slotId ? { slotId } : {}),
+      ...(isWorkspaceEngine ? { enableBarrier: true } : {}),
       paths: [context.runtime_home],
       mounts: [{ source: context.project.local_path, target, readonly: context.session.agent_access === 'read' }],
     };
   }
-  return { userId: context.user.id, slotId: context.slot.id, paths: [context.runtime_home, context.project.local_path],
+  return {
+    userId: context.user.id,
+    ...(slotId ? { slotId } : {}),
+    ...(isWorkspaceEngine ? { enableBarrier: true } : {}),
+    paths: [context.runtime_home, context.project.local_path],
     // The host command key reaches local-project runs only.
-    ...(context.project.host_shell ? { readOnlyPaths: [path.dirname(context.project.host_shell)] } : {}) };
+    ...(context.project.host_shell ? { readOnlyPaths: [path.dirname(context.project.host_shell)] } : {}),
+  };
 }
 
 export async function findExecutable(binary: string): Promise<string> {
@@ -100,7 +109,7 @@ export async function workspacePath(root: string, requested = '.', allowMissing 
   if (relative.startsWith('..' + path.sep) || relative === '..' || path.isAbsolute(relative)) {
     throw new Error('只能访问当前项目目录');
   }
-  if (parts.some((part) => ['.bin', '.claude', '.codex', '.git'].includes(part))) {
+  if (parts.some((part) => ['.bin', '.claude', '.codex', '.git', '.pi'].includes(part))) {
     throw new Error('不能访问工作区运行配置或 Git 内部目录');
   }
   let ancestor = candidate;
@@ -112,7 +121,7 @@ export async function workspacePath(root: string, requested = '.', allowMissing 
         throw new Error('符号链接不能指向当前项目以外');
       }
       const actualParts = realRelative.split(path.sep);
-      if (actualParts.some((part) => ['.bin', '.claude', '.codex', '.git'].includes(part))) {
+      if (actualParts.some((part) => ['.bin', '.claude', '.codex', '.git', '.pi'].includes(part))) {
         throw new Error('符号链接不能指向工作区运行配置');
       }
       return candidate;

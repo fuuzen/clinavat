@@ -1,11 +1,13 @@
 import type { PermissionMode } from "./types";
 
 /** The CLIs a slot can hold, and what the web view shows and offers for each. Keep in line with backend/src/agent/engines.ts. */
-export const agentEngines = ["claude", "codex", "antigravity"] as const;
+export const agentEngines = ["claude", "codex", "antigravity", "pi"] as const;
 export type AgentEngine = typeof agentEngines[number];
 
 export interface EngineProfile {
   label: string;
+  /** True when users configure their own API providers running in their workspace container instead of admin slots. */
+  userApi?: boolean;
   permissionModes: readonly PermissionMode[];
   /** Conversations may let the Hub choose the account and switch it when the quota runs out. */
   automaticSlot: boolean;
@@ -62,6 +64,20 @@ export const engineProfiles: Record<AgentEngine, EngineProfile> = {
     goal: false,
     nativeSlashCommands: ["goal"],
     compact: false,
+    serviceTier: false,
+    orchestration: true,
+    limitReset: null,
+  },
+  pi: {
+    label: "Pi (自定义 API)",
+    userApi: true,
+    permissionModes: ["manual", "accept-edits", "full-access", "yolo"],
+    automaticSlot: false,
+    setupToken: false,
+    rolePresets: false,
+    goal: false,
+    nativeSlashCommands: [],
+    compact: true,
     serviceTier: false,
     orchestration: true,
     limitReset: null,

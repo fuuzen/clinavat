@@ -450,6 +450,29 @@ export function runMigrations(db: DatabaseSync, store: MigrationStore): void {
       UNIQUE(run_id,seq)
     );
     CREATE INDEX IF NOT EXISTS teamwork_milestones_run ON teamwork_milestones(run_id,seq);
+    CREATE TABLE IF NOT EXISTS user_api_providers (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      label TEXT NOT NULL,
+      api_protocol TEXT NOT NULL CHECK(api_protocol IN ('openai-completions','openai-responses','anthropic-messages','google-generative-ai')),
+      base_url TEXT NOT NULL,
+      api_key_encrypted TEXT,
+      auth_header INTEGER NOT NULL DEFAULT 1 CHECK(auth_header IN (0,1)),
+      headers_encrypted TEXT,
+      models_json TEXT NOT NULL DEFAULT '[]',
+      discovered_models_json TEXT,
+      discovered_at TEXT,
+      status TEXT NOT NULL DEFAULT 'IDLE' CHECK(status IN ('IDLE','DISABLED')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS user_api_providers_user ON user_api_providers(user_id);
+    CREATE TABLE IF NOT EXISTS custom_api_settings (
+      id INTEGER PRIMARY KEY CHECK(id=1),
+      enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+      allow_custom_base_url INTEGER NOT NULL DEFAULT 1 CHECK(allow_custom_base_url IN (0,1)),
+      default_workspace_egress_node TEXT
+    );
   `);
   migrateSlotQuotaLimits(db, store);
   widenEngineChecks(db, store);

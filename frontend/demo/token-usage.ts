@@ -1,7 +1,12 @@
 import type { TokenUsageReport, TokenUsageRow } from "../src/types";
 import { db } from "./store";
 
-const models = { claude: ["claude-opus-5-5", "claude-haiku-5-5"], codex: ["gpt-6-sol"], antigravity: ["gemini-3.8-flash"] };
+const models = {
+  claude: ["claude-opus-5-5", "claude-haiku-5-5"],
+  codex: ["gpt-6-sol"],
+  antigravity: ["gemini-3.8-flash"],
+  pi: ["deepseek-chat"],
+};
 
 function parseRange(params: URLSearchParams) {
   const fromParam = params.get("from");

@@ -6,6 +6,7 @@ import {
   Home,
   MessageCircleQuestion,
   Palette,
+  Plug,
   SlidersHorizontal,
   Users,
   X,
@@ -14,6 +15,7 @@ import type { ArchivedSessionItem, Overview, Session } from "../types";
 import type { SettingsTab } from "../windows/types";
 import { Modal } from "./Dialogs";
 import AccountSettings from "./settings/AccountSettings";
+import CustomApiSettings from "./settings/CustomApiSettings";
 import RosterSettings from "./settings/RosterSettings";
 import ServiceStatus from "./settings/ServiceStatus";
 import QuestionSettings from "./settings/QuestionSettings";
@@ -69,6 +71,10 @@ export default function Settings({
           <CircleUserRound size={16} />
           我的账号
         </button>
+        <button className={tab === "custom-api" ? "active" : ""} onClick={() => selectTab("custom-api")}>
+          <Plug size={16} />
+          自定义 API
+        </button>
         <button className={tab === "usage" ? "active" : ""} onClick={() => selectTab("usage")}>
           <BarChart3 size={16} />
           用量统计
@@ -103,6 +109,9 @@ export default function Settings({
         )}
         {tab === "account" && (
           <AccountSettings overview={overview} onRefresh={onRefresh} onNotice={onNotice} />
+        )}
+        {tab === "custom-api" && (
+          <CustomApiSettings onRefresh={onRefresh} onNotice={onNotice} />
         )}
         {tab === "usage" && <TokenUsageSettings />}
         {tab === "conversation" && (

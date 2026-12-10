@@ -1,0 +1,115 @@
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { requireAdmin } from '../auth.js';
+import type { Context } from '../context.js';
+import { HttpError } from '../models.js';
+import { userApiPresets, userApiProtocols } from '../accounts/user-api.js';
+
+const modelSchema = z.object({
+  id: z.string().trim().min(1).max(200),
+  name: z.string().trim().max(200).optional(),
+  reasoning: z.boolean().optional(),
+  input: z.array(z.enum(['text', 'image'])).optional(),
+  contextWindow: z.coerce.number().int().min(1024).max(10_000_000).optional(),
+  maxTokens: z.coerce.number().int().min(128).max(1_000_000).optional(),
+  cost: z.object({
+    input: z.coerce.number().min(0).max(10_000),
+    output: z.coerce.number().min(0).max(10_000),
+    cacheRead: z.coerce.number().min(0).max(10_000).default(0),
+    cacheWrite: z.coerce.number().min(0).max(10_000).default(0),
+  }).optional(),
+  compat: z.record(z.string(), z.unknown()).optional(),
+});
+
+const headersSchema = z.record(
+  z.string().trim().min(1).max(100).regex(/^[A-Za-z0-9_-]+$/, '请求头名称只能包含字母、数字、下划线和连字符'),
+  z.string().max(4000),
+);
+
+const createSchema = z.object({
+  label: z.string().trim().min(1).max(80),
+  apiProtocol: z.enum(userApiProtocols),
+  baseUrl: z.string().trim().min(1).max(500),
+  apiKey: z.string().max(4000).nullable().optional(),
+  authHeader: z.boolean().optional(),
+  headers: headersSchema.nullable().optional(),
+  models: z.array(modelSchema).max(250).optional(),
+  status: z.enum(['IDLE', 'DISABLED']).optional(),
+});
+
+const updateSchema = createSchema.partial();
+
+const idParams = z.object({ id: z.string().trim().min(1).max(64) });
+
+const adminSettingsSchema = z.object({
+  enabled: z.boolean().optional(),
+  allowCustomBaseUrl: z.boolean().optional(),
+  defaultWorkspaceEgressNode: z.string().trim().max(120).nullable().optional(),
+});
+
+export function userApiProviderRoutes(app: FastifyInstance, context: Context): void {
+  app.get('/api/custom-api/providers', async (request) => {
+    const user = request.user;
+    return {
+      settings: context.customApiSettings.view(),
+      presets: userApiPresets,
+      providers: context.userApiProviders.list(user.id),
+    };
+  });
+
+  app.post('/api/custom-api/providers', async (request, reply) => {
+    const user = request.user;
+    const body = createSchema.parse(request.body);
+    const created = context.userApiProviders.create(user.id, body, user.role === 'admin');
+    context.events.broadcast(user.id, { type: 'slot', payload: { id: created.id } });
+    return reply.code(201).send(created);
+  });
+
+  app.patch('/api/custom-api/providers/:id', async (request) => {
+    const user = request.user;
+    const { id } = idParams.parse(request.params);
+    const body = updateSchema.parse(request.body);
+    if (body.status === 'DISABLED') await context.agents.reclaimWhere({ slotId: id });
+    const updated = context.userApiProviders.update(user.id, id, body, user.role === 'admin');
+    context.events.broadcast(user.id, { type: 'slot', payload: { id: updated.id } });
+    return updated;
+  });
+
+  app.delete('/api/custom-api/providers/:id', async (request) => {
+    const user = request.user;
+    const { id } = idParams.parse(request.params);
+    await context.agents.reclaimWhere({ slotId: id });
+    const running = context.store.get<{ count: number }>(
+      "SELECT COUNT(*) AS count FROM sessions WHERE user_id=? AND slot_id=? AND status IN ('running','waiting','pausing','paused')",
+      user.id, id,
+    )?.count ?? 0;
+    if (running > 0) throw new HttpError(409, '有正在使用此 API 配置的对话，请先停止对话后再删除');
+    context.userApiProviders.remove(user.id, id);
+    context.events.broadcast(user.id, { type: 'slot', payload: { id } });
+    return { deleted: true };
+  });
+
+  app.post('/api/custom-api/providers/:id/probe', async (request) => {
+    const user = request.user;
+    const { id } = idParams.parse(request.params);
+    const result = await context.userApiProviders.probeModels(
+      user.id,
+      id,
+      context.config.execution,
+      context.config.egress?.assertWorkspaceBound,
+    );
+    context.events.broadcast(user.id, { type: 'slot', payload: { id } });
+    return result;
+  });
+
+  app.get('/api/admin/custom-api/settings', async (request) => {
+    requireAdmin(request);
+    return context.customApiSettings.view();
+  });
+
+  app.put('/api/admin/custom-api/settings', async (request) => {
+    requireAdmin(request);
+    const body = adminSettingsSchema.parse(request.body);
+    return context.customApiSettings.save(body);
+  });
+}

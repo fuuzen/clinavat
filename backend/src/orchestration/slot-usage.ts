@@ -91,6 +91,20 @@ function formatResetTiming(resetsAtMs: number | null, nowMs: number): { resetsIn
 }
 
 export function buildSlotUsageSummary(context: Context, slot: Slot, nowMs = Date.now()): SlotUsageSummary {
+  if (engineProfiles[slot.engine].userApi) {
+    return {
+      state: 'unavailable',
+      authMethod: slot.auth_method,
+      probeable: false,
+      observedAt: null,
+      stale: false,
+      limited: false,
+      cooldownUntil: null,
+      inCooldown: false,
+      windows: [],
+      note: slot.status === 'DISABLED' ? DISABLED_SLOT_NOTE : '自定义 API 按模型调用计费，无订阅额度窗口',
+    };
+  }
   const probeable = slot.auth_method !== 'token' && slot.status !== 'DISABLED';
   const note = slot.status === 'DISABLED' ? DISABLED_SLOT_NOTE
     : slot.auth_method === 'token' ? TOKEN_UNPROBEABLE_NOTE : undefined;

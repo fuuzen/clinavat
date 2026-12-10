@@ -118,6 +118,20 @@ export function antigravityUsage(model: string, usage: any): UsageRecord | null 
   return hasTokens(counts) ? priced(model, counts) : null;
 }
 
+/** Pi reports per-message token usage and optional provider-configured cost on every completed assistant message. */
+export function piUsage(model: string, usage: any): UsageRecord | null {
+  if (!usage || typeof usage !== 'object') return null;
+  const counts: TokenCounts = {
+    inputTokens: count(usage.input),
+    cacheReadTokens: count(usage.cacheRead),
+    cacheWriteTokens: count(usage.cacheWrite),
+    outputTokens: count(usage.output),
+    reasoningTokens: 0,
+  };
+  const cost = typeof usage.cost?.total === 'number' && usage.cost.total > 0 ? usage.cost.total : undefined;
+  return hasTokens(counts) ? priced(model, counts, cost) : null;
+}
+
 /** ACP reports aggregate input for a prompt. A batch of parallel calls belongs to one model response. */
 export class AntigravityPromptRounds {
   private rounds = 1;

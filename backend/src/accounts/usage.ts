@@ -121,6 +121,9 @@ const accountKeys: Record<AgentEngine, (home: string) => Promise<string | null>>
     const id = typeof login?.id_token_email === 'string' ? login.id_token_email : login?.token?.refresh_token;
     return typeof id === 'string' ? digest(`antigravity:${id}`) : null;
   },
+  async pi() {
+    return null;
+  },
 };
 
 async function accountKey(home: string, engine: AgentEngine): Promise<string | null> {
@@ -170,6 +173,9 @@ const credentialStates: Record<AgentEngine, (document: any, deadline: number) =>
     const token = document?.token;
     if (typeof token?.refresh_token !== 'string' || !token.refresh_token) return { kind: 'none' };
     return { kind: 'oauth', fresh: typeof token.access_token === 'string' && Date.parse(String(token.expiry)) > deadline };
+  },
+  pi() {
+    return { kind: 'apikey' };
   },
 };
 

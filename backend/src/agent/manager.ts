@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { startClaude } from './claude/run.js';
 import { startCodex } from './codex/run.js';
 import { startAntigravity } from './antigravity/run.js';
+import { startPi } from './pi/run.js';
 import { engineProfiles, type AgentEngine } from './engines.js';
 import { UserInputRequests } from './user-input.js';
 import { HttpError } from '../models.js';
@@ -24,7 +25,7 @@ import type {
 import type { CodexGoal, CodexGoalChange } from './codex/goal.js';
 
 const starters: Record<AgentEngine, (services: RunServices, prompt: AgentPrompt, signal: AbortSignal) => Promise<AgentRun>> = {
-  claude: startClaude, codex: startCodex, antigravity: startAntigravity,
+  claude: startClaude, codex: startCodex, antigravity: startAntigravity, pi: startPi,
 };
 
 /**

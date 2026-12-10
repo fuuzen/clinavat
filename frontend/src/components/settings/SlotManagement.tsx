@@ -12,7 +12,7 @@ import SlotCard from "./SlotCard";
 import DangerDialog from "./DangerDialog";
 import SlotUsageSettings from "./SlotUsageSettings";
 import { useSlotUsage } from "../../useSlotUsage";
-import { agentEngines, engineLabel, type AgentEngine } from "../../engines";
+import { agentEngines, engineLabel, engineProfiles, type AgentEngine } from "../../engines";
 
 export default function SlotManagement({
   onRefresh,
@@ -206,7 +206,7 @@ export default function SlotManagement({
             <label>
               CLI 引擎
               <select value={engine} onChange={(event) => setEngine(event.target.value as AgentEngine)}>
-                {agentEngines.map((item) => <option key={item} value={item}>{engineLabel(item)}</option>)}
+                {agentEngines.filter((item) => !engineProfiles[item].userApi).map((item) => <option key={item} value={item}>{engineLabel(item)}</option>)}
               </select>
             </label>
             <button

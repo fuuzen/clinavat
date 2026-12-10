@@ -6,12 +6,14 @@ import type { PermissionMode } from './permissions.js';
  * The CLIs a slot can hold. What differs between them is stated here, or in a `Record<AgentEngine, …>` next to
  * the code that needs it, so adding an engine is a compile error everywhere it still needs an answer.
  */
-export const agentEngines = ['claude', 'codex', 'antigravity'] as const;
+export const agentEngines = ['claude', 'codex', 'antigravity', 'pi'] as const;
 export type AgentEngine = typeof agentEngines[number];
 
 export interface EngineProfile {
   label: string;
   binary: ExecutionBinary;
+  /** True when this engine runs user-configured API providers in the user's workspace container instead of admin slots. */
+  userApi?: boolean;
   /** The CLI's own directory in a slot home. */
   configDirectory: string;
   /** The account's login, relative to the slot home. */
@@ -110,6 +112,27 @@ export const engineProfiles: Record<AgentEngine, EngineProfile> = {
     limitReset: false,
     // Without a D-Bus session bus agy stores the login in the home instead of the desktop keyring.
     login: home => ({ argv: ['agy'], env: { HOME: home, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' } }),
+  },
+  pi: {
+    label: 'Pi (自定义 API)',
+    binary: 'pi',
+    userApi: true,
+    configDirectory: '.pi',
+    credentialFile: '',
+    sessionDirectories: ['sessions'],
+    sessionFiles: [],
+    protectedEntries: [],
+    artifactBases: { home: [], engine: [] },
+    permissionModes: ['manual', 'accept-edits', 'full-access', 'yolo'],
+    automaticSlot: false,
+    setupToken: false,
+    rolePresets: false,
+    goal: false,
+    nativeSlashCommands: [],
+    compact: true,
+    orchestration: true,
+    limitReset: false,
+    login: home => ({ argv: ['pi'], env: { HOME: home } }),
   },
 };
 

@@ -9,9 +9,9 @@ if command -v cloud-init >/dev/null; then cloud-init status --wait >/dev/null ||
 
 apt-get update -qq
 if [[ "$IMAGE_KIND" == workspace ]]; then
-  # git serves the changes panel for local projects, so a repository's own configuration never runs on the host.
+  # git serves the changes panel for local projects; ripgrep and xz-utils support the Pi custom-API CLI running in workspace containers.
   apt-get install -y -qq --no-install-recommends bash ca-certificates curl git iproute2 openssh-client procps python3 \
-    tzdata util-linux >/dev/null
+    ripgrep tzdata util-linux xz-utils >/dev/null
 else
   apt-get install -y -qq --no-install-recommends bash bubblewrap ca-certificates curl git iproute2 less \
     openssh-client procps python3 ripgrep tzdata util-linux xz-utils >/dev/null
@@ -22,7 +22,6 @@ case "$architecture" in amd64) node_arch=x64 ;; arm64) node_arch=arm64 ;; *) exi
 
 work="$(mktemp -d)"
 cd "$work"
-if [[ "$IMAGE_KIND" != workspace ]]; then
 asset="node-v${NODE_VERSION}-linux-${node_arch}.tar.xz"
 base="https://nodejs.org/dist/v${NODE_VERSION}"
 curl -fsSLO "$base/$asset"
@@ -30,19 +29,23 @@ curl -fsSLO "$base/SHASUMS256.txt"
 grep " $asset\$" SHASUMS256.txt | sha256sum -c - >/dev/null
 tar -xJf "$asset" -C /usr/local --strip-components=1 --no-same-owner
 
-npm install -g --no-fund --no-audit "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/codex@${CODEX_VERSION}" >/dev/null
-npm cache clean --force >/dev/null 2>&1
+if [[ "$IMAGE_KIND" == workspace ]]; then
+  npm install -g --no-fund --no-audit "@earendil-works/pi-coding-agent@${PI_VERSION}" >/dev/null
+  npm cache clean --force >/dev/null 2>&1
+else
+  npm install -g --no-fund --no-audit "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/codex@${CODEX_VERSION}" >/dev/null
+  npm cache clean --force >/dev/null 2>&1
 
-# agy updates itself in place unless told not to; the Hub sets AGY_CLI_DISABLE_AUTO_UPDATE, and the build pins the release.
-# A release is the version with its build number, as in the CLI's own update manifest.
-case "$architecture" in
-  amd64) agy_asset=linux-x64/cli_linux_x64.tar.gz agy_sum="$ANTIGRAVITY_SHA512_AMD64" ;;
-  arm64) agy_asset=linux-arm/cli_linux_arm64.tar.gz agy_sum="$ANTIGRAVITY_SHA512_ARM64" ;;
-esac
-curl -fsSL -o agy.tar.gz "https://storage.googleapis.com/antigravity-public/antigravity-cli/${ANTIGRAVITY_RELEASE}/${agy_asset}"
-echo "$agy_sum  agy.tar.gz" | sha512sum -c - >/dev/null
-tar -xzf agy.tar.gz --no-same-owner antigravity
-install -m 0755 antigravity /usr/local/bin/agy
+  # agy updates itself in place unless told not to; the Hub sets AGY_CLI_DISABLE_AUTO_UPDATE, and the build pins the release.
+  # A release is the version with its build number, as in the CLI's own update manifest.
+  case "$architecture" in
+    amd64) agy_asset=linux-x64/cli_linux_x64.tar.gz agy_sum="$ANTIGRAVITY_SHA512_AMD64" ;;
+    arm64) agy_asset=linux-arm/cli_linux_arm64.tar.gz agy_sum="$ANTIGRAVITY_SHA512_ARM64" ;;
+  esac
+  curl -fsSL -o agy.tar.gz "https://storage.googleapis.com/antigravity-public/antigravity-cli/${ANTIGRAVITY_RELEASE}/${agy_asset}"
+  echo "$agy_sum  agy.tar.gz" | sha512sum -c - >/dev/null
+  tar -xzf agy.tar.gz --no-same-owner antigravity
+  install -m 0755 antigravity /usr/local/bin/agy
 fi
 
 asset="mutagen_linux_${architecture}_v${MUTAGEN_VERSION}.tar.gz"

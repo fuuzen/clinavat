@@ -43,6 +43,7 @@ export function inferFallbackContextWindow(model: string | null | undefined, eng
   if (/^o[134](?:\b|-)/.test(clean)) return 200_000;
   if (engine === "claude") return 200_000;
   if (engine === "antigravity") return 1_000_000;
+  if (engine === "pi") return 128_000;
   return 0;
 }
 

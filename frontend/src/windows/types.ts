@@ -5,6 +5,7 @@ export type DetachedWindowKind = "preview" | "settings" | "admin" | "memory" | "
 
 export const SETTINGS_TABS = [
   "account",
+  "custom-api",
   "usage",
   "conversation",
   "roster",

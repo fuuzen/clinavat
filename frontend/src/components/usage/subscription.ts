@@ -18,6 +18,7 @@ const planLabels: Record<AgentEngine, (plan: string, tier: string | null) => str
   },
   codex: (plan) => codexPlans[plan] ?? titleCase(plan),
   antigravity: (plan) => titleCase(plan),
+  pi: () => "API",
 };
 
 export function subscriptionLabel(engine: Slot["engine"], subscription: SlotSubscription | null): string | null {

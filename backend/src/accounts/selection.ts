@@ -93,6 +93,7 @@ function relevantCodexWindows(windows: UsageWindow[], model?: string | null): Us
 export function relevantWindowsForEngine(engine: AgentEngine, windows: UsageWindow[], model?: string | null): UsageWindow[] {
   if (engine === 'claude') return windows.filter(window => relevantWindow(window.key, model));
   if (engine === 'antigravity') return relevantAntigravityWindows(windows, model);
+  if (engine === 'pi') return [];
   return relevantCodexWindows(windows, model);
 }
 

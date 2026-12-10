@@ -7,6 +7,7 @@ import { RpcClient } from './rpc.js';
 import type { AgentConfig, AgentContext } from './types.js';
 import type { AgentEngine } from './engines.js';
 import { orchestrationModeOf } from './orchestration-tools.js';
+import { isUserApiSlotId, userApiCatalogModels, type UserApiProviderRow } from '../accounts/user-api.js';
 
 export interface AgentModel {
   id: string;
@@ -41,6 +42,14 @@ export class SlotModelCatalogs {
   constructor(private readonly store: Store) {}
 
   read(slotId: string): SlotModelCatalog | undefined {
+    if (isUserApiSlotId(slotId)) {
+      const row = this.store.get<Pick<UserApiProviderRow, 'models_json' | 'discovered_models_json' | 'discovered_at' | 'updated_at'>>(
+        'SELECT models_json,discovered_models_json,discovered_at,updated_at FROM user_api_providers WHERE id=?', slotId);
+      if (!row) return undefined;
+      const models = userApiCatalogModels(row);
+      if (!models.length) return undefined;
+      return { models, refreshedAt: row.discovered_at ?? row.updated_at };
+    }
     const row = this.store.get<{ model_catalog: string | null; model_catalog_at: string | null }>(
       'SELECT model_catalog,model_catalog_at FROM account_slots WHERE id=?', slotId);
     if (!row?.model_catalog || !row.model_catalog_at) return undefined;
@@ -53,7 +62,9 @@ export class SlotModelCatalogs {
     if (pending) return pending;
     const request = read().then(models => {
       const refreshedAt = new Date().toISOString();
-      this.store.run('UPDATE account_slots SET model_catalog=?,model_catalog_at=? WHERE id=?', JSON.stringify(models), refreshedAt, slotId);
+      if (!isUserApiSlotId(slotId)) {
+        this.store.run('UPDATE account_slots SET model_catalog=?,model_catalog_at=? WHERE id=?', JSON.stringify(models), refreshedAt, slotId);
+      }
       return { models, refreshedAt };
     }).finally(() => this.reading.delete(slotId));
     this.reading.set(slotId, request);
@@ -231,11 +242,24 @@ async function antigravityModels(config: AgentConfig, context: ProbeContext): Pr
     .map((model: any) => ({ id: model.id, label: typeof model.label === 'string' ? model.label : model.id })));
 }
 
+async function piModels(config: AgentConfig, context: ProbeContext): Promise<AgentModel[]> {
+  if (!config.userApiProviders) throw new Error('自定义 API 服务尚未初始化');
+  const { provider } = await config.userApiProviders.probeModels(
+    context.user.id,
+    context.slot.id,
+    config.execution,
+    config.egress?.assertWorkspaceBound,
+  );
+  const row = config.userApiProviders.getRow(context.user.id, provider.id);
+  return row ? userApiCatalogModels(row) : [];
+}
+
 /** Reads the models a slot's account may use from its CLI. */
 const modelReaders: Record<AgentEngine, (config: AgentConfig, context: ProbeContext) => Promise<AgentModel[]>> = {
   claude: claudeModels,
   codex: codexModels,
   antigravity: antigravityModels,
+  pi: piModels,
 };
 
 async function probeModels(config: AgentConfig, context: CatalogContext): Promise<SlotModelCatalog> {
