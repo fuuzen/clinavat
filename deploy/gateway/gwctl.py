@@ -263,8 +263,9 @@ def validate_bindings(state, infra, tags):
             raise GatewayError(f'{address} 不是可绑定的来源地址（号池机或虚拟机网段内的地址）')
         if not isinstance(binding, dict) or set(binding) - {'node', 'label'}:
             raise GatewayError(f'{address} 的绑定只允许 node / label 字段')
-        if binding.get('node') not in tags:
-            raise GatewayError(f'{address} 绑定的节点 {binding.get("node")!r} 不存在')
+        node = binding.get('node')
+        if node not in tags and not (node == 'direct' and address != infra['pool_ip']):
+            raise GatewayError(f'{address} 绑定的节点 {node!r} 不存在')
         if not isinstance(binding.get('label', ''), str) or len(binding.get('label', '')) > 80:
             raise GatewayError(f'{address} 的说明过长')
     if policy == 'bound' and infra['pool_ip'] not in bindings:
@@ -319,7 +320,9 @@ def render_sing_box(state, infra):
     for address in addresses:
         # Selections change at runtime through the control API; the rendered default stays unbound,
         # so binding a source never changes this file or restarts sing-box.
-        selectors.append({'type': 'selector', 'tag': source_tag(address), 'outbounds': ['unbound', *tags],
+        # VM-subnet workspace containers may opt into `direct` (enforced by Hub for workspace kind only).
+        source_outbounds = ['unbound', *tags] if address == infra['pool_ip'] else ['unbound', 'direct', *tags]
+        selectors.append({'type': 'selector', 'tag': source_tag(address), 'outbounds': source_outbounds,
                           'default': 'unbound', 'interrupt_exist_connections': False})
         dns_servers.append(dict(upstream, tag=dns_tag(address), detour=source_tag(address)))
         dns_rules.append({'source_ip_cidr': [f'{address}/32'], 'server': dns_tag(address)})

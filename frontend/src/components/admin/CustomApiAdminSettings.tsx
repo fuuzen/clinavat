@@ -82,17 +82,27 @@ export default function CustomApiAdminSettings() {
             允许普通成员填写自定义 Base URL（关闭后普通成员仅限使用内置预设端点）
           </label>
           <label className="custom-api-egress-field">
-            工作区容器默认公网出口节点（可选；在按来源绑定模式下，未单独绑定的工作区首次调用 API 时自动绑定该节点）
-            <input
-              value={draft.defaultWorkspaceEgressNode ?? ""}
-              disabled={saving}
-              placeholder="留空则需在「网关 → 出口绑定」中手动为工作区选择节点"
-              maxLength={120}
-              onChange={(event) => {
-                setDraft({ ...draft, defaultWorkspaceEgressNode: event.target.value || null });
-                setMessage("");
-              }}
-            />
+            工作区容器默认公网出口节点（可选；可填代理节点名，或填 <code>direct</code> 走网关直连出口）
+            <div className="custom-api-model-add">
+              <input
+                value={draft.defaultWorkspaceEgressNode ?? ""}
+                disabled={saving}
+                placeholder="例如 direct 或代理节点标签；留空则需在「网关 → 出口绑定」手动选择"
+                maxLength={120}
+                onChange={(event) => {
+                  setDraft({ ...draft, defaultWorkspaceEgressNode: event.target.value || null });
+                  setMessage("");
+                }}
+              />
+              <button
+                type="button"
+                className="button button-secondary button-small"
+                disabled={saving || draft.defaultWorkspaceEgressNode === "direct"}
+                onClick={() => { setDraft({ ...draft, defaultWorkspaceEgressNode: "direct" }); setMessage(""); }}
+              >
+                设为直连 (direct)
+              </button>
+            </div>
           </label>
           <div className="question-policy-settings-actions">
             <span>{draft.enabled ? "成员可在个人设置中管理自定义 API" : "已全局禁用自定义 API"}</span>

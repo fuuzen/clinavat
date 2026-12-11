@@ -115,6 +115,7 @@ export default function GatewayBindingRow({ source, binding, nodes, timezones, d
         <label className="gateway-binding-node">出口节点
           <select value={draft} disabled={disabled} onChange={(event) => changeNode(event.target.value)} aria-label={`${source.label}的出口节点`}>
             <option value="">未绑定{bound ? "（断网）" : ""}</option>
+            {source.kind === "workspace" && <option value="direct">直连出口（direct）</option>}
             {nodes.map((node) => <option key={node.tag} value={node.tag}>{node.tag}</option>)}
           </select>
         </label>

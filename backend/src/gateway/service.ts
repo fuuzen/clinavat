@@ -142,6 +142,12 @@ export class GatewayService {
 
   async setBinding(userId: string, address: string, input: BindingInput) {
     const { timezone, ...binding } = input;
+    if (binding.node === 'direct') {
+      const machine = this.machines?.byAddress(address);
+      if (!machine || machine.kind !== 'workspace') {
+        throw new HttpError(403, '仅工作区容器允许绑定直连出口，槽位虚拟机禁止使用直连以防真实 IP 泄露');
+      }
+    }
     if (timezone === undefined) return this.mutate(userId, 'binding.set', { address, ...binding });
     return this.client.serialize(async () => {
       const slot = this.slotAt(address);
