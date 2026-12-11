@@ -161,13 +161,14 @@ export async function resolveMilestoneCoderTurn(
     priorSummaries: string[];
     previousAudit: MilestoneAuditReport | null;
     reworkFeedback?: string;
+    guidance?: string;
     signal: AbortSignal;
     onDetail: (detail: string) => void;
   },
 ): Promise<string> {
   const {
     user, master, run, milestone, coder, resumingRound, round, maxRounds,
-    priorSummaries, previousAudit, reworkFeedback, signal, onDetail,
+    priorSummaries, previousAudit, reworkFeedback, guidance, signal, onDetail,
   } = options;
 
   if (resumingRound) {
@@ -194,7 +195,7 @@ export async function resolveMilestoneCoderTurn(
       return report;
     }
     const latestTask = deps.tasks.latest(coder.id);
-    if (canReuseCompletedCoderTask(deps.context, coder, latestTask, previousAudit)) {
+    if (!guidance && canReuseCompletedCoderTask(deps.context, coder, latestTask, previousAudit)) {
       onDetail(`M${milestone.seq} 第 ${round}/${maxRounds} 轮：复用 ${coder.agent_name} 已完成的实施结果，进入检查与审计…`);
       return latestTask.report?.trim() || latestAssistantMessage(deps.context, coder.id);
     }
@@ -206,8 +207,8 @@ export async function resolveMilestoneCoderTurn(
   const hasHistory = !!deps.tasks.latest(coder.id)
     || !!deps.context.store.get('SELECT 1 FROM messages WHERE session_id=? LIMIT 1', coder.id);
   const prompt = hasHistory
-    ? teamworkResumeMilestonePrompt(milestone, round, reworkFeedback, resumingRound)
-    : teamworkMilestonePrompt(run, milestone, priorSummaries, reworkFeedback);
+    ? teamworkResumeMilestonePrompt(milestone, round, reworkFeedback, resumingRound, guidance)
+    : teamworkMilestonePrompt(run, milestone, priorSummaries, reworkFeedback, guidance);
   if (hasHistory) {
     onDetail(
       !resumingRound && reworkFeedback

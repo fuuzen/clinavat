@@ -144,6 +144,7 @@ export function teamworkMilestonePrompt(
   milestone: TeamworkMilestoneRow,
   priorSummaries: string[],
   reworkFeedback?: string,
+  guidance?: string,
 ): string {
   const parts = [
     `You are the implementation engineer executing **Milestone M${milestone.seq}: ${milestone.title}** of a Clinavat \`/teamwork\` campaign.`,
@@ -170,6 +171,15 @@ export function teamworkMilestonePrompt(
       '</teamwork_audit_rework>',
     );
   }
+  if (guidance) {
+    parts.push(
+      '',
+      '## Orchestrator Guidance',
+      '<teamwork_orchestrator_guidance>',
+      clip(guidance, 6_000),
+      '</teamwork_orchestrator_guidance>',
+    );
+  }
   parts.push('', 'Return a concise report: changed files & symbols, verification commands + exact outputs, and any caveats.');
   return parts.join('\n');
 }
@@ -180,6 +190,7 @@ export function teamworkResumeMilestonePrompt(
   round: number,
   reworkFeedback?: string,
   resuming = true,
+  guidance?: string,
 ): string {
   const opener = !resuming && reworkFeedback
     ? `Continuing **Milestone M${milestone.seq}: ${milestone.title}** (round ${round}) in your existing session to address audit findings.`
@@ -188,8 +199,8 @@ export function teamworkResumeMilestonePrompt(
     opener,
     '**CRITICAL**: Do NOT restart from scratch or re-run already completed long-running experiments, training jobs, or test suites.',
     '1. First inspect your previous turn(s), current workspace files/artifacts, and `git status`.',
-    reworkFeedback
-      ? '2. Address EVERY Blocker and High finding from the independent audit below, reusing existing outputs where valid.'
+    reworkFeedback || guidance
+      ? '2. Address EVERY Blocker/High finding and the orchestrator guidance below, reusing existing outputs where valid.'
       : `2. If Milestone M${milestone.seq} is **already complete and verified** based on your prior completed report and workspace artifacts, do NOT redo the work—simply confirm everything is clean and output a concise readiness summary for three-gate audit.`,
     '3. Otherwise, finish ONLY the remaining incomplete parts and return a concise completion report (changed files, verification outputs, caveats).',
     ...(milestone.checks ? [`- **Milestone Checks**: \`${milestone.checks}\``] : []),
@@ -201,6 +212,15 @@ export function teamworkResumeMilestonePrompt(
       '<teamwork_audit_rework>',
       clip(reworkFeedback, 16_000),
       '</teamwork_audit_rework>',
+    );
+  }
+  if (guidance) {
+    parts.push(
+      '',
+      '## Orchestrator Guidance',
+      '<teamwork_orchestrator_guidance>',
+      clip(guidance, 6_000),
+      '</teamwork_orchestrator_guidance>',
     );
   }
   return parts.join('\n');
@@ -289,5 +309,43 @@ export function formatAuditRework(report: MilestoneAuditReport): string {
     for (const item of entry.blockers) lines.push(`- [Blocker] ${item}`);
     for (const item of entry.highs) lines.push(`- [High] ${item}`);
   }
+  return lines.join('\n');
+}
+
+export function teamworkWorkflowReportPrompt(options: {
+  runId: string;
+  event: 'completed' | 'audit_failed' | 'merge_conflict' | 'error';
+  milestoneSeq?: number | null;
+  milestoneTitle?: string | null;
+  coderName?: string | null;
+  coderBranch?: string | null;
+  passedCount?: number;
+  totalCount?: number;
+  summary: string;
+  autoResumesRemaining?: number;
+  auditEntries?: Array<{ role: TeamworkAuditRole; verdict: string; blockers: number; highs: number; summary: string }>;
+}): string {
+  const lines = [
+    `<clinavat_workflow_report workflow="teamwork" runId="${options.runId}" event="${options.event}"${options.milestoneSeq ? ` milestone="M${options.milestoneSeq}"` : ''}>`,
+    `Summary: ${options.summary}`,
+    ...(options.totalCount ? [`Progress: ${options.passedCount ?? 0}/${options.totalCount} milestones passed`] : []),
+    ...(options.milestoneSeq && options.milestoneTitle ? [`Milestone: M${options.milestoneSeq} — ${options.milestoneTitle}`] : []),
+    ...(options.coderName ? [`Coder: ${options.coderName}${options.coderBranch ? ` (branch: ${options.coderBranch})` : ''}`] : []),
+    ...(options.auditEntries ?? []).map(entry =>
+      `- ${entry.role.toUpperCase()} (${entry.verdict}, blockers=${entry.blockers}, highs=${entry.highs}): ${clip(entry.summary, 220)}`),
+    '',
+    options.event === 'completed'
+      ? `Next: call teamwork_read(run="${options.runId}") if you need a full recap, and deliver a concise completion summary to the user.`
+      : options.event === 'audit_failed'
+        ? `Next: call teamwork_read(run="${options.runId}", milestone=${options.milestoneSeq ?? 1}, include=["audit","scope"]) to inspect the exact blocking findings. Then decide: ${
+            (options.autoResumesRemaining ?? 0) > 0
+              ? `1) teamwork_manage(action="resume", run="${options.runId}", guidance="...") (${options.autoResumesRemaining} auto-resume(s) left for M${options.milestoneSeq}), 2) hand off this hard blocker to /boost via boost_manage(action="start", fromTeamwork={run:"${options.runId}", milestone:${options.milestoneSeq ?? 1}}, problem="..."), or 3) report the trade-off to the user.`
+              : `auto-resume cap reached for M${options.milestoneSeq}; hand off to /boost via boost_manage(action="start", fromTeamwork={run:"${options.runId}", milestone:${options.milestoneSeq ?? 1}}, problem="...") or escalate to the user.`
+          }`
+        : options.event === 'merge_conflict'
+          ? `Next: call teamwork_read(run="${options.runId}", milestone=${options.milestoneSeq ?? 1}) and coordinate resolving the conflict on ${options.coderName ?? 'the milestone coder'} before calling teamwork_manage(action="resume", run="${options.runId}", guidance="...").`
+          : `Next: call teamwork_read(run="${options.runId}") to inspect the paused checkpoint and decide whether to resume with teamwork_manage(action="resume", run="${options.runId}", guidance="...") or report to the user.`,
+    '</clinavat_workflow_report>',
+  ];
   return lines.join('\n');
 }

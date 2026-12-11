@@ -251,6 +251,72 @@ export const toolInputs = {
     member: z.string().trim().min(1).max(32).optional().describe('Optional filter: only posts authored by or mentioning this member.'),
     limit: z.number().int().min(1).max(100).default(30).describe('Maximum posts to return (default 30).'),
   }),
+  boost_read: z.object({
+    run: z.string().trim().min(1).max(64).default('latest')
+      .describe('Target /boost run ID, "latest" (default), or "list" for a compact index of recent runs in this conversation.'),
+    include: z.array(z.enum(['problem', 'events', 'verdicts', 'children'])).max(4).optional()
+      .describe('Optional detail sections loaded on demand. Omit for a minimal overview. Available: "problem" (paginated full problem text), "events" (sliced timeline), "verdicts" (structured Verifier/Challenger findings for a round), "children" (linked child names/statuses/report previews).'),
+    round: z.number().int().min(1).max(10).optional()
+      .describe('Optional round number to filter "events" and "verdicts" (defaults to current/latest round for "verdicts").'),
+    eventsLimit: z.number().int().min(1).max(40).default(10)
+      .describe('Maximum timeline events returned when "events" is included (default 10).'),
+    eventsOffset: z.number().int().min(0).default(0)
+      .describe('Events to skip from the newest end when paginating "events" (default 0).'),
+    charOffset: z.number().int().min(0).default(0)
+      .describe('Character offset when paginating long "problem" text (default 0).'),
+    maxChars: z.number().int().min(500).max(12_000).default(4_000)
+      .describe('Character budget cap for requested detail sections (default 4000, max 12000) to avoid overflowing context.'),
+  }),
+  boost_manage: z.object({
+    action: z.enum(['start', 'resume', 'stop'])
+      .describe('"start" launches a /boost pipeline (optionally handing off a blocked /teamwork milestone via fromTeamwork); "resume" continues a stopped, errored, or escalated /boost from its checkpoint (requires guidance when resuming escalated); "stop" stops a running /boost.'),
+    run: z.string().trim().min(1).max(64).optional()
+      .describe('For resume/stop: boost run ID or "latest" (default "latest").'),
+    problem: z.string().trim().min(1).max(16_000).optional()
+      .describe('For start: target problem description. Optional when fromTeamwork is provided (used as focused framing on top of the milestone handoff).'),
+    maxRounds: z.number().int().min(1).max(3).optional()
+      .describe('For start: initial maximum challenge/rework rounds (1-3, default 2).'),
+    extraRounds: z.number().int().min(1).max(2).optional()
+      .describe(`For resume on an escalated run: extra rework rounds to grant (1-2, default 1; total rounds hard-capped at ${orchestrationConstants.maxBoostTotalRounds}).`),
+    guidance: z.string().trim().min(1).max(8_000).optional()
+      .describe('For resume: concrete corrective direction, root-cause hint, or constraint note injected into the resumed turn. REQUIRED when resuming an escalated run.'),
+    fromTeamwork: z.object({
+      run: z.string().trim().min(1).max(64).optional().describe('Teamwork run ID or "latest" (default "latest").'),
+      milestone: z.number().int().min(1).max(20).optional().describe('Milestone sequence number to hand off; defaults to the failed or current milestone.'),
+      pauseTeamwork: z.boolean().default(true).describe('Automatically pause the teamwork run first if active (default true).'),
+      includeAuditFindings: z.boolean().default(true).describe('Include the milestone\'s latest Critic/Challenger/Auditor blockers & highs (default true).'),
+    }).optional().describe('For start: hand off a blocked /teamwork milestone directly into /boost with its scope, acceptance, branch reference, and latest audit findings.'),
+    reason: z.string().trim().min(1).max(500).optional()
+      .describe('Optional reason recorded when action is "stop".'),
+  }),
+  teamwork_read: z.object({
+    run: z.string().trim().min(1).max(64).default('latest')
+      .describe('Target /teamwork run ID, "latest" (default), or "list" for a compact index of recent runs in this conversation.'),
+    milestone: z.number().int().min(1).max(20).optional()
+      .describe('Optional milestone sequence number (e.g. 2 for M2) to scope "scope" and "audit" reads to one milestone.'),
+    include: z.array(z.enum(['spec', 'interview', 'scope', 'audit'])).max(4).optional()
+      .describe('Optional detail sections loaded on demand. Omit for a minimal status & milestone summary table. Available: "spec" (paginated specMarkdown), "interview" (questions & answers), "scope" (full scope/acceptance/checks), "audit" (detailed Critic/Challenger/Auditor findings).'),
+    charOffset: z.number().int().min(0).default(0)
+      .describe('Character offset when paginating "spec" (default 0).'),
+    maxChars: z.number().int().min(500).max(12_000).default(4_000)
+      .describe('Character budget cap for requested detail sections (default 4000, max 12000) to avoid overflowing context.'),
+  }),
+  teamwork_manage: z.object({
+    action: z.enum(['start', 'pause', 'resume', 'stop', 'revise_plan'])
+      .describe('"start" initiates a /teamwork campaign (human interview/plan approval remains user-only); "pause" pauses an active run at a checkpoint; "resume" continues a paused run (requires guidance after audit failure; capped per milestone); "stop" stops the run; "revise_plan" requests specification revision while awaiting_approval.'),
+    run: z.string().trim().min(1).max(64).optional()
+      .describe('For pause/resume/stop/revise_plan: teamwork run ID or "latest" (default "latest").'),
+    objective: z.string().trim().min(1).max(16_000).optional()
+      .describe('Required for start: overall engineering objective for the teamwork campaign.'),
+    skipInterview: z.boolean().optional()
+      .describe('For start: skip scoping interview and draft the specification & milestones directly (default false).'),
+    guidance: z.string().trim().min(1).max(8_000).optional()
+      .describe('For resume: concrete corrective guidance or handoff note (e.g. after merging a /boost fix) injected into the resumed milestone coder. REQUIRED after audit failure.'),
+    feedback: z.string().trim().min(1).max(8_000).optional()
+      .describe('Required for revise_plan: concrete revision instructions for the draft specification and milestones.'),
+    reason: z.string().trim().min(1).max(500).optional()
+      .describe('Optional reason recorded when action is "pause" or "stop".'),
+  }),
 };
 
 export type ToolName = keyof typeof toolInputs;
@@ -276,6 +342,10 @@ const descriptions: Record<ToolName, string> = {
   swarm_manage: 'Coordinator-only tool for managing a Clinavat /swarm session: initialize, spawn named or sharded workers (isolated worktrees by default), update the live Overview threads, inspect status, kill a worker, or finish the swarm.',
   swarm_post: 'Posts a public message to the shared Swarm message board. Tag real teammates with @name (or @coordinator) to wake them from zero-token waiting state; unquoted placeholders like @name or @mention are rejected.',
   swarm_read: 'Reads incremental or filtered posts from the shared Swarm message board and advances your read cursor.',
+  boost_read: 'Reads compact status or on-demand detail sections (verdicts, events, children, paginated problem) of a Hub-hosted /boost pipeline without dumping oversized transcripts into context.',
+  boost_manage: 'Starts, resumes (with corrective guidance and bounded extra rounds), or stops a Hub-hosted /boost pipeline; supports direct handoff of a blocked /teamwork milestone via fromTeamwork. Returns immediately and wakes you via <clinavat_workflow_report> on completion/escalation/error.',
+  teamwork_read: 'Reads compact status & milestone summaries or on-demand detail sections (paginated spec, interview, milestone scope, Critic/Challenger/Auditor findings) of a Hub-hosted /teamwork campaign without overflowing context.',
+  teamwork_manage: 'Starts, pauses, resumes (with corrective guidance and per-milestone retry cap), stops, or requests plan revision for a Hub-hosted /teamwork campaign. Plan approval and scoping interview stay user-only gates; returns immediately and wakes you via <clinavat_workflow_report> on completion or blocking pauses.',
 };
 
 const toolSchema = (schema: z.ZodType) => {

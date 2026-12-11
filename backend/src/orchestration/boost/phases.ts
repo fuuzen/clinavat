@@ -25,10 +25,10 @@ export async function resolveBoostDiagnosis(
   deps: BoostRunnerDeps,
   options: {
     user: User; master: Session; main: Project; boostId: string; childIds: Set<string>;
-    initialRow: BoostRunRow; tag: string; isResume: boolean; signal: AbortSignal;
+    initialRow: BoostRunRow; tag: string; isResume: boolean; guidance?: string; signal: AbortSignal;
   },
 ): Promise<string> {
-  const { user, master, main, boostId, childIds, initialRow, tag, isResume, signal } = options;
+  const { user, master, main, boostId, childIds, initialRow, tag, isResume, guidance, signal } = options;
   const existing = getBoostChildSession(deps.context, initialRow.explorer_session_id);
   if (isResume && existing) {
     const checked = latestCompletedChildReport(deps.context, deps.tasks, existing.id);
@@ -74,7 +74,7 @@ export async function resolveBoostDiagnosis(
   appendBoostEvent(deps.context, boostId, { phase: 'investigating', role: 'explorer', round: 1, message: `已派发 ${explorer.agent_name} 深度取证` });
   deps.publish(master.id);
 
-  const diagnosis = await runAndReadBoostChild(deps, user, master, explorer, boostInvestigatePrompt(initialRow.problem), signal);
+  const diagnosis = await runAndReadBoostChild(deps, user, master, explorer, boostInvestigatePrompt(initialRow.problem, guidance), signal);
   retireBoostReadChild(deps.context, user, explorer.id);
   if (signal.aborted) throw new Error('已取消');
   appendBoostEvent(deps.context, boostId, { phase: 'investigating', role: 'explorer', round: 1, message: '根因取证完成，进入隔离实施阶段' });

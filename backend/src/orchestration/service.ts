@@ -77,7 +77,10 @@ export class Orchestrator implements OrchestrationHost {
   close(): void { this.monitors.close(); this.swarm.close(); }
 
   directs(tool: string): boolean {
-    return ['start_agent', 'message_agent', 'merge_agent', 'discard_agent', 'start_discussion', 'start_monitor', 'swarm_manage'].includes(tool);
+    return [
+      'start_agent', 'message_agent', 'merge_agent', 'discard_agent',
+      'start_discussion', 'start_monitor', 'swarm_manage', 'boost_manage', 'teamwork_manage',
+    ].includes(tool);
   }
 
   toolsFor(agent: AgentContext) {
@@ -102,6 +105,16 @@ export class Orchestrator implements OrchestrationHost {
       boardLines: this.board.briefingLines(master.id),
       children: snapshot.agents.filter(child => !child.archived),
       monitors: snapshot.monitors,
+      boost: snapshot.boost ? {
+        id: snapshot.boost.id, status: snapshot.boost.status, phase: snapshot.boost.phase,
+        round: snapshot.boost.round, maxRounds: snapshot.boost.maxRounds,
+      } : null,
+      teamwork: snapshot.teamwork ? {
+        id: snapshot.teamwork.id, status: snapshot.teamwork.status,
+        currentMilestoneSeq: snapshot.teamwork.currentMilestoneSeq,
+        passedMilestones: snapshot.teamwork.milestones.filter(m => m.status === 'passed').length,
+        totalMilestones: snapshot.teamwork.milestones.length,
+      } : null,
     });
   }
 
@@ -372,6 +385,22 @@ export class Orchestrator implements OrchestrationHost {
       case 'swarm_read': {
         const input = toolInputs.swarm_read.parse(args ?? {});
         return json(await this.swarm.readForCoordinator(master, input));
+      }
+      case 'boost_read': {
+        const input = toolInputs.boost_read.parse(args ?? {});
+        return json(this.boost.readTool(master, input));
+      }
+      case 'boost_manage': {
+        const input = toolInputs.boost_manage.parse(args);
+        return json(await this.boost.manageTool(user, master, input, planning, this.teamwork));
+      }
+      case 'teamwork_read': {
+        const input = toolInputs.teamwork_read.parse(args ?? {});
+        return json(this.teamwork.readTool(master, input));
+      }
+      case 'teamwork_manage': {
+        const input = toolInputs.teamwork_manage.parse(args);
+        return json(await this.teamwork.manageTool(user, master, input, planning));
       }
     }
   }

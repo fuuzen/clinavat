@@ -13,13 +13,20 @@ export interface BoostVerdict {
 const clip = (text: string, limit: number) =>
   text.length <= limit ? text : `${text.slice(0, Math.floor(limit * 0.7))}\n\n[... 已截断 ${text.length - limit} 字符 ...]\n\n${text.slice(-Math.floor(limit * 0.25))}`;
 
-export function boostInvestigatePrompt(problem: string): string {
+export function boostInvestigatePrompt(problem: string, guidance?: string): string {
   return [
     'You are the deep investigator for a Clinavat `/boost` pipeline.',
     'Do NOT modify any files. Perform rigorous root-cause investigation and design analysis for the problem below.',
     '',
     '## Target Problem',
     problem,
+    ...(guidance ? [
+      '',
+      '## Orchestrator Guidance',
+      '<boost_orchestrator_guidance>',
+      clip(guidance, 6_000),
+      '</boost_orchestrator_guidance>',
+    ] : []),
     '',
     '## Required Output',
     '1. **Root Cause & Mechanics**: exact files, symbols, and line numbers explaining why the issue happens or what invariants govern this change.',
@@ -29,7 +36,13 @@ export function boostInvestigatePrompt(problem: string): string {
   ].join('\n');
 }
 
-export function boostImplementPrompt(problem: string, diagnosis: string, round: number, reworkFeedback?: string): string {
+export function boostImplementPrompt(
+  problem: string,
+  diagnosis: string,
+  round: number,
+  reworkFeedback?: string,
+  guidance?: string,
+): string {
   const sections = [
     `You are the implementation engineer for a Clinavat \`/boost\` pipeline (round ${round}).`,
     'Implement a clean, complete, production-quality fix and verify it locally with build/typecheck commands before finishing.',
@@ -52,6 +65,15 @@ export function boostImplementPrompt(problem: string, diagnosis: string, round: 
       '</boost_rework_findings>',
     );
   }
+  if (guidance) {
+    sections.push(
+      '',
+      '## Orchestrator Guidance (Address alongside the findings above)',
+      '<boost_orchestrator_guidance>',
+      clip(guidance, 6_000),
+      '</boost_orchestrator_guidance>',
+    );
+  }
   sections.push(
     '',
     '## Required Report',
@@ -60,12 +82,18 @@ export function boostImplementPrompt(problem: string, diagnosis: string, round: 
   return sections.join('\n');
 }
 
-export function boostResumeImplementPrompt(problem: string, diagnosis: string, round: number, reworkFeedback?: string): string {
+export function boostResumeImplementPrompt(
+  problem: string,
+  diagnosis: string,
+  round: number,
+  reworkFeedback?: string,
+  guidance?: string,
+): string {
   return [
-    `Your previous \`/boost\` implementation turn (round ${round}) was interrupted or timed out before completing.`,
+    `Your previous \`/boost\` implementation turn (round ${round}) was interrupted, paused, or timed out before completing.`,
     'You are resuming in the SAME isolated workspace. First inspect `git status` and `git diff` to see what changes are already present, preserve valid progress, finish any remaining work cleanly, and run local verification before reporting back.',
     '',
-    boostImplementPrompt(problem, diagnosis, round, reworkFeedback),
+    boostImplementPrompt(problem, diagnosis, round, reworkFeedback, guidance),
   ].join('\n');
 }
 
@@ -233,5 +261,38 @@ export function boostFinalMessage(options: {
     lines.push('', '#### 次要提醒（Medium）', ...notes);
   }
   lines.push('', '#### 实施摘要', clip(options.coderReport, 3_000));
+  return lines.join('\n');
+}
+
+export function boostWorkflowReportPrompt(options: {
+  runId: string;
+  status: 'completed' | 'escalated' | 'error';
+  round: number;
+  maxRounds: number;
+  canAddRounds: number;
+  branch: string | null;
+  coderName: string | null;
+  summary: string;
+  detail?: string | null;
+  verifier?: BoostVerdict;
+  challenger?: BoostVerdict;
+}): string {
+  const lines = [
+    `<clinavat_workflow_report workflow="boost" runId="${options.runId}" status="${options.status}" round="${options.round}/${options.maxRounds}">`,
+    `Summary: ${options.summary}`,
+    ...(options.coderName ? [`Coder: ${options.coderName}${options.branch ? ` (branch: ${options.branch})` : ''}`] : []),
+    ...(options.verifier ? [`Verifier (${options.verifier.verdict}): ${clip(options.verifier.summary, 300)} (blockers: ${options.verifier.blockers.length}, highs: ${options.verifier.highs.length})`] : []),
+    ...(options.challenger ? [`Challenger (${options.challenger.verdict}): ${clip(options.challenger.summary, 300)} (blockers: ${options.challenger.blockers.length}, highs: ${options.challenger.highs.length})`] : []),
+    ...(options.detail && options.status === 'error' ? [`Error: ${clip(options.detail, 500)}`] : []),
+    '',
+    options.status === 'completed'
+      ? `Next: call boost_read(run="${options.runId}", include=["verdicts"]) if you need Medium/Low notes, merge the branch via merge_agent(agent="${options.coderName ?? ''}") when ready, or resume any paused /teamwork campaign.`
+      : options.status === 'escalated'
+        ? (options.canAddRounds > 0
+            ? `Next: call boost_read(run="${options.runId}", include=["verdicts"]) to inspect the blocking findings. Decide whether to call boost_manage(action="resume", run="${options.runId}", extraRounds=1, guidance="...") (${options.canAddRounds} extra round(s) remaining), handle the remaining fix manually via child agents, or report the trade-off to the user.`
+            : `Next: total round ceiling reached. Call boost_read(run="${options.runId}", include=["verdicts"]) and present the remaining blockers and options to the user.`)
+        : `Next: call boost_read(run="${options.runId}", include=["events","children"]) to inspect the failure, then decide whether to call boost_manage(action="resume", run="${options.runId}", guidance="...") or take over.`,
+    '</clinavat_workflow_report>',
+  ];
   return lines.join('\n');
 }

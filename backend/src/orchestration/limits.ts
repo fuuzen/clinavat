@@ -45,6 +45,10 @@ export const orchestrationConstants = {
   boostHardTimeoutMs: boundedDurationMs(configuredBoostHardTimeoutMs, 6 * 60 * 60_000, 60 * 60_000, 72 * 60 * 60_000),
   /** Hard wall-clock ceiling for a single /teamwork subagent phase (default 12h, configurable via env). */
   teamworkHardTimeoutMs: boundedDurationMs(configuredTeamworkHardTimeoutMs, 12 * 60 * 60_000, 60 * 60_000, 72 * 60 * 60_000),
+  /** Hard ceiling on total /boost rounds including Super Agent extra-round resumes. */
+  maxBoostTotalRounds: 5,
+  /** Hard ceiling on autonomous Super Agent resumes per /teamwork milestone before requiring manual intervention. */
+  maxTeamworkAutoResumesPerMilestone: 2,
   /** A report longer than this is cut; the master can read the rest with read_agent. */
   reportCharacters: 16 * 1024,
   /** Compact report budget injected into a Super Agent's prompt; full text stays available via read_agent. */
