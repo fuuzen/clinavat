@@ -49,7 +49,7 @@ TARGETS = {
 }
 CONFIRM_SECONDS = 90
 NODE_TYPES = {'vless', 'vmess', 'trojan', 'shadowsocks', 'hysteria', 'hysteria2', 'tuic', 'anytls', 'naive', 'socks', 'http'}
-RESERVED_TAGS = {'proxy', 'proxy-dns', 'direct', 'block', 'dns', 'tun-in', 'unbound'}
+RESERVED_TAGS = {'proxy', 'proxy-dns', 'direct', 'direct-dns', 'block', 'dns', 'tun-in', 'unbound'}
 # Per-source selectors and DNS servers are named after the source address.
 RESERVED_PREFIXES = ('src-', 'dns-', 'chain-')
 # Dial fields that could make a node leave through something other than its own server.
@@ -315,7 +315,11 @@ def render_sing_box(state, infra):
     # DNS from the pool network is answered by sing-box, so it can follow the asking source's egress.
     route_rules = [{'inbound': 'tun-in', 'action': 'sniff', 'timeout': '1s'},
                    {'protocol': 'dns', 'action': 'hijack-dns'}, *rejects]
-    dns_servers = [dict(upstream, tag='proxy-dns', detour='proxy'), *chain['dns']]
+    bindings = state.get('bindings', {})
+    has_direct = bound and any(item.get('node') == 'direct' for item in bindings.values())
+    direct_dns = {**{k: v for k, v in infra.get('bootstrap_dns', upstream).items() if k != 'detour'},
+                  'tag': 'direct-dns', 'bind_interface': infra['wan_if']}
+    dns_servers = [dict(upstream, tag='proxy-dns', detour='proxy'), *chain['dns'], *([direct_dns] if has_direct else [])]
     dns_rules, selectors = [], []
     for address in addresses:
         # Selections change at runtime through the control API; the rendered default stays unbound,
@@ -324,8 +328,11 @@ def render_sing_box(state, infra):
         source_outbounds = ['unbound', *tags] if address == infra['pool_ip'] else ['unbound', 'direct', *tags]
         selectors.append({'type': 'selector', 'tag': source_tag(address), 'outbounds': source_outbounds,
                           'default': 'unbound', 'interrupt_exist_connections': False})
-        dns_servers.append(dict(upstream, tag=dns_tag(address), detour=source_tag(address)))
-        dns_rules.append({'source_ip_cidr': [f'{address}/32'], 'server': dns_tag(address)})
+        if bindings.get(address, {}).get('node') == 'direct':
+            dns_rules.append({'source_ip_cidr': [f'{address}/32'], 'server': 'direct-dns'})
+        else:
+            dns_servers.append(dict(upstream, tag=dns_tag(address), detour=source_tag(address)))
+            dns_rules.append({'source_ip_cidr': [f'{address}/32'], 'server': dns_tag(address)})
         route_rules.append({'source_ip_cidr': [f'{address}/32'], 'outbound': source_tag(address)})
     if bound:
         # Unbound pool or VM addresses get nothing, not the shared node.
@@ -808,8 +815,9 @@ def op_selector_select(args):
 
 
 def op_binding_set(args):
-    """Binds one source to a node, or unbinds it with node=null. Switches at runtime without restarting sing-box."""
+    """Binds one source to a node, or unbinds it with node=null. Switches at runtime unless toggling direct DNS."""
     address, node, interrupt = args.get('address'), args.get('node'), args.get('interrupt') is True
+    previous = read_json(STATE_PATH).get('bindings', {}).get(address, {}).get('node')
 
     def mutate(state):
         bindings = state.setdefault('bindings', {})
@@ -818,8 +826,10 @@ def op_binding_set(args):
         else:
             bindings[address] = {'node': node, 'label': args.get('label', bindings.get(address, {}).get('label', ''))}
         return state
-    result = transact('binding.set', mutate, args, activate_only={'selector'})
-    if result.get('changed') and interrupt:
+    # Switching into or out of `direct` updates the source's DNS resolver between `direct-dns` and proxy DoT.
+    activate_only = None if (previous == 'direct' or node == 'direct') else {'selector'}
+    result = transact('binding.set', mutate, args, activate_only=activate_only)
+    if result.get('changed') and interrupt and activate_only is not None:
         # Existing connections keep their old node unless the caller asks to cut them.
         result['closed_connections'] = close_source_connections(read_json(INFRA_PATH), address)
     return result
