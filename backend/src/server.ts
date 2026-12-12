@@ -457,7 +457,7 @@ app.addHook('preClose', async () => {
   await clientSsh.stop();
   await sshRelay.stop();
 });
-app.addHook('onClose', async () => { await ssh.close(); store.close(); });
+app.addHook('onClose', async () => { await ssh.close(); await execution.close(); store.close(); });
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => {
   if (shuttingDown) return;
   shuttingDown = true;

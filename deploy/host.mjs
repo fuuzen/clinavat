@@ -3,7 +3,7 @@ import { access, chmod, lstat, mkdir, readdir, readFile, readlink, rmdir, symlin
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { configuredDataDirectory, environmentFilePath, installDirectory, loadEnvironment as readEnvironment } from './environment.mjs';
 import { stageInstall, switchInstall } from './install-tree.mjs';
 import { activateServices, ensureInstallIdle } from './service-install.mjs';
@@ -169,6 +169,7 @@ ExecStart=${node} ${script} run-web ${executableArgument(caddy)}
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=30
+KillMode=mixed
 UMask=0077
 
 [Install]
@@ -215,16 +216,40 @@ function installWithLock() {
   ]));
 }
 
+function runWeb(caddyBinary) {
+  loadEnvironment();
+  return new Promise((resolvePromise, rejectPromise) => {
+    const child = spawn(caddyBinary, ['run', '--config', join(deploymentDirectory, 'clinavat.Caddyfile'), '--adapter', 'caddyfile'], {
+      stdio: 'inherit',
+    });
+    let stopping = false;
+    const forward = signal => {
+      if (stopping) return;
+      stopping = true;
+      try { child.kill(signal); } catch { /* Caddy may already have exited. */ }
+    };
+    process.on('SIGTERM', forward);
+    process.on('SIGINT', forward);
+    const detach = () => {
+      process.off('SIGTERM', forward);
+      process.off('SIGINT', forward);
+    };
+    child.once('error', error => { detach(); rejectPromise(error); });
+    child.once('exit', (code, signal) => {
+      detach();
+      if (stopping || code === 0) resolvePromise();
+      else rejectPromise(new Error(`${caddyBinary} 退出码：${code ?? signal}`));
+    });
+  });
+}
+
 try {
   if (command === 'install') {
     if (process.argv.includes('--locked')) await install();
     else await installWithLock();
   } else if (command === 'prepare-runtime') await prepareRuntime();
   else if (command === 'resume-sync') await resumeSync();
-  else if (command === 'run-web') {
-    loadEnvironment();
-    run(process.argv[3] ?? 'caddy', ['run', '--config', join(deploymentDirectory, 'clinavat.Caddyfile'), '--adapter', 'caddyfile']);
-  } else if (['start', 'stop', 'status', 'logs'].includes(command)) {
+  else if (command === 'run-web') await runWeb(process.argv[3] ?? 'caddy'); else if (['start', 'stop', 'status', 'logs'].includes(command)) {
     if (command === 'logs') run('journalctl', ['--user', '-u', installedServices[0], '-u', installedServices[1], '-f']);
     else run('systemctl', ['--user', command, ...installedServices, ...(command === 'status' ? ['--no-pager'] : [])]);
   } else throw new Error('用法：node deploy/host.mjs install|start|stop|status|logs');

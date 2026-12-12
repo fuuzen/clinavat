@@ -86,5 +86,7 @@ export interface ExecutionHost {
    * the gateway binds egress by address, and a reused address would inherit another account's egress.
    */
   retire(kind: MachineKind, owner: string, remove: boolean): Promise<void>;
+  /** Releases long-lived host-side helpers (such as VM sync barrier relays) during Hub shutdown. */
+  close(): Promise<void>;
   health(): Promise<ExecutionHealth>;
 }

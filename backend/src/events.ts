@@ -48,6 +48,7 @@ export class EventBus {
       this.clients.set(request.user.id, responses);
       const unwatch = connections.watch(request.authSessionHash, () => response.end());
       const heartbeat = setInterval(() => { if (!response.writableEnded && !response.destroyed) response.write('event: heartbeat\ndata: {}\n\n'); }, 20000);
+      heartbeat.unref();
       const cleanup = () => {
         unwatch();
         clearInterval(heartbeat); responses.delete(response);

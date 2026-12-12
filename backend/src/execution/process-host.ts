@@ -62,6 +62,7 @@ export class ProcessExecutionHost implements ExecutionHost {
   async slotOccupant(): Promise<string | undefined> { return undefined; }
 
   async retire(): Promise<void> { /* Host processes have no machine of their own. */ }
+  async close(): Promise<void> { /* Host processes have no persistent VM barrier helpers. */ }
 
   async health() {
     const available = (binary: string) => findExecutable(binary).then(() => true, () => false);

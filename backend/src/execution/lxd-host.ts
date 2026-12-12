@@ -354,6 +354,10 @@ export class LxdExecutionHost implements ExecutionHost, MachineResourceHost {
     }
   }
 
+  async close(): Promise<void> {
+    await this.barriers.closeAll();
+  }
+
   async health() {
     const image = async (alias: string) => (await this.lxc(['image', 'info', this.target(alias)], 15_000).catch(() => undefined))?.code === 0;
     const [agent, workspace] = await Promise.all([image(this.config.lxdImage), image(this.config.lxdWorkspaceImage)]);

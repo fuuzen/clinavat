@@ -33,6 +33,33 @@ interface Worker { child: Promise<ChildProcessWithoutNullStreams>; pending: Map<
 
 const LOCK_TIMEOUT_MS = 120_000;
 const FLUSH_TIMEOUT_MS = 130_000;
+const CLOSE_TIMEOUT_MS = 2_000;
+
+function signalGroup(child: ChildProcessWithoutNullStreams, signal: NodeJS.Signals): void {
+  try {
+    if (child.pid && process.platform !== 'win32') process.kill(-child.pid, signal);
+    else child.kill(signal);
+  } catch { /* The child process may already have exited. */ }
+}
+
+function stopChild(child: ChildProcessWithoutNullStreams): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  return new Promise<void>(resolve => {
+    const finish = () => { clearTimeout(timer); resolve(); };
+    const timer = setTimeout(() => {
+      signalGroup(child, 'SIGKILL');
+      child.stdin.destroy();
+      child.stdout.destroy();
+      child.stderr.destroy();
+      child.unref();
+      resolve();
+    }, CLOSE_TIMEOUT_MS);
+    timer.unref();
+    child.once('close', finish);
+    child.stdin.end();
+    signalGroup(child, 'SIGTERM');
+  });
+}
 
 /** One project command at a time, across every machine that runs commands for the project. */
 class ProjectLocks {
@@ -71,11 +98,13 @@ export class SyncBarriers {
   private readonly workers = new Map<string, Worker>();
   private readonly locks = new ProjectLocks();
   private sequence = 0;
+  private closing = false;
 
   constructor(private readonly hooks: BarrierHooks) {}
 
   /** Keeps a relay running in the slot machine for its current user. */
   ensure(machine: Machine, userId: string): void {
+    if (this.closing) return;
     const existing = this.relays.get(machine.name);
     if (existing && !existing.closed && existing.userId === userId) return;
     if (existing) this.stop(existing);
@@ -93,7 +122,9 @@ export class SyncBarriers {
       this.relays.delete(machine.name);
       // An unexpected exit while the user still holds the machine would fail every later remote command.
       const stillOwned = () => machine.kind === 'workspace' ? machine.owner === userId : machine.occupant === userId;
-      if (!relay.closed && stillOwned()) setTimeout(() => { if (stillOwned()) this.ensure(machine, userId); }, 1000).unref();
+      if (!relay.closed && !this.closing && stillOwned()) {
+        setTimeout(() => { if (!this.closing && stillOwned()) this.ensure(machine, userId); }, 1000).unref();
+      }
     });
   }
 
@@ -104,9 +135,33 @@ export class SyncBarriers {
     this.relays.delete(machine.name);
   }
 
+  /** Stops all barrier relays and flush workers so the Hub can exit cleanly on shutdown. */
+  async closeAll(): Promise<void> {
+    this.closing = true;
+    const stops: Promise<void>[] = [];
+    for (const relay of this.relays.values()) {
+      relay.closed = true;
+      for (const connection of relay.connections.values()) connection.release?.();
+      relay.connections.clear();
+      stops.push(stopChild(relay.child));
+    }
+    this.relays.clear();
+    const shutdownError = new Error('服务正在关闭');
+    for (const worker of this.workers.values()) {
+      for (const entry of worker.pending.values()) entry.reject(shutdownError);
+      worker.pending.clear();
+      stops.push(Promise.race([
+        worker.child.then(child => stopChild(child), () => undefined),
+        new Promise<void>(resolve => { setTimeout(resolve, CLOSE_TIMEOUT_MS).unref(); }),
+      ]));
+    }
+    this.workers.clear();
+    await Promise.allSettled(stops);
+  }
+
   private stop(relay: Relay): void {
     relay.closed = true;
-    relay.child.kill();
+    signalGroup(relay.child, 'SIGTERM');
   }
 
   private reply(relay: Relay, id: number, error?: unknown, notice?: string): void {
@@ -184,6 +239,11 @@ export class SyncBarriers {
       pending.clear();
     };
     created.child.then(child => {
+      if (this.closing) {
+        void stopChild(child);
+        forget(new Error('服务正在关闭'));
+        return;
+      }
       child.stdin.on('error', () => undefined);
       child.on('error', () => child.kill());
       const lines = readJsonLines(child.stdout, value => {
@@ -201,6 +261,7 @@ export class SyncBarriers {
 
   /** With `list`, also returns the session status read after the flush. */
   private async flush(userId: string, sync: string, path: string, list = false): Promise<string | undefined> {
+    if (this.closing) throw new Error('服务正在关闭');
     await this.hooks.prepareProject(userId, path);
     const worker = this.worker(userId);
     const child = await worker.child;
