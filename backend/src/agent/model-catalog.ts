@@ -7,7 +7,8 @@ import { RpcClient } from './rpc.js';
 import type { AgentConfig, AgentContext } from './types.js';
 import type { AgentEngine } from './engines.js';
 import { orchestrationModeOf } from './orchestration-tools.js';
-import { isUserApiSlotId, userApiCatalogModels, type UserApiProviderRow } from '../accounts/user-api.js';
+import { isUserApiSlotId, userApiCatalogModels, type UserApiModelConfig, type UserApiProviderRow } from '../accounts/user-api.js';
+import { prepareCodexCustomApi } from './codex/custom-api.js';
 
 export interface AgentModel {
   id: string;
@@ -86,15 +87,25 @@ function codexServiceTiers(tiers: unknown): AgentModel['serviceTiers'] {
     .map(tier => ({ id: tier.id, name: tier.name, ...(typeof tier.description === 'string' && tier.description ? { description: tier.description } : {}) }));
 }
 
-// Runs in the slot's home, so no project is mounted into the slot machine just to read the catalog.
-const probeScope = (context: ProbeContext): ExecutionScope => ({ userId: context.user.id, slotId: context.slot.id, paths: [context.runtime_home] });
+// Runs in the slot's home (or user's workspace container for custom API providers), so no project is mounted just to read the catalog.
+const probeScope = (context: ProbeContext): ExecutionScope => (
+  isUserApiSlotId(context.slot.id)
+    ? { userId: context.user.id, paths: [context.runtime_home] }
+    : { userId: context.user.id, slotId: context.slot.id, paths: [context.runtime_home] }
+);
 
 async function codexModels(config: AgentConfig, context: ProbeContext): Promise<AgentModel[]> {
   const { execution } = config;
+  const customApi = await prepareCodexCustomApi(config, context);
   const scope = probeScope(context);
   const binary = await execution.binary(scope, 'codex');
+  const env = {
+    ...agentEnvironment(execution, context, scope),
+    ...(customApi ? { CODEX_HOME: customApi.codexHome } : {}),
+  };
   const child = await execution.spawn(binary, ['-c', 'cli_auth_credentials_store="file"', '-c', `projects.${JSON.stringify(context.runtime_home)}.trust_level="untrusted"`, 'app-server'], {
-    scope, cwd: context.runtime_home, env: agentEnvironment(execution, context, scope),
+    scope, cwd: context.runtime_home, env,
+    ...(customApi ? { secrets: customApi.secrets } : {}),
   });
   const closed = observeProcessClose(child);
   child.stderr.resume();
@@ -129,6 +140,7 @@ async function codexModels(config: AgentConfig, context: ProbeContext): Promise<
       cursor = typeof page.nextCursor === 'string' ? page.nextCursor : undefined;
       if (models.length > 1000) throw new Error('Codex 模型目录过大');
     } while (cursor);
+    if (customApi && !models.length) return [];
     const settings = await rpc.request('config/read', { includeLayers: false }, 15000);
     const configuredModel = typeof settings?.config?.model === 'string' ? settings.config.model : undefined;
     const configuredEffort = typeof settings?.config?.model_reasoning_effort === 'string' ? settings.config.model_reasoning_effort : undefined;
@@ -246,8 +258,35 @@ async function antigravityModels(config: AgentConfig, context: ProbeContext): Pr
     .map((model: any) => ({ id: model.id, label: typeof model.label === 'string' ? model.label : model.id })));
 }
 
-async function piModels(config: AgentConfig, context: ProbeContext): Promise<AgentModel[]> {
+async function userApiModels(config: AgentConfig, context: ProbeContext): Promise<AgentModel[]> {
   if (!config.userApiProviders) throw new Error('自定义 API 服务尚未初始化');
+  // For Codex custom API providers, prefer Codex CLI's native `model/list` so per-model reasoning efforts
+  // (including `max`, `ultra`, `persistent`, etc.) and service tiers come directly from Codex; fall back to
+  // standard `/models` HTTP probing when an upstream gateway does not serve Codex's native catalog schema.
+  if (context.session.engine === 'codex') {
+    await config.egress?.assertWorkspaceBound?.(context.user.id);
+    try {
+      const nativeModels = await codexModels(config, context);
+      if (nativeModels.length > 0) {
+        const mapped: UserApiModelConfig[] = nativeModels.map(model => ({
+          id: model.id,
+          name: model.name,
+          ...(model.description ? { description: model.description } : {}),
+          reasoning: model.reasoningEfforts.length > 0,
+          reasoningEfforts: model.reasoningEfforts,
+          ...(model.defaultReasoningEffort ? { defaultReasoningEffort: model.defaultReasoningEffort } : {}),
+          ...(model.serviceTiers?.length ? { serviceTiers: model.serviceTiers } : {}),
+          ...(model.defaultServiceTier !== undefined ? { defaultServiceTier: model.defaultServiceTier } : {}),
+          input: ['text'],
+        }));
+        config.userApiProviders.saveDiscoveredModels(context.user.id, context.slot.id, mapped);
+        const row = config.userApiProviders.getRow(context.user.id, context.slot.id);
+        return row ? userApiCatalogModels(row) : nativeModels;
+      }
+    } catch {
+      // Fall through to standard HTTP `/models` discovery below.
+    }
+  }
   const { provider } = await config.userApiProviders.probeModels(
     context.user.id,
     context.slot.id,
@@ -263,7 +302,7 @@ const modelReaders: Record<AgentEngine, (config: AgentConfig, context: ProbeCont
   claude: claudeModels,
   codex: codexModels,
   antigravity: antigravityModels,
-  pi: piModels,
+  pi: userApiModels,
 };
 
 async function probeModels(config: AgentConfig, context: CatalogContext): Promise<SlotModelCatalog> {
@@ -272,7 +311,7 @@ async function probeModels(config: AgentConfig, context: CatalogContext): Promis
   return config.catalogs.probe(context.slot.id, async () => {
     const release = await config.credentials.acquire(probeContext);
     try {
-      const reader = isUserApiSlotId(context.slot.id) ? piModels : modelReaders[context.session.engine];
+      const reader = isUserApiSlotId(context.slot.id) ? userApiModels : modelReaders[context.session.engine];
       const result = await reader(config, probeContext);
       if (!result.length) throw new Error('当前 CLI 未提供可用模型');
       return result;

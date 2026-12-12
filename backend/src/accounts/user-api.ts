@@ -376,6 +376,23 @@ export class UserApiProviderStore {
     return enrichProbedModels(parsed.models);
   }
 
+  /** Saves natively discovered models (e.g. from Codex `app-server` `model/list`) into the provider record. */
+  saveDiscoveredModels(userId: string, id: string, rawModels: UserApiModelConfig[]): { provider: PublicUserApiProvider; models: UserApiModelConfig[] } {
+    const provider = this.getRow(userId, id);
+    if (!provider) throw new HttpError(404, '自定义 API 配置不存在');
+    const discovered = enrichProbedModels(rawModels);
+    const now = new Date().toISOString();
+    const configured = parseUserApiModels(provider.models_json);
+    const nextModelsJson = configured.length
+      ? JSON.stringify(mergeUserApiModels(configured, discovered))
+      : provider.models_json;
+    this.store.run(
+      "UPDATE user_api_providers SET models_json=?, discovered_models_json=?, discovered_at=?, updated_at=datetime('now') WHERE id=? AND user_id=?",
+      nextModelsJson, JSON.stringify(discovered), now, id, userId,
+    );
+    return { provider: this.get(userId, id), models: discovered };
+  }
+
   /** Probes `/models` from inside the user's workspace container so Hub never fetches user-supplied URLs directly. */
   async probeModels(
     userId: string,
@@ -397,16 +414,7 @@ export class UserApiProviderStore {
       execution,
       assertWorkspaceBound,
     );
-    const now = new Date().toISOString();
-    const configured = parseUserApiModels(provider.models_json);
-    const nextModelsJson = configured.length
-      ? JSON.stringify(mergeUserApiModels(configured, discovered))
-      : provider.models_json;
-    this.store.run(
-      "UPDATE user_api_providers SET models_json=?, discovered_models_json=?, discovered_at=?, updated_at=datetime('now') WHERE id=? AND user_id=?",
-      nextModelsJson, JSON.stringify(discovered), now, id, userId,
-    );
-    return { provider: this.get(userId, id), models: discovered };
+    return this.saveDiscoveredModels(userId, id, discovered);
   }
 
   /** Probes `/models` for an unsaved or edited draft so users can inspect and customize the list before saving. */

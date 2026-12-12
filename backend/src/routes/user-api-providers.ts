@@ -3,12 +3,26 @@ import { z } from 'zod';
 import { requireAdmin } from '../auth.js';
 import type { Context } from '../context.js';
 import { HttpError } from '../models.js';
-import { userApiHarnesses, userApiPresets, userApiProtocols } from '../accounts/user-api.js';
+import { userApiHarnesses, userApiPresets, userApiProtocols, userApiRowToSlot } from '../accounts/user-api.js';
+import { refreshModelCatalog } from '../agent/model-catalog.js';
 
 const modelSchema = z.object({
   id: z.string().trim().min(1).max(200),
   name: z.string().trim().max(200).optional(),
+  description: z.string().max(1000).optional(),
   reasoning: z.boolean().optional(),
+  reasoningEfforts: z.array(z.object({
+    value: z.string().trim().min(1).max(64),
+    label: z.string().trim().min(1).max(64),
+    description: z.string().max(500).optional(),
+  })).max(20).optional(),
+  defaultReasoningEffort: z.string().trim().min(1).max(64).optional(),
+  serviceTiers: z.array(z.object({
+    id: z.string().trim().min(1).max(64),
+    name: z.string().trim().min(1).max(64),
+    description: z.string().max(500).optional(),
+  })).max(20).optional(),
+  defaultServiceTier: z.string().trim().min(1).max(64).nullable().optional(),
   input: z.array(z.enum(['text', 'image'])).optional(),
   contextWindow: z.coerce.number().int().min(1024).max(10_000_000).optional(),
   maxTokens: z.coerce.number().int().min(128).max(1_000_000).optional(),
@@ -129,6 +143,15 @@ export function userApiProviderRoutes(app: FastifyInstance, context: Context): v
   app.post('/api/custom-api/providers/:id/probe', async (request) => {
     const user = request.user;
     const { id } = idParams.parse(request.params);
+    const row = context.userApiProviders.getRow(user.id, id);
+    if (!row) throw new HttpError(404, '自定义 API 配置不存在');
+    if (row.harness === 'codex') {
+      const slot = userApiRowToSlot(row, context.config.dataDir);
+      await refreshModelCatalog(context.config, { user, slot, session: { engine: 'codex' } });
+      const updated = context.userApiProviders.get(user.id, id);
+      context.events.broadcast(user.id, { type: 'slot', payload: { id } });
+      return { provider: updated, models: updated.discoveredModels };
+    }
     const result = await context.userApiProviders.probeModels(
       user.id,
       id,

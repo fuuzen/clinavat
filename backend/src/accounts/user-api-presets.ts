@@ -21,7 +21,12 @@ export interface CodexCustomApiFeatures {
 export interface UserApiModelConfig {
   id: string;
   name?: string;
+  description?: string;
   reasoning?: boolean;
+  reasoningEfforts?: { value: string; label: string; description?: string }[];
+  defaultReasoningEffort?: string;
+  serviceTiers?: { id: string; name: string; description?: string }[];
+  defaultServiceTier?: string | null;
   input?: ('text' | 'image')[];
   contextWindow?: number;
   maxTokens?: number;
@@ -332,21 +337,37 @@ const codexReasoningEfforts = [
   { value: 'xhigh', label: 'Extra High' },
   { value: 'max', label: 'Max' },
   { value: 'ultra', label: 'Ultra' },
+  { value: 'persistent', label: 'Persistent' },
 ];
 
 export function userApiCatalogModels(row: Pick<UserApiProviderRow, 'models_json' | 'discovered_models_json'> & { harness?: UserApiHarness }): AgentModel[] {
   const configured = parseUserApiModels(row.models_json);
   const discovered = parseUserApiModels(row.discovered_models_json);
+  const discoveredById = new Map(discovered.map(item => [item.id, item]));
   const list = configured.length ? configured : discovered;
   const isCodex = row.harness === 'codex';
-  const efforts = isCodex ? codexReasoningEfforts : piReasoningEfforts;
+  const fallbackEfforts = isCodex ? codexReasoningEfforts : piReasoningEfforts;
   return list.map((model, index) => {
-    const supportsReasoning = Boolean(model.reasoning) || (isCodex && /^(gpt-[56]|o[134]|codex)/i.test(model.id));
+    const discoveredMatch = discoveredById.get(model.id);
+    const nativeEfforts = model.reasoningEfforts?.length
+      ? model.reasoningEfforts
+      : discoveredMatch?.reasoningEfforts?.length
+        ? discoveredMatch.reasoningEfforts
+        : undefined;
+    const supportsReasoning = Boolean(nativeEfforts?.length) || Boolean(model.reasoning) || (isCodex && /^(gpt-[56]|o[134]|codex)/i.test(model.id));
+    const reasoningEfforts = nativeEfforts ?? (supportsReasoning ? fallbackEfforts : []);
+    const defaultReasoningEffort = model.defaultReasoningEffort ?? discoveredMatch?.defaultReasoningEffort ?? (reasoningEfforts.length ? 'medium' : undefined);
+    const serviceTiers = model.serviceTiers?.length ? model.serviceTiers : discoveredMatch?.serviceTiers;
+    const defaultServiceTier = model.defaultServiceTier !== undefined ? model.defaultServiceTier : discoveredMatch?.defaultServiceTier;
+    const description = model.description ?? discoveredMatch?.description;
     return {
       id: model.id,
       name: model.name?.trim() || model.id,
-      reasoningEfforts: supportsReasoning ? efforts : [],
-      ...(supportsReasoning ? { defaultReasoningEffort: 'medium' } : {}),
+      ...(description ? { description } : {}),
+      reasoningEfforts,
+      ...(defaultReasoningEffort ? { defaultReasoningEffort } : {}),
+      ...(serviceTiers?.length ? { serviceTiers } : {}),
+      ...(defaultServiceTier !== undefined ? { defaultServiceTier } : {}),
       isDefault: index === 0,
     };
   });
@@ -386,10 +407,35 @@ export function sanitizeUserApiModels(models: UserApiModelConfig[]): UserApiMode
     const id = item.id?.trim();
     if (!id || seen.has(id)) continue;
     seen.add(id);
+    const reasoningEfforts = Array.isArray(item.reasoningEfforts)
+      ? item.reasoningEfforts
+        .filter((entry): entry is { value: string; label: string; description?: string } =>
+          typeof entry?.value === 'string' && entry.value.trim().length > 0 && typeof entry?.label === 'string' && entry.label.trim().length > 0)
+        .map(entry => ({
+          value: entry.value.trim(),
+          label: entry.label.trim(),
+          ...(typeof entry.description === 'string' && entry.description.trim() ? { description: entry.description.trim() } : {}),
+        }))
+      : undefined;
+    const serviceTiers = Array.isArray(item.serviceTiers)
+      ? item.serviceTiers
+        .filter((tier): tier is { id: string; name: string; description?: string } =>
+          typeof tier?.id === 'string' && tier.id.trim().length > 0 && typeof tier?.name === 'string' && tier.name.trim().length > 0)
+        .map(tier => ({
+          id: tier.id.trim(),
+          name: tier.name.trim(),
+          ...(typeof tier.description === 'string' && tier.description.trim() ? { description: tier.description.trim() } : {}),
+        }))
+      : undefined;
     const clean: UserApiModelConfig = {
       id,
       ...(item.name?.trim() ? { name: item.name.trim() } : {}),
-      reasoning: Boolean(item.reasoning),
+      ...(item.description?.trim() ? { description: item.description.trim() } : {}),
+      reasoning: Boolean(item.reasoning || reasoningEfforts?.length),
+      ...(reasoningEfforts?.length ? { reasoningEfforts } : {}),
+      ...(item.defaultReasoningEffort?.trim() ? { defaultReasoningEffort: item.defaultReasoningEffort.trim() } : {}),
+      ...(serviceTiers?.length ? { serviceTiers } : {}),
+      ...(item.defaultServiceTier !== undefined ? { defaultServiceTier: item.defaultServiceTier } : {}),
       input: Array.isArray(item.input) && item.input.includes('image') ? ['text', 'image'] : ['text'],
       ...(typeof item.contextWindow === 'number' && Number.isFinite(item.contextWindow) && item.contextWindow > 0
         ? { contextWindow: Math.round(item.contextWindow) } : {}),
@@ -442,6 +488,11 @@ export function mergeUserApiModels(existing: UserApiModelConfig[], discovered: U
     merged.push({
       ...fresh,
       ...item,
+      ...(fresh.description ? { description: fresh.description } : {}),
+      ...(fresh.reasoningEfforts?.length ? { reasoningEfforts: fresh.reasoningEfforts } : {}),
+      ...(fresh.defaultReasoningEffort ? { defaultReasoningEffort: fresh.defaultReasoningEffort } : {}),
+      ...(fresh.serviceTiers?.length ? { serviceTiers: fresh.serviceTiers } : {}),
+      ...(fresh.defaultServiceTier !== undefined ? { defaultServiceTier: fresh.defaultServiceTier } : {}),
       ...(contextWindow ? { contextWindow } : {}),
       ...(maxTokens ? { maxTokens } : {}),
     });
