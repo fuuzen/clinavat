@@ -13,7 +13,7 @@ export interface AgentModel {
   id: string;
   name: string;
   description?: string;
-  reasoningEfforts: { value: string; label: string }[];
+  reasoningEfforts: { value: string; label: string; description?: string }[];
   defaultReasoningEffort?: string;
   /** Codex's speed tiers, such as Fast; "default", standard speed, is accepted for every model. */
   serviceTiers?: { id: string; name: string; description?: string }[];
@@ -43,8 +43,8 @@ export class SlotModelCatalogs {
 
   read(slotId: string): SlotModelCatalog | undefined {
     if (isUserApiSlotId(slotId)) {
-      const row = this.store.get<Pick<UserApiProviderRow, 'models_json' | 'discovered_models_json' | 'discovered_at' | 'updated_at'>>(
-        'SELECT models_json,discovered_models_json,discovered_at,updated_at FROM user_api_providers WHERE id=?', slotId);
+      const row = this.store.get<Pick<UserApiProviderRow, 'harness' | 'models_json' | 'discovered_models_json' | 'discovered_at' | 'updated_at'>>(
+        'SELECT harness,models_json,discovered_models_json,discovered_at,updated_at FROM user_api_providers WHERE id=?', slotId);
       if (!row) return undefined;
       const models = userApiCatalogModels(row);
       if (!models.length) return undefined;
@@ -74,7 +74,11 @@ export class SlotModelCatalogs {
 
 // Effort names stay in the CLIs' own English terms.
 const effortLabels: Record<string, string> = { xhigh: 'Extra High' };
-const effortOption = (value: string) => ({ value, label: effortLabels[value] || value.charAt(0).toUpperCase() + value.slice(1) });
+const effortOption = (value: string, description?: string) => ({
+  value,
+  label: effortLabels[value] || value.charAt(0).toUpperCase() + value.slice(1),
+  ...(description ? { description } : {}),
+});
 
 function codexServiceTiers(tiers: unknown): AgentModel['serviceTiers'] {
   if (!Array.isArray(tiers)) return [];
@@ -115,7 +119,7 @@ async function codexModels(config: AgentConfig, context: ProbeContext): Promise<
           ...(typeof model.description === 'string' ? { description: model.description } : {}),
           reasoningEfforts: Array.isArray(model.supportedReasoningEfforts)
             ? model.supportedReasoningEfforts.filter((item: any) => typeof item.reasoningEffort === 'string')
-              .map((item: any) => effortOption(item.reasoningEffort)) : [],
+              .map((item: any) => effortOption(item.reasoningEffort, typeof item.description === 'string' && item.description ? item.description : undefined)) : [],
           ...(typeof model.defaultReasoningEffort === 'string' ? { defaultReasoningEffort: model.defaultReasoningEffort } : {}),
           serviceTiers: codexServiceTiers(model.serviceTiers),
           defaultServiceTier: typeof model.defaultServiceTier === 'string' && model.defaultServiceTier ? model.defaultServiceTier : null,
@@ -190,7 +194,7 @@ async function claudeModels(config: AgentConfig, context: ProbeContext): Promise
       id: model.value, name: String(model.displayName || model.value),
       ...(typeof model.description === 'string' ? { description: model.description } : {}),
       reasoningEfforts: model.supportsEffort && Array.isArray(model.supportedEffortLevels)
-        ? model.supportedEffortLevels.filter((value: unknown) => typeof value === 'string').map(effortOption) : [],
+        ? model.supportedEffortLevels.filter((value: unknown) => typeof value === 'string').map((value: string) => effortOption(value)) : [],
       isDefault: model.value === 'default',
     }));
   } finally {
@@ -201,7 +205,7 @@ async function claudeModels(config: AgentConfig, context: ProbeContext): Promise
   }
 }
 
-const effortOrder = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+const effortOrder = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'];
 const effortSuffix = new RegExp(`^(.+)-(${effortOrder.join('|')})$`);
 
 /**
@@ -221,7 +225,7 @@ export function groupAntigravityModels(entries: { id: string; label: string }[])
     const efforts = match ? variants.get(match[1])! : [];
     if (match && efforts.length > 1) {
       if (!models.has(match[1])) models.set(match[1], { id: match[1], name: label.replace(/\s*\([^)]*\)$/, ''),
-        reasoningEfforts: [...efforts].sort((left, right) => effortOrder.indexOf(left) - effortOrder.indexOf(right)).map(effortOption) });
+        reasoningEfforts: [...efforts].sort((left, right) => effortOrder.indexOf(left) - effortOrder.indexOf(right)).map(value => effortOption(value)) });
     } else models.set(id, { id, name: label, reasoningEfforts: [] });
   }
   return [...models.values()];
@@ -268,7 +272,8 @@ async function probeModels(config: AgentConfig, context: CatalogContext): Promis
   return config.catalogs.probe(context.slot.id, async () => {
     const release = await config.credentials.acquire(probeContext);
     try {
-      const result = await modelReaders[context.session.engine](config, probeContext);
+      const reader = isUserApiSlotId(context.slot.id) ? piModels : modelReaders[context.session.engine];
+      const result = await reader(config, probeContext);
       if (!result.length) throw new Error('当前 CLI 未提供可用模型');
       return result;
     } finally { await release(); }

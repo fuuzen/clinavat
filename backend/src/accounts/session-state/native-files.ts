@@ -42,7 +42,8 @@ export async function nativeSessionLost(
     if (engine === 'antigravity') return !await metadata(join(root, 'conversations', `${nativeId}.db`));
     if (engine === 'pi') return !await anyEntry(join(root, 'sessions'), name => name.includes(nativeId), true);
     if (engine === 'claude') return !await claudeTranscriptExists(root, nativeId);
-    return !await codexRolloutExists(root, nativeId);
+    const codexApiRoot = join(dataDir, 'users', userId, 'engine-state', 'codex-api');
+    return !(await codexRolloutExists(root, nativeId) || await codexRolloutExists(codexApiRoot, nativeId));
   } catch {
     return false;
   }

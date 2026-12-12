@@ -3,6 +3,7 @@ import { RpcClient, type RpcMessage } from '../rpc.js';
 import { getPermissionMode } from '../permissions.js';
 import { isSuperAgent, nativeReadsEnabled } from '../orchestration-tools.js';
 import type { AgentConfig, AgentContext } from '../types.js';
+import { prepareCodexCustomApi, type CodexCustomApiRuntime } from './custom-api.js';
 export { codexInspectToolsChanged, codexNativeToolsState } from './client-mode.js';
 
 export interface CodexGoal {
@@ -21,18 +22,20 @@ export interface CodexGoalChange {
   objective?: string;
 }
 
-export function codexServerArguments(context: AgentContext, workspaceDir?: string): string[] {
+export function codexServerArguments(context: AgentContext, workspaceDir?: string, customApi?: CodexCustomApiRuntime | null): string[] {
   const shell = nativeReadsEnabled(context);
   const vmRoot = vmProjectRoot(context, workspaceDir);
   const vmCwd = vmWorkingDirectory(context, workspaceDir);
+  const webSearch = customApi?.features.webSearch ?? (getPermissionMode(context.session) === 'full-access' ? 'live' : 'cached');
+  const goals = customApi?.features.goals ?? true;
   return [
     '-c', 'cli_auth_credentials_store="file"',
     // Codex models default `default_reasoning_summary` to "none"; opt in explicitly so summaries stream into the turn process.
     '-c', 'model_reasoning_summary="detailed"',
-    '-c', `features.shell_tool=${shell}`, '-c', `features.unified_exec=${shell}`, '-c', 'features.goals=true',
+    '-c', `features.shell_tool=${shell}`, '-c', `features.unified_exec=${shell}`, '-c', `features.goals=${goals}`,
     '-c', 'features.shell_snapshot=false', '-c', `features.multi_agent=${isSuperAgent(context) ? 'false' : 'true'}`,
     // Codex's own defaults: OpenAI's cached index, which exposes less to prompt injection, and live pages with full access.
-    '-c', `web_search="${getPermissionMode(context.session) === 'full-access' ? 'live' : 'cached'}"`,
+    '-c', `web_search="${webSearch}"`,
     '-c', `projects.${JSON.stringify(vmRoot)}.trust_level="untrusted"`,
     ...(vmCwd !== vmRoot ? ['-c', `projects.${JSON.stringify(vmCwd)}.trust_level="untrusted"`] : []),
     'app-server',
@@ -118,12 +121,18 @@ export async function accessCodexGoal(
     return null;
   }
   const { execution, workspaceDir } = config;
+  const customApi = await prepareCodexCustomApi(config, context);
   const scope = agentScope(context, workspaceDir);
   const binary = await execution.binary(scope, 'codex');
-  const arguments_ = codexServerArguments(context, workspaceDir);
+  const arguments_ = codexServerArguments(context, workspaceDir, customApi);
   if (signal?.aborted) throw new Error('目标操作已取消');
+  const env = {
+    ...agentEnvironment(execution, context, scope),
+    ...(customApi ? { CODEX_HOME: customApi.codexHome } : {}),
+  };
   const child = await execution.spawn(binary, arguments_, {
-    scope, cwd: vmWorkingDirectory(context, workspaceDir), env: agentEnvironment(execution, context, scope),
+    scope, cwd: vmWorkingDirectory(context, workspaceDir), env,
+    ...(customApi ? { secrets: customApi.secrets } : {}),
   });
   const closed = observeProcessClose(child);
   child.stderr.resume();

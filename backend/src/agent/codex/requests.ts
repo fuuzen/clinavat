@@ -38,7 +38,7 @@ function usesRemoteShell(command: unknown, cwd: string, services: RunServices) {
     && /(?:^|[\s'"`;|&()])(?:\.\/)?\.bin\/remote-shell(?=$|[\s'"`;|&()])/.test(command);
 }
 
-export function codexPermissions(services: RunServices) {
+export function codexPermissions(services: RunServices, options?: { sandboxNetworkAccess?: boolean }) {
   const mode = getPermissionMode(services.context.session);
   // Super Agent and client-direct runs keep Codex's read-only sandbox; client-direct edits/commands go via clinavat.client_*.
   if (isSuperAgent(services.context) || isClientDirect(services.context)) {
@@ -62,7 +62,7 @@ export function codexPermissions(services: RunServices) {
       // A child confined to a directory may still need .bin, where remote-shell keeps its lock.
       type: 'workspaceWrite', writableRoots: services.context.session.agent_directory
         ? [vmCwd, path.posix.join(vmRoot, '.bin')] : [vmRoot],
-      networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true,
+      networkAccess: Boolean(options?.sandboxNetworkAccess), excludeTmpdirEnvVar: true, excludeSlashTmp: true,
     },
   };
 }

@@ -7,6 +7,7 @@ import { withResourceLocks, type Context } from '../context.js';
 import { createUser, credentials } from '../users.js';
 import { deleteSlot, setSlotToken, updateSlot } from '../accounts/assignments.js';
 import { availableSlots, serializeAdminSlot, serializeUserSlot } from '../accounts/access.js';
+import { isUserApiSlotId } from '../accounts/user-api.js';
 import { privateDirectory } from '../accounts/credential-files.js';
 import { resetSlotLimit } from '../accounts/limit-resets/service.js';
 import { initializeSlotProfile } from '../accounts/slot-runtime/profile.js';
@@ -30,7 +31,7 @@ export function adminRoutes(app: FastifyInstance, context: Context) {
   app.get('/api/slots', async request => availableSlots(store, request.user.id).map(slot => serializeUserSlot(context, slot, request.user.id)));
   const usageSlots = (userId: string, admin: boolean) => (admin
     ? store.all<Slot>('SELECT * FROM account_slots ORDER BY id') : availableSlots(store, userId))
-    .filter(slot => !engineProfiles[slot.engine].userApi);
+    .filter(slot => !engineProfiles[slot.engine].userApi && !isUserApiSlotId(slot.id));
   app.get('/api/slots/usage', async request => {
     const { refresh } = z.object({ refresh: z.enum(['0', '1']).default('0') }).parse(request.query);
     const allowRefresh = refresh === '1' && !context.maintenance.isEnabled();

@@ -2,6 +2,7 @@ import type { Context } from '../context.js';
 import type { Slot } from '../models.js';
 import { agentEngines, engineProfiles, type AgentEngine } from '../agent/engines.js';
 import { availableSlots } from '../accounts/access.js';
+import { isUserApiSlotId } from '../accounts/user-api.js';
 import { sameUsageAccount, type SlotUsage, type SlotUsageView } from '../accounts/usage.js';
 import { engineSlots } from './children.js';
 
@@ -91,7 +92,7 @@ function formatResetTiming(resetsAtMs: number | null, nowMs: number): { resetsIn
 }
 
 export function buildSlotUsageSummary(context: Context, slot: Slot, nowMs = Date.now()): SlotUsageSummary {
-  if (engineProfiles[slot.engine].userApi) {
+  if (engineProfiles[slot.engine].userApi || isUserApiSlotId(slot.id)) {
     return {
       state: 'unavailable',
       authMethod: slot.auth_method,

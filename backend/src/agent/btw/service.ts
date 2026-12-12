@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { agentHostInfo, projectFor, sessionFor, type Context } from '../../context.js';
 import { HttpError, type Session, type Slot, type User } from '../../models.js';
 import { slotForUser } from '../../accounts/access.js';
+import { isUserApiSlotId } from '../../accounts/user-api.js';
 import { resolveAgentSelection, validateAgentSelection } from '../model-catalog.js';
 import { engineProfiles } from '../engines.js';
 import type { AgentContext } from '../types.js';
@@ -329,7 +330,7 @@ export class BtwService {
   }
 
   private async runWithProbeLease(agentContext: AgentContext, engineInput: BtwEngineInput): Promise<string> {
-    if (engineProfiles[agentContext.session.engine].userApi) {
+    if (engineProfiles[agentContext.session.engine].userApi || isUserApiSlotId(agentContext.slot.id)) {
       await this.context.config.egress?.assertWorkspaceBound?.(agentContext.user.id);
     } else {
       await this.context.config.egress?.assertBound(agentContext.slot.id);

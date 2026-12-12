@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { requireAdmin } from '../auth.js';
 import type { Context } from '../context.js';
 import { HttpError } from '../models.js';
-import { userApiPresets, userApiProtocols } from '../accounts/user-api.js';
+import { userApiHarnesses, userApiPresets, userApiProtocols } from '../accounts/user-api.js';
 
 const modelSchema = z.object({
   id: z.string().trim().min(1).max(200),
@@ -26,13 +26,27 @@ const headersSchema = z.record(
   z.string().max(4000),
 );
 
+const codexFeaturesSchema = z.object({
+  webSearch: z.enum(['live', 'cached', 'disabled']).optional(),
+  imageGeneration: z.boolean().optional(),
+  responsesWebsocketsV2: z.boolean().optional(),
+  apiKeyModelDiscovery: z.boolean().optional(),
+  goals: z.boolean().optional(),
+  sandboxNetworkAccess: z.boolean().optional(),
+  wireApi: z.enum(['responses', 'chat']).optional(),
+}).strict();
+
 const createSchema = z.object({
   label: z.string().trim().min(1).max(80),
+  harness: z.enum(userApiHarnesses).default('pi'),
   apiProtocol: z.enum(userApiProtocols),
   baseUrl: z.string().trim().min(1).max(500),
+  modelCatalogUrl: z.string().trim().max(500).nullable().optional(),
   apiKey: z.string().max(4000).nullable().optional(),
   authHeader: z.boolean().optional(),
+  supportsWebsockets: z.boolean().optional(),
   headers: headersSchema.nullable().optional(),
+  codexFeatures: codexFeaturesSchema.nullable().optional(),
   models: z.array(modelSchema).max(250).optional(),
   status: z.enum(['IDLE', 'DISABLED']).optional(),
 });
@@ -43,6 +57,7 @@ const probeDraftSchema = z.object({
   id: z.string().trim().min(1).max(64).optional(),
   apiProtocol: z.enum(userApiProtocols),
   baseUrl: z.string().trim().min(1).max(500),
+  modelCatalogUrl: z.string().trim().max(500).nullable().optional(),
   apiKey: z.string().max(4000).nullable().optional(),
   clearApiKey: z.boolean().optional(),
   authHeader: z.boolean().optional(),

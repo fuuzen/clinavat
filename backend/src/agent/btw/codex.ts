@@ -1,5 +1,6 @@
 import { agentEnvironment, agentScope, observeProcessClose, terminateProcess, vmProjectRoot, vmWorkingDirectory } from '../environment.js';
 import { initializeCodexServer } from '../codex/goal.js';
+import { prepareCodexCustomApi } from '../codex/custom-api.js';
 import { RpcClient, type RpcMessage } from '../rpc.js';
 import { BTW_SYSTEM_PROMPT, buildBtwUserPrompt } from './context.js';
 import type { BtwEngineInput } from './types.js';
@@ -129,6 +130,8 @@ export class CodexBtwRouter {
     const { rpc, mainThreadId, root, model, effort, serviceTier, question, snapshot, signal, onDelta, onActivityChanged } = options;
     if (signal.aborted) throw new DOMException('旁路提问已取消', 'AbortError');
 
+    // Side questions are short read-only answers (120s timeout); avoid inheriting 24h persistent-mode instructions.
+    const btwEffort = effort === 'persistent' ? 'high' : effort;
     const sharedThread = {
       cwd: root,
       approvalPolicy: 'untrusted',
@@ -140,7 +143,7 @@ export class CodexBtwRouter {
       ...(serviceTier ? { serviceTier } : {}),
       config: {
         ...BTW_THREAD_CONFIG,
-        ...(effort ? { model_reasoning_effort: effort } : {}),
+        ...(btwEffort ? { model_reasoning_effort: btwEffort } : {}),
       },
     };
 
@@ -242,6 +245,7 @@ export class CodexBtwRouter {
 export async function runCodexBtw(input: BtwEngineInput): Promise<string> {
   const { config, context, question, snapshot, signal, onDelta } = input;
   if (signal.aborted) throw new DOMException('旁路提问已取消', 'AbortError');
+  const customApi = await prepareCodexCustomApi(config, context);
   const scope = agentScope(context, config.workspaceDir);
   const binary = await config.execution.binary(scope, 'codex');
   const vmRoot = vmProjectRoot(context, config.workspaceDir);
@@ -257,10 +261,15 @@ export async function runCodexBtw(input: BtwEngineInput): Promise<string> {
     ...(cwd !== vmRoot ? ['-c', `projects.${JSON.stringify(cwd)}.trust_level="untrusted"`] : []),
     'app-server',
   ];
+  const env = {
+    ...agentEnvironment(config.execution, context, scope),
+    ...(customApi ? { CODEX_HOME: customApi.codexHome } : {}),
+  };
   const child = await config.execution.spawn(binary, args, {
     scope,
     cwd,
-    env: agentEnvironment(config.execution, context, scope),
+    env,
+    ...(customApi ? { secrets: customApi.secrets } : {}),
   });
   const closed = observeProcessClose(child);
   let diagnostics = '';

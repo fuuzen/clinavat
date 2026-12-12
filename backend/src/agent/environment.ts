@@ -4,6 +4,7 @@ import { constants } from 'node:fs';
 import type { ChildProcess } from 'node:child_process';
 import path from 'node:path';
 import type { ExecutionHost, ExecutionScope } from '../execution/types.js';
+import { isUserApiSlotId } from '../accounts/user-api.js';
 import { engineProfiles } from './engines.js';
 import type { AgentContext } from './types.js';
 
@@ -55,7 +56,7 @@ export function vmWorkingDirectory(context: AgentContext, workspaceDir?: string)
 }
 
 export function agentScope(context: AgentContext, workspaceDir?: string): ExecutionScope {
-  const isWorkspaceEngine = Boolean(engineProfiles[context.session.engine].userApi);
+  const isWorkspaceEngine = Boolean(engineProfiles[context.session.engine].userApi || isUserApiSlotId(context.slot.id));
   const slotId = isWorkspaceEngine ? undefined : context.slot.id;
   if (context.host?.kind === 'client') {
     if (context.project.client_mode !== 'mirrored') {

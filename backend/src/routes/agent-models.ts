@@ -41,9 +41,9 @@ export function agentModelRoutes(app: FastifyInstance, context: Context) {
   app.post('/api/slots/:id/models/refresh', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async request => {
     const { id } = z.object({ id: selectedSlotId }).parse(request.params);
     if (isUserApiSlotId(id)) {
-      const current = slotForUser(store, id, request.user.id, 'pi');
+      const current = slotForUser(store, id, request.user.id);
       try {
-        const catalog = await refreshModelCatalog(config, { user: request.user, slot: current, session: { engine: 'pi' } });
+        const catalog = await refreshModelCatalog(config, { user: request.user, slot: current, session: { engine: current.engine } });
         events.broadcast(request.user.id, { type: 'slot', payload: { id } });
         return catalog;
       } catch (error) { throw catalogError(error); }

@@ -44,7 +44,7 @@ export default function SlotPicker({ slots, slotId, selection, engine, disabled,
         trigger={(
           <>
             {selected ? <SlotUsageRing engine={selected.engine} usage={usage[selected.id]} now={now} saving={saving}
-              slotLimited={selected.status === "RATE_LIMITED"} /> : <span className="engine-symbol" aria-hidden="true">
+              slotLimited={selected.status === "RATE_LIMITED"} plain={Boolean(selected.is_user_api)} /> : <span className="engine-symbol" aria-hidden="true">
                 {saving ? <LoaderCircle size={16} className="spin" /> : <ShieldCheck size={16} />}
               </span>}
             <span className="settings-trigger-label">{name}</span>

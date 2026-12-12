@@ -10,6 +10,7 @@ import {
   codexNativeToolsState, type CodexInput,
 } from './client-mode.js';
 import { codexServerArguments, createCodexGoalController, initializeCodexServer, type CodexGoalChange } from './goal.js';
+import { prepareCodexCustomApi } from './custom-api.js';
 import { CodexSubagents } from './subagents.js';
 import { CodexTurnStream } from './stream.js';
 import { CodexBtwRouter } from '../btw/codex.js';
@@ -21,14 +22,20 @@ export async function startCodex(services: RunServices, prompt: AgentPrompt, sig
     throw new Error('Goal 自动执行需要普通模式，请切换模式后重试');
   }
   const { execution, workspaceDir } = services.config;
+  const customApi = await prepareCodexCustomApi(services.config, services.context);
   const scope = agentScope(services.context, workspaceDir);
   const binary = await execution.binary(scope, 'codex');
   const root = vmWorkingDirectory(services.context, workspaceDir);
-  const permissions = codexPermissions(services);
-  const arguments_ = codexServerArguments(services.context, workspaceDir);
+  const permissions = codexPermissions(services, customApi ? { sandboxNetworkAccess: customApi.features.sandboxNetworkAccess } : undefined);
+  const arguments_ = codexServerArguments(services.context, workspaceDir, customApi);
   if (signal.aborted) throw new Error('会话已停止');
+  const env = {
+    ...agentEnvironment(execution, services.context, scope),
+    ...(customApi ? { CODEX_HOME: customApi.codexHome } : {}),
+  };
   const child = await execution.spawn(binary, arguments_, {
-    scope, cwd: root, env: agentEnvironment(execution, services.context, scope),
+    scope, cwd: root, env,
+    ...(customApi ? { secrets: customApi.secrets } : {}),
   });
   services.control.track(child);
   const closed = observeProcessClose(child);
@@ -36,6 +43,7 @@ export async function startCodex(services: RunServices, prompt: AgentPrompt, sig
   let usageModel = 'unknown';
   let resolvedModel: string | undefined;
   let resolvedEffort: string | undefined;
+  let resolvedServiceTier: string | null = services.context.session.service_tier ?? null;
   let turnId = '';
   let activeTurnId = '';
   let diagnostics = '';
@@ -126,7 +134,7 @@ export async function startCodex(services: RunServices, prompt: AgentPrompt, sig
     }
     if (message.id !== undefined && message.method) { await answer(requests); return; }
     if (message.method === 'serverRequest/resolved') requests.resolved(params.requestId);
-    if (message.method === 'account/rateLimits/updated') services.config.usage?.observe(services.context.slot, 'codex-event',
+    if (message.method === 'account/rateLimits/updated' && !customApi) services.config.usage?.observe(services.context.slot, 'codex-event',
       params, services.context.account_identity);
     if (message.method === 'item/commandExecution/outputDelta') {
       services.event('tool', { id: params.itemId, tool: subagents.toolName(params.itemId), output: String(params.delta ?? '').slice(0, 128 * 1024), status: 'running', append: true });
@@ -170,7 +178,7 @@ export async function startCodex(services: RunServices, prompt: AgentPrompt, sig
       services.event('turn-meta', {
         model: usageModel !== 'unknown' ? usageModel : resolvedModel ?? null,
         reasoningEffort: resolvedEffort ?? null,
-        serviceTier: services.context.session.service_tier ?? null,
+        serviceTier: services.context.session.service_tier ?? resolvedServiceTier ?? null,
       });
     }
     if (message.method === 'error') {
@@ -244,13 +252,16 @@ export async function startCodex(services: RunServices, prompt: AgentPrompt, sig
     if (signal.aborted) { abort(); throw new Error('会话已停止'); }
     await initializeCodexServer(rpc);
     // A full snapshot at run start; later notifications only carry changed values.
-    if (services.config.usage) void rpc.request('account/rateLimits/read', {}, 15000)
+    if (services.config.usage && !customApi) void rpc.request('account/rateLimits/read', {}, 15000)
       .then(result => services.config.usage?.observe(services.context.slot, 'codex-read', result,
         services.context.account_identity)).catch(() => undefined);
     const selection = services.context.session;
     const dynamicTools = codexDynamicToolsPayload(services.config, services.context);
-    const models = await loadAgentModels(services.config, services.context);
-    const model = selection.model || models.find(item => item.isDefault)?.id;
+    const models = await loadAgentModels(services.config, services.context).catch(error => {
+      if (customApi && (selection.model || customApi.defaultModel)) return [];
+      throw error;
+    });
+    const model = selection.model || models.find(item => item.isDefault)?.id || customApi?.defaultModel || undefined;
     const effort = selection.reasoning_effort || models.find(item => item.id === model)?.defaultReasoningEffort;
     resolvedModel = model;
     resolvedEffort = effort;
@@ -272,6 +283,8 @@ export async function startCodex(services: RunServices, prompt: AgentPrompt, sig
     if (nativeId && result.thread.id !== nativeId) throw new Error('Codex 恢复的会话与当前对话不一致');
     threadId = String(result.thread.id);
     usageModel = typeof result.model === 'string' && result.model ? result.model : model ?? usageModel;
+    if (typeof result.reasoningEffort === 'string' && result.reasoningEffort) resolvedEffort = result.reasoningEffort;
+    if (!selection.service_tier && typeof result.serviceTier === 'string' && result.serviceTier) resolvedServiceTier = result.serviceTier;
     if (signal.aborted) throw new Error('会话已停止');
     await services.update({ native_session_id: threadId,
       ...(!nativeId && !forkFrom ? { native_inspect_tools: codexNativeToolsState(selection, services.context.project, services.context.host) } : {}) });

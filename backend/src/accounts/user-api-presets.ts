@@ -2,8 +2,21 @@ import path from 'node:path';
 import { HttpError, type Slot } from '../models.js';
 import type { AgentModel } from '../agent/model-catalog.js';
 
+export const userApiHarnesses = ['pi', 'codex'] as const;
+export type UserApiHarness = typeof userApiHarnesses[number];
+
 export const userApiProtocols = ['openai-completions', 'openai-responses', 'anthropic-messages', 'google-generative-ai'] as const;
 export type UserApiProtocol = typeof userApiProtocols[number];
+
+export interface CodexCustomApiFeatures {
+  webSearch?: 'live' | 'cached' | 'disabled';
+  imageGeneration?: boolean;
+  responsesWebsocketsV2?: boolean;
+  apiKeyModelDiscovery?: boolean;
+  goals?: boolean;
+  sandboxNetworkAccess?: boolean;
+  wireApi?: 'responses' | 'chat';
+}
 
 export interface UserApiModelConfig {
   id: string;
@@ -20,11 +33,15 @@ export interface UserApiProviderRow {
   id: string;
   user_id: string;
   label: string;
+  harness: UserApiHarness;
   api_protocol: UserApiProtocol;
   base_url: string;
+  model_catalog_url: string | null;
   api_key_encrypted: string | null;
   auth_header: 0 | 1;
+  supports_websockets: 0 | 1;
   headers_encrypted: string | null;
+  codex_features_json: string | null;
   models_json: string;
   discovered_models_json: string | null;
   discovered_at: string | null;
@@ -36,11 +53,15 @@ export interface UserApiProviderRow {
 export interface PublicUserApiProvider {
   id: string;
   label: string;
+  harness: UserApiHarness;
   apiProtocol: UserApiProtocol;
   baseUrl: string;
+  modelCatalogUrl: string | null;
   hasApiKey: boolean;
   authHeader: boolean;
+  supportsWebsockets: boolean;
   headerNames: string[];
+  codexFeatures: CodexCustomApiFeatures;
   models: UserApiModelConfig[];
   discoveredModels: UserApiModelConfig[];
   discoveredAt: string | null;
@@ -51,11 +72,15 @@ export interface PublicUserApiProvider {
 
 export interface UserApiProviderInput {
   label: string;
+  harness?: UserApiHarness;
   apiProtocol: UserApiProtocol;
   baseUrl: string;
+  modelCatalogUrl?: string | null;
   apiKey?: string | null;
   authHeader?: boolean;
+  supportsWebsockets?: boolean;
   headers?: Record<string, string> | null;
+  codexFeatures?: CodexCustomApiFeatures | null;
   models?: UserApiModelConfig[];
   status?: 'IDLE' | 'DISABLED';
 }
@@ -69,16 +94,39 @@ export interface CustomApiSettings {
 export interface UserApiPreset {
   id: string;
   label: string;
+  harness: UserApiHarness;
   apiProtocol: UserApiProtocol;
   baseUrl: string;
   authHeader: boolean;
+  supportsWebsockets?: boolean;
+  codexFeatures?: CodexCustomApiFeatures;
   sampleModels: UserApiModelConfig[];
 }
 
 export const userApiPresets: readonly UserApiPreset[] = [
   {
+    id: 'codex-responses',
+    label: 'Codex Responses API',
+    harness: 'codex',
+    apiProtocol: 'openai-responses',
+    baseUrl: 'https://api.openai.com/v1',
+    authHeader: true,
+    supportsWebsockets: true,
+    codexFeatures: {
+      webSearch: 'live',
+      imageGeneration: true,
+      responsesWebsocketsV2: true,
+      apiKeyModelDiscovery: true,
+      goals: true,
+      sandboxNetworkAccess: true,
+      wireApi: 'responses',
+    },
+    sampleModels: [],
+  },
+  {
     id: 'opencode-zen',
     label: 'OpenCode Zen',
+    harness: 'pi',
     apiProtocol: 'openai-completions',
     baseUrl: 'https://opencode.ai/zen/v1',
     authHeader: true,
@@ -90,6 +138,7 @@ export const userApiPresets: readonly UserApiPreset[] = [
   {
     id: 'openrouter',
     label: 'OpenRouter',
+    harness: 'pi',
     apiProtocol: 'openai-completions',
     baseUrl: 'https://openrouter.ai/api/v1',
     authHeader: true,
@@ -101,6 +150,7 @@ export const userApiPresets: readonly UserApiPreset[] = [
   {
     id: 'deepseek',
     label: 'DeepSeek 官方',
+    harness: 'pi',
     apiProtocol: 'openai-completions',
     baseUrl: 'https://api.deepseek.com/v1',
     authHeader: true,
@@ -112,6 +162,7 @@ export const userApiPresets: readonly UserApiPreset[] = [
   {
     id: 'siliconflow',
     label: '硅基流动 SiliconFlow',
+    harness: 'pi',
     apiProtocol: 'openai-completions',
     baseUrl: 'https://api.siliconflow.cn/v1',
     authHeader: true,
@@ -123,6 +174,7 @@ export const userApiPresets: readonly UserApiPreset[] = [
   {
     id: 'dashscope',
     label: '阿里百炼 DashScope',
+    harness: 'pi',
     apiProtocol: 'openai-completions',
     baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     authHeader: true,
@@ -134,6 +186,7 @@ export const userApiPresets: readonly UserApiPreset[] = [
   {
     id: 'zhipu',
     label: '智谱 GLM',
+    harness: 'pi',
     apiProtocol: 'openai-completions',
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
     authHeader: true,
@@ -144,6 +197,7 @@ export const userApiPresets: readonly UserApiPreset[] = [
   {
     id: 'moonshot',
     label: 'Moonshot / Kimi',
+    harness: 'pi',
     apiProtocol: 'openai-completions',
     baseUrl: 'https://api.moonshot.cn/v1',
     authHeader: true,
@@ -154,6 +208,7 @@ export const userApiPresets: readonly UserApiPreset[] = [
   {
     id: 'anthropic-compat',
     label: 'Anthropic 兼容端点',
+    harness: 'pi',
     apiProtocol: 'anthropic-messages',
     baseUrl: 'https://api.anthropic.com',
     authHeader: false,
@@ -162,6 +217,7 @@ export const userApiPresets: readonly UserApiPreset[] = [
   {
     id: 'openai-compat',
     label: 'OpenAI 兼容 / 自建 vLLM',
+    harness: 'pi',
     apiProtocol: 'openai-completions',
     baseUrl: 'https://api.openai.com/v1',
     authHeader: true,
@@ -189,7 +245,8 @@ export function inferKnownModelContextWindow(modelId: string | null | undefined)
   if (clean.startsWith('gemini-1.5-pro')) return 2_000_000;
   if (clean.startsWith('gemini-')) return 1_000_000;
   if (clean.startsWith('claude-')) return 200_000;
-  if (clean.startsWith('gpt-5') || clean.includes('codex')) return 272_000;
+  if (/^gpt-6\.(?:1-(?:sol|terra)|2-sol)(?:$|[.-])/.test(clean)) return 500_000;
+  if (clean.startsWith('gpt-6') || clean.startsWith('gpt-5') || clean.includes('codex')) return 272_000;
   if (clean.startsWith('gpt-4.1')) return 1_047_576;
   if (clean.startsWith('gpt-4o') || clean.startsWith('gpt-oss')) return 128_000;
   if (/^o[134](?:\b|-)/.test(clean)) return 200_000;
@@ -251,6 +308,14 @@ export function parseUserApiModels(raw: string | null): UserApiModelConfig[] {
   } catch { return []; }
 }
 
+export function parseCodexFeatures(raw: string | null | undefined): CodexCustomApiFeatures {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as CodexCustomApiFeatures : {};
+  } catch { return {}; }
+}
+
 const piReasoningEfforts = [
   { value: 'off', label: 'Off' },
   { value: 'minimal', label: 'Minimal' },
@@ -259,30 +324,47 @@ const piReasoningEfforts = [
   { value: 'high', label: 'High' },
 ];
 
-export function userApiCatalogModels(row: Pick<UserApiProviderRow, 'models_json' | 'discovered_models_json'>): AgentModel[] {
+const codexReasoningEfforts = [
+  { value: 'low', label: 'Low' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'high', label: 'High' },
+  { value: 'xhigh', label: 'Extra High' },
+];
+
+export function userApiCatalogModels(row: Pick<UserApiProviderRow, 'models_json' | 'discovered_models_json'> & { harness?: UserApiHarness }): AgentModel[] {
   const configured = parseUserApiModels(row.models_json);
   const discovered = parseUserApiModels(row.discovered_models_json);
   const list = configured.length ? configured : discovered;
-  return list.map((model, index) => ({
-    id: model.id,
-    name: model.name?.trim() || model.id,
-    reasoningEfforts: model.reasoning ? piReasoningEfforts : [],
-    ...(model.reasoning ? { defaultReasoningEffort: 'medium' } : {}),
-    isDefault: index === 0,
-  }));
+  const isCodex = row.harness === 'codex';
+  const efforts = isCodex ? codexReasoningEfforts : piReasoningEfforts;
+  return list.map((model, index) => {
+    const supportsReasoning = Boolean(model.reasoning) || (isCodex && /^(gpt-[56]|o[134]|codex)/i.test(model.id));
+    return {
+      id: model.id,
+      name: model.name?.trim() || model.id,
+      reasoningEfforts: supportsReasoning ? efforts : [],
+      ...(supportsReasoning ? { defaultReasoningEffort: 'medium' } : {}),
+      isDefault: index === 0,
+    };
+  });
 }
 
 export function userPiHomeDir(dataDir: string, userId: string): string {
   return path.join(dataDir, 'users', userId, 'engine-state', 'pi');
 }
 
+export function userCodexApiHomeDir(dataDir: string, userId: string): string {
+  return path.join(dataDir, 'users', userId, 'engine-state', 'codex-api');
+}
+
 export function userApiRowToSlot(row: UserApiProviderRow, dataDir: string): Slot {
-  const catalog = userApiCatalogModels(row);
+  const harness: UserApiHarness = row.harness === 'codex' ? 'codex' : 'pi';
+  const catalog = userApiCatalogModels({ ...row, harness });
   return {
     id: row.id,
     label: row.label,
-    home_dir: userPiHomeDir(dataDir, row.user_id),
-    engine: 'pi',
+    home_dir: harness === 'codex' ? userCodexApiHomeDir(dataDir, row.user_id) : userPiHomeDir(dataDir, row.user_id),
+    engine: harness,
     status: row.status,
     auth_method: 'token',
     token_expires_at: null,

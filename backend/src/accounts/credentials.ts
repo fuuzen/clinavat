@@ -9,7 +9,7 @@ import { archiveUnboundSlotProfile, initializeSlotProfile, restoreSlotProfile, s
 import type { SlotAuthMethod, SlotTokens } from './slot-tokens.js';
 import type { ExecutionHost } from '../execution/types.js';
 import { engineProfiles, isAgentEngine, type AgentEngine } from '../agent/engines.js';
-import { isUserApiSlotId, userPiHomeDir } from './user-api.js';
+import { isUserApiSlotId, userCodexApiHomeDir, userPiHomeDir } from './user-api.js';
 
 interface CredentialContext {
   user: { id: string }; runtime_home: string; runtime_kind?: 'conversation' | 'probe';
@@ -259,10 +259,19 @@ export class AccountCredentials {
       'SELECT status FROM user_api_providers WHERE id=? AND user_id=?', context.slot.id, context.user.id);
     if (!provider) throw new HttpError(403, '自定义 API 配置不存在或无权使用');
     if (provider.status !== 'IDLE') throw new HttpError(409, '该自定义 API 配置已停用');
-    const piHome = userPiHomeDir(this.dataDir, context.user.id);
-    await privateDirectory(piHome);
-    await privateDirectory(join(piHome, 'sessions'));
-    await privateDirectory(join(piHome, 'runtime'));
+    if (context.session.engine === 'codex') {
+      const codexHome = userCodexApiHomeDir(this.dataDir, context.user.id);
+      await privateDirectory(codexHome);
+      await privateDirectory(join(codexHome, 'homes'));
+      await privateDirectory(join(codexHome, 'sessions'));
+      await privateDirectory(join(codexHome, 'archived_sessions'));
+      await privateDirectory(join(codexHome, 'thread-writer-locks'));
+    } else {
+      const piHome = userPiHomeDir(this.dataDir, context.user.id);
+      await privateDirectory(piHome);
+      await privateDirectory(join(piHome, 'sessions'));
+      await privateDirectory(join(piHome, 'runtime'));
+    }
     const sessionId = context.runtime_kind === 'probe' ? '' : context.session.id;
     if (sessionId) {
       accountIdentifier(sessionId);

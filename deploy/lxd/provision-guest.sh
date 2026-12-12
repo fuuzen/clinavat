@@ -9,8 +9,8 @@ if command -v cloud-init >/dev/null; then cloud-init status --wait >/dev/null ||
 
 apt-get update -qq
 if [[ "$IMAGE_KIND" == workspace ]]; then
-  # git serves the changes panel for local projects; ripgrep and xz-utils support the Pi custom-API CLI running in workspace containers.
-  apt-get install -y -qq --no-install-recommends bash ca-certificates curl git iproute2 openssh-client procps python3 \
+  # git serves the changes panel for local projects; bubblewrap, ripgrep and xz-utils support Pi and Codex custom-API CLIs in workspace containers.
+  apt-get install -y -qq --no-install-recommends bash bubblewrap ca-certificates curl git iproute2 less openssh-client procps python3 \
     ripgrep tzdata util-linux xz-utils >/dev/null
 else
   apt-get install -y -qq --no-install-recommends bash bubblewrap ca-certificates curl git iproute2 less \
@@ -30,7 +30,7 @@ grep " $asset\$" SHASUMS256.txt | sha256sum -c - >/dev/null
 tar -xJf "$asset" -C /usr/local --strip-components=1 --no-same-owner
 
 if [[ "$IMAGE_KIND" == workspace ]]; then
-  npm install -g --no-fund --no-audit "@earendil-works/pi-coding-agent@${PI_VERSION}" >/dev/null
+  npm install -g --no-fund --no-audit "@earendil-works/pi-coding-agent@${PI_VERSION}" "@openai/codex@${CODEX_VERSION}" >/dev/null
   npm cache clean --force >/dev/null 2>&1
 else
   npm install -g --no-fund --no-audit "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/codex@${CODEX_VERSION}" >/dev/null

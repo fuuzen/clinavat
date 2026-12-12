@@ -124,7 +124,7 @@ export interface AgentModel {
   id: string;
   name: string;
   description?: string;
-  reasoningEfforts: { value: string; label: string }[];
+  reasoningEfforts: { value: string; label: string; description?: string }[];
   defaultReasoningEffort?: string;
   serviceTiers?: AgentModelServiceTier[];
   defaultServiceTier?: string | null;
@@ -428,11 +428,23 @@ export interface ModelPriceList {
   unpricedModels: string[];
 }
 
+export type UserApiHarness = "pi" | "codex";
+
 export type UserApiProtocol =
   | "openai-completions"
   | "openai-responses"
   | "anthropic-messages"
   | "google-generative-ai";
+
+export interface CodexCustomApiFeatures {
+  webSearch?: "live" | "cached" | "disabled";
+  imageGeneration?: boolean;
+  responsesWebsocketsV2?: boolean;
+  apiKeyModelDiscovery?: boolean;
+  goals?: boolean;
+  sandboxNetworkAccess?: boolean;
+  wireApi?: "responses" | "chat";
+}
 
 export interface UserApiModelConfig {
   id: string;
@@ -447,11 +459,15 @@ export interface UserApiModelConfig {
 export interface UserApiProvider {
   id: string;
   label: string;
+  harness: UserApiHarness;
   apiProtocol: UserApiProtocol;
   baseUrl: string;
+  modelCatalogUrl: string | null;
   hasApiKey: boolean;
   authHeader: boolean;
+  supportsWebsockets: boolean;
   headerNames: string[];
+  codexFeatures: CodexCustomApiFeatures;
   models: UserApiModelConfig[];
   discoveredModels: UserApiModelConfig[];
   discoveredAt: string | null;
@@ -463,9 +479,12 @@ export interface UserApiProvider {
 export interface UserApiPreset {
   id: string;
   label: string;
+  harness: UserApiHarness;
   apiProtocol: UserApiProtocol;
   baseUrl: string;
   authHeader: boolean;
+  supportsWebsockets?: boolean;
+  codexFeatures?: CodexCustomApiFeatures;
   sampleModels: UserApiModelConfig[];
 }
 

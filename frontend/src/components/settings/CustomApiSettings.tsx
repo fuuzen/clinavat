@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Check, KeyRound, LoaderCircle, Pencil, Plug, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Check, KeyRound, LoaderCircle, Plug, Plus } from "lucide-react";
 import { api, errorText, post } from "../../api";
-import { formatContextWindow, mergeProbedModels, resolveModelContextWindow } from "../../modelContextWindow";
+import { mergeProbedModels } from "../../modelContextWindow";
 import type {
+  CodexCustomApiFeatures,
   CustomApiSettings as CustomApiPolicy,
+  UserApiHarness,
   UserApiModelConfig,
   UserApiPreset,
   UserApiProtocol,
@@ -11,6 +13,13 @@ import type {
   UserApiProvidersResponse,
 } from "../../types";
 import CustomApiModelEditor from "./CustomApiModelEditor";
+import CustomApiCodexFields, { type HeaderDraftEntry, type ParsedCodexToml } from "./CustomApiCodexFields";
+import CustomApiProviderCard from "./CustomApiProviderCard";
+
+const harnessLabels: Record<UserApiHarness, string> = {
+  pi: "Pi（通用开源 / 聚合 API）",
+  codex: "Codex（OpenAI Responses / Goal）",
+};
 
 const protocolLabels: Record<UserApiProtocol, string> = {
   "openai-completions": "OpenAI Chat Completions",
@@ -22,22 +31,36 @@ const protocolLabels: Record<UserApiProtocol, string> = {
 interface DraftForm {
   id: string | null;
   label: string;
+  harness: UserApiHarness;
   apiProtocol: UserApiProtocol;
   baseUrl: string;
+  modelCatalogUrl: string;
   apiKey: string;
   clearApiKey: boolean;
   authHeader: boolean;
+  supportsWebsockets: boolean;
+  headers: HeaderDraftEntry[];
+  existingHeaderNames: string[];
+  clearHeaders: boolean;
+  codexFeatures: CodexCustomApiFeatures;
   models: UserApiModelConfig[];
 }
 
 const emptyDraft = (): DraftForm => ({
   id: null,
   label: "",
+  harness: "pi",
   apiProtocol: "openai-completions",
   baseUrl: "",
+  modelCatalogUrl: "",
   apiKey: "",
   clearApiKey: false,
   authHeader: true,
+  supportsWebsockets: false,
+  headers: [],
+  existingHeaderNames: [],
+  clearHeaders: false,
+  codexFeatures: {},
   models: [],
 });
 
@@ -84,11 +107,18 @@ export default function CustomApiSettings({ onRefresh, onNotice }: Props) {
       setEditing({
         id: null,
         label: preset.label,
+        harness: preset.harness ?? "pi",
         apiProtocol: preset.apiProtocol,
         baseUrl: preset.baseUrl,
+        modelCatalogUrl: "",
         apiKey: "",
         clearApiKey: false,
         authHeader: preset.authHeader,
+        supportsWebsockets: Boolean(preset.supportsWebsockets),
+        headers: [],
+        existingHeaderNames: [],
+        clearHeaders: false,
+        codexFeatures: preset.codexFeatures ? { ...preset.codexFeatures } : {},
         models: preset.sampleModels.map((item) => ({ ...item })),
       });
     } else {
@@ -103,13 +133,52 @@ export default function CustomApiSettings({ onRefresh, onNotice }: Props) {
     setEditing({
       id: provider.id,
       label: provider.label,
+      harness: provider.harness ?? "pi",
       apiProtocol: provider.apiProtocol,
       baseUrl: provider.baseUrl,
+      modelCatalogUrl: provider.modelCatalogUrl ?? "",
       apiKey: "",
       clearApiKey: false,
       authHeader: provider.authHeader,
+      supportsWebsockets: Boolean(provider.supportsWebsockets),
+      headers: [],
+      existingHeaderNames: provider.headerNames ?? [],
+      clearHeaders: false,
+      codexFeatures: provider.codexFeatures ? { ...provider.codexFeatures } : {},
       models: initialModels.map((item) => ({ ...item })),
     });
+  }
+
+  function applyImportedToml(parsed: ParsedCodexToml) {
+    setEditing((current) => {
+      if (!current) return current;
+      const nextModels = parsed.model && !current.models.some((m) => m.id === parsed.model!.id)
+        ? [parsed.model, ...current.models]
+        : current.models;
+      return {
+        ...current,
+        harness: "codex",
+        label: parsed.label || current.label,
+        baseUrl: parsed.baseUrl || current.baseUrl,
+        modelCatalogUrl: parsed.modelCatalogUrl ?? current.modelCatalogUrl,
+        apiProtocol: parsed.apiProtocol ?? "openai-responses",
+        apiKey: parsed.apiKey ?? current.apiKey,
+        clearApiKey: parsed.apiKey ? false : current.clearApiKey,
+        authHeader: true,
+        supportsWebsockets: parsed.supportsWebsockets ?? current.supportsWebsockets,
+        headers: parsed.headers ?? current.headers,
+        clearHeaders: parsed.headers ? false : current.clearHeaders,
+        codexFeatures: { ...current.codexFeatures, ...(parsed.codexFeatures ?? {}) },
+        models: nextModels,
+      };
+    });
+    setStatus("已从 config.toml 填入配置，点击「探测模型」或「保存配置」即可生效。");
+  }
+
+  function draftHeadersObject(draft: DraftForm): Record<string, string> | null | undefined {
+    if (draft.clearHeaders) return null;
+    if (!draft.headers.length) return undefined;
+    return Object.fromEntries(draft.headers.map((item) => [item.key.trim(), item.value]).filter(([k]) => Boolean(k)));
   }
 
   async function probeDraft() {
@@ -121,9 +190,12 @@ export default function CustomApiSettings({ onRefresh, onNotice }: Props) {
       const payload: Record<string, unknown> = {
         apiProtocol: editing.apiProtocol,
         baseUrl: editing.baseUrl.trim(),
+        modelCatalogUrl: editing.modelCatalogUrl.trim() || null,
         authHeader: editing.authHeader,
         clearApiKey: editing.clearApiKey,
       };
+      const hdrs = draftHeadersObject(editing);
+      if (hdrs !== undefined) payload.headers = hdrs;
       if (editing.id) payload.id = editing.id;
       if (editing.apiKey.trim()) payload.apiKey = editing.apiKey.trim();
 
@@ -151,11 +223,20 @@ export default function CustomApiSettings({ onRefresh, onNotice }: Props) {
     try {
       const payload: Record<string, unknown> = {
         label: editing.label.trim(),
+        harness: editing.harness,
         apiProtocol: editing.apiProtocol,
         baseUrl: editing.baseUrl.trim(),
+        modelCatalogUrl: editing.modelCatalogUrl.trim() || null,
         authHeader: editing.authHeader,
+        supportsWebsockets: editing.supportsWebsockets,
+        codexFeatures: editing.harness === "codex" ? {
+          ...editing.codexFeatures,
+          wireApi: editing.apiProtocol === "openai-completions" ? "chat" : "responses",
+        } : null,
         models: editing.models,
       };
+      const hdrs = draftHeadersObject(editing);
+      if (hdrs !== undefined) payload.headers = hdrs;
       if (editing.clearApiKey) payload.apiKey = null;
       else if (editing.apiKey.trim()) payload.apiKey = editing.apiKey.trim();
 
@@ -237,7 +318,7 @@ export default function CustomApiSettings({ onRefresh, onNotice }: Props) {
     <div className="custom-api-settings">
       <div className="settings-section-heading">
         <Plug size={18} />
-        <h3>自定义 API 引擎（Pi）</h3>
+        <h3>自定义 API 引擎（Pi / Codex）</h3>
         <button
           type="button"
           className="button button-primary button-small"
@@ -248,8 +329,8 @@ export default function CustomApiSettings({ onRefresh, onNotice }: Props) {
         </button>
       </div>
       <p className="settings-description">
-        配置你自己的开源模型或聚合 API（如 OpenCode Zen、OpenRouter、DeepSeek、Qwen、自建 vLLM 等）。
-        运行时由 <strong>Pi</strong> 在你专属的工作区容器内直接调用，密钥加密保存，不与其他用户共享，且完整支持开发机路由、本机客户端、审批、分支对话与主从编排。
+        配置你自己的开源模型或聚合 API（如 OpenCode Zen、OpenRouter、DeepSeek、Qwen、自建 Responses / vLLM 等），可选 <strong>Pi</strong> 或 <strong>Codex</strong> 作为底层 CLI 引擎。
+        会话在你专属的工作区容器内运行，密钥和自定义 Header 加密保存，不与其他用户共享。
       </p>
 
       {policy?.enabled === false && (
@@ -286,11 +367,38 @@ export default function CustomApiSettings({ onRefresh, onNotice }: Props) {
               <input
                 value={editing.label}
                 onChange={(event) => setEditing({ ...editing, label: event.target.value })}
-                placeholder="例如：OpenCode Zen / DeepSeek"
+                placeholder="例如：OpenCode Zen / Codex 自建 API"
                 maxLength={80}
                 required
               />
             </label>
+            <label>
+              CLI 引擎
+              <select
+                value={editing.harness}
+                onChange={(event) => {
+                  const harness = event.target.value as UserApiHarness;
+                  setEditing({
+                    ...editing,
+                    harness,
+                    ...(harness === "codex"
+                      ? {
+                        apiProtocol: editing.apiProtocol === "openai-completions" || editing.apiProtocol === "openai-responses"
+                          ? editing.apiProtocol : "openai-responses",
+                        authHeader: true,
+                      }
+                      : {}),
+                  });
+                }}
+              >
+                {(Object.entries(harnessLabels) as [UserApiHarness, string][]).map(([value, label]) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div className="form-row">
             <label>
               API 协议
               <select
@@ -304,24 +412,25 @@ export default function CustomApiSettings({ onRefresh, onNotice }: Props) {
                   });
                 }}
               >
-                {(Object.entries(protocolLabels) as [UserApiProtocol, string][]).map(([value, label]) => (
-                  <option key={value} value={value}>{label}</option>
-                ))}
+                {(Object.entries(protocolLabels) as [UserApiProtocol, string][])
+                  .filter(([value]) => editing.harness !== "codex" || value === "openai-responses" || value === "openai-completions")
+                  .map(([value, label]) => (
+                    <option key={value} value={value}>{label}</option>
+                  ))}
               </select>
             </label>
+            <label>
+              Base URL
+              <input
+                type="url"
+                value={editing.baseUrl}
+                onChange={(event) => setEditing({ ...editing, baseUrl: event.target.value })}
+                placeholder={editing.harness === "codex" ? "https://api.example.com/v1" : "https://opencode.ai/zen/v1"}
+                maxLength={500}
+                required
+              />
+            </label>
           </div>
-
-          <label>
-            Base URL
-            <input
-              type="url"
-              value={editing.baseUrl}
-              onChange={(event) => setEditing({ ...editing, baseUrl: event.target.value })}
-              placeholder="https://opencode.ai/zen/v1"
-              maxLength={500}
-              required
-            />
-          </label>
 
           <label>
             API Key {editing.id ? "（留空则保留现有密钥）" : "（无鉴权的自建端点可留空）"}
@@ -356,6 +465,22 @@ export default function CustomApiSettings({ onRefresh, onNotice }: Props) {
             )}
           </div>
 
+          <CustomApiCodexFields
+            harness={editing.harness}
+            modelCatalogUrl={editing.modelCatalogUrl}
+            supportsWebsockets={editing.supportsWebsockets}
+            codexFeatures={editing.codexFeatures}
+            headers={editing.headers}
+            existingHeaderNames={editing.existingHeaderNames}
+            clearHeaders={editing.clearHeaders}
+            onChangeModelCatalogUrl={(modelCatalogUrl) => setEditing({ ...editing, modelCatalogUrl })}
+            onChangeSupportsWebsockets={(supportsWebsockets) => setEditing({ ...editing, supportsWebsockets })}
+            onChangeCodexFeatures={(codexFeatures) => setEditing({ ...editing, codexFeatures })}
+            onChangeHeaders={(headers) => setEditing({ ...editing, headers })}
+            onChangeClearHeaders={(clearHeaders) => setEditing({ ...editing, clearHeaders })}
+            onImportToml={applyImportedToml}
+          />
+
           <CustomApiModelEditor
             models={editing.models}
             onChange={(models) => setEditing({ ...editing, models })}
@@ -386,78 +511,20 @@ export default function CustomApiSettings({ onRefresh, onNotice }: Props) {
         </div>
       ) : (
         <div className="custom-api-list">
-          {providers.map((provider) => {
-            const effectiveModels = provider.models.length > 0 ? provider.models : provider.discoveredModels;
-            const probing = probingId === provider.id;
-            return (
-              <div className="settings-detail-card custom-api-card" key={provider.id}>
-                <div className="custom-api-card-head">
-                  <div>
-                    <strong>{provider.label}</strong>
-                    <span className={`badge ${provider.status === "IDLE" ? "badge-green" : ""}`}>
-                      {provider.status === "IDLE" ? "已启用" : "已停用"}
-                    </span>
-                    <span className="badge">{protocolLabels[provider.apiProtocol]}</span>
-                    <span className="badge">{provider.hasApiKey ? "已存密钥" : "无密钥"}</span>
-                  </div>
-                  <div className="custom-api-card-actions">
-                    <button
-                      type="button"
-                      className="button button-secondary button-small"
-                      disabled={busy || probing || policy?.enabled === false}
-                      onClick={() => void probe(provider)}
-                      title="在你的工作区容器内测试连接并拉取 /models 列表（合并新模型并保留已有自定义设置）"
-                    >
-                      <RefreshCw size={13} className={probing ? "spin" : ""} />
-                      {probing ? "探测中…" : "测试并拉取模型"}
-                    </button>
-                    <button
-                      type="button"
-                      className="button button-ghost button-small"
-                      disabled={busy || policy?.enabled === false}
-                      onClick={() => startEdit(provider)}
-                    >
-                      <Pencil size={13} />编辑
-                    </button>
-                    <button
-                      type="button"
-                      className="button button-ghost button-small"
-                      disabled={busy || policy?.enabled === false}
-                      onClick={() => void toggleStatus(provider)}
-                    >
-                      {provider.status === "IDLE" ? "停用" : "启用"}
-                    </button>
-                    <button
-                      type="button"
-                      className="button button-ghost button-small"
-                      disabled={busy}
-                      onClick={() => void removeProvider(provider)}
-                    >
-                      <Trash2 size={13} />删除
-                    </button>
-                  </div>
-                </div>
-                <p className="custom-api-meta">
-                  <code>{provider.baseUrl}</code> · 可用模型：{effectiveModels.length} 个
-                  {provider.models.length > 0 ? "（已编辑列表）" : provider.discoveredModels.length > 0 ? "（自动探测，点编辑可修改）" : "（请先添加或探测模型）"}
-                </p>
-                {effectiveModels.length > 0 && (
-                  <div className="custom-api-model-preview">
-                    {effectiveModels.slice(0, 6).map((model) => (
-                      <span key={model.id} className="badge">
-                        {model.name && model.name !== model.id ? model.name : model.id}
-                        {" · "}
-                        {formatContextWindow(resolveModelContextWindow(model))}
-                      </span>
-                    ))}
-                    {effectiveModels.length > 6 && (
-                      <span className="badge">+{effectiveModels.length - 6}</span>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
+          {providers.map((provider) => (
+            <CustomApiProviderCard
+              key={provider.id}
+              provider={provider}
+              protocolLabel={protocolLabels[provider.apiProtocol]}
+              busy={busy}
+              probing={probingId === provider.id}
+              disabled={policy?.enabled === false}
+              onProbe={(item) => void probe(item)}
+              onEdit={startEdit}
+              onToggle={(item) => void toggleStatus(item)}
+              onRemove={(item) => void removeProvider(item)}
+            />
+          ))}
         </div>
       )}
     </div>

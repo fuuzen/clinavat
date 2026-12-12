@@ -7,12 +7,15 @@ import {
   enrichProbedModels,
   mergeUserApiModels,
   normalizeBaseUrl,
+  parseCodexFeatures,
   parseUserApiModels,
   presetBaseUrls,
   sanitizeUserApiModels,
   userApiRowToSlot,
+  type CodexCustomApiFeatures,
   type CustomApiSettings,
   type PublicUserApiProvider,
+  type UserApiHarness,
   type UserApiModelConfig,
   type UserApiProtocol,
   type UserApiProviderInput,
@@ -65,19 +68,19 @@ process.stdin.on('end', async () => {
   try {
     const cfg = JSON.parse(chunks.join(''));
     const headers = { Accept: 'application/json', ...(cfg.headers || {}) };
-    let url = cfg.baseUrl.replace(/\\/+$/, '');
+    let url = (cfg.modelCatalogUrl || cfg.baseUrl).replace(/\\/+$/, '');
     if (cfg.protocol === 'google-generative-ai') {
-      url += '/models';
+      if (!cfg.modelCatalogUrl) url += '/models';
       if (cfg.apiKey) headers['x-goog-api-key'] = cfg.apiKey;
     } else if (cfg.protocol === 'anthropic-messages') {
-      url = url.endsWith('/v1') ? url + '/models' : url + '/v1/models';
+      if (!cfg.modelCatalogUrl) url = url.endsWith('/v1') ? url + '/models' : url + '/v1/models';
       headers['anthropic-version'] = headers['anthropic-version'] || '2023-06-01';
       if (cfg.apiKey) {
         if (cfg.authHeader) headers['Authorization'] = 'Bearer ' + cfg.apiKey;
         else headers['x-api-key'] = cfg.apiKey;
       }
     } else {
-      url += '/models';
+      if (!cfg.modelCatalogUrl) url += '/models';
       if (cfg.apiKey && cfg.authHeader !== false) headers['Authorization'] = 'Bearer ' + cfg.apiKey;
     }
     const res = await fetch(url, { headers, signal: AbortSignal.timeout(15000) });
@@ -104,7 +107,7 @@ process.stdin.on('end', async () => {
             ? item.name.trim()
             : id;
       const lower = id.toLowerCase();
-      const reasoning = Boolean(item?.reasoning) || /(^|[\\/:-])(r1|qwq|o[134]|thinking|reasoner|deepseek-r|glm-4\\.5|glm-5|kimi-k2-thinking|minimax-m)/i.test(lower);
+      const reasoning = Boolean(item?.reasoning) || /(^|[\\/:-])(r1|qwq|o[134]|gpt-[56]|codex|thinking|reasoner|deepseek-r|glm-4\\.5|glm-5|kimi-k2-thinking|minimax-m)/i.test(lower);
       const collectNumbers = (...values) => {
         const out = [];
         for (const value of values) {
@@ -191,14 +194,19 @@ export class UserApiProviderStore {
 
   private serialize(row: UserApiProviderRow): PublicUserApiProvider {
     const headerNames = Object.keys(this.decryptHeaders(row.headers_encrypted));
+    const harness: UserApiHarness = row.harness === 'codex' ? 'codex' : 'pi';
     return {
       id: row.id,
       label: row.label,
+      harness,
       apiProtocol: row.api_protocol,
       baseUrl: row.base_url,
+      modelCatalogUrl: row.model_catalog_url ?? null,
       hasApiKey: !!row.api_key_encrypted,
       authHeader: row.auth_header === 1,
+      supportsWebsockets: row.supports_websockets === 1,
       headerNames,
+      codexFeatures: parseCodexFeatures(row.codex_features_json),
       models: parseUserApiModels(row.models_json),
       discoveredModels: parseUserApiModels(row.discovered_models_json),
       discoveredAt: row.discovered_at,
@@ -237,7 +245,13 @@ export class UserApiProviderStore {
     return this.serialize(row);
   }
 
-  readSecrets(userId: string, id: string): { provider: UserApiProviderRow; apiKey: string | null; headers: Record<string, string>; models: UserApiModelConfig[] } {
+  readSecrets(userId: string, id: string): {
+    provider: UserApiProviderRow;
+    apiKey: string | null;
+    headers: Record<string, string>;
+    codexFeatures: CodexCustomApiFeatures;
+    models: UserApiModelConfig[];
+  } {
     this.assertEnabled();
     const provider = this.getRow(userId, id);
     if (!provider) throw new HttpError(404, '自定义 API 配置不存在');
@@ -252,14 +266,17 @@ export class UserApiProviderStore {
       provider,
       apiKey,
       headers: this.decryptHeaders(provider.headers_encrypted),
+      codexFeatures: parseCodexFeatures(provider.codex_features_json),
       models: configured.length ? configured : discovered,
     };
   }
 
   create(userId: string, input: UserApiProviderInput, isAdmin = false): PublicUserApiProvider {
     this.assertEnabled();
+    const harness: UserApiHarness = input.harness === 'codex' ? 'codex' : 'pi';
     const baseUrl = normalizeBaseUrl(input.baseUrl);
     this.assertBaseUrlAllowed(baseUrl, isAdmin);
+    const modelCatalogUrl = input.modelCatalogUrl?.trim() ? normalizeBaseUrl(input.modelCatalogUrl) : null;
     const count = this.store.get<{ count: number }>('SELECT COUNT(*) AS count FROM user_api_providers WHERE user_id=?', userId)!.count;
     if (count >= 30) throw new HttpError(409, '每个用户最多配置 30 个自定义 API 提供商');
     const id = `${USER_API_PREFIX}${randomBytes(6).toString('hex')}`;
@@ -267,11 +284,13 @@ export class UserApiProviderStore {
     const headersEncrypted = input.headers && Object.keys(input.headers).length ? this.cipher.encrypt(JSON.stringify(input.headers)) : null;
     const models = sanitizeUserApiModels(input.models ?? []);
     const authHeader = input.authHeader === undefined ? (input.apiProtocol !== 'anthropic-messages' && input.apiProtocol !== 'google-generative-ai') : input.authHeader;
+    const supportsWebsockets = input.supportsWebsockets === true ? 1 : 0;
+    const codexFeaturesJson = input.codexFeatures ? JSON.stringify(input.codexFeatures) : null;
     this.store.run(
-      `INSERT INTO user_api_providers(id,user_id,label,api_protocol,base_url,api_key_encrypted,auth_header,headers_encrypted,models_json,status)
-       VALUES(?,?,?,?,?,?,?,?,?,?)`,
-      id, userId, input.label.trim(), input.apiProtocol, baseUrl, apiKeyEncrypted, authHeader ? 1 : 0, headersEncrypted,
-      JSON.stringify(models), input.status ?? 'IDLE',
+      `INSERT INTO user_api_providers(id,user_id,label,harness,api_protocol,base_url,model_catalog_url,api_key_encrypted,auth_header,supports_websockets,headers_encrypted,codex_features_json,models_json,status)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      id, userId, input.label.trim(), harness, input.apiProtocol, baseUrl, modelCatalogUrl, apiKeyEncrypted,
+      authHeader ? 1 : 0, supportsWebsockets, headersEncrypted, codexFeaturesJson, JSON.stringify(models), input.status ?? 'IDLE',
     );
     return this.get(userId, id);
   }
@@ -280,8 +299,12 @@ export class UserApiProviderStore {
     this.assertEnabled();
     const current = this.getRow(userId, id);
     if (!current) throw new HttpError(404, '自定义 API 配置不存在');
+    const harness: UserApiHarness = patch.harness ? (patch.harness === 'codex' ? 'codex' : 'pi') : (current.harness === 'codex' ? 'codex' : 'pi');
     const baseUrl = patch.baseUrl !== undefined ? normalizeBaseUrl(patch.baseUrl) : current.base_url;
     if (patch.baseUrl !== undefined) this.assertBaseUrlAllowed(baseUrl, isAdmin);
+    const modelCatalogUrl = patch.modelCatalogUrl === undefined
+      ? current.model_catalog_url
+      : patch.modelCatalogUrl?.trim() ? normalizeBaseUrl(patch.modelCatalogUrl) : null;
     const apiKeyEncrypted = patch.apiKey === undefined
       ? current.api_key_encrypted
       : patch.apiKey?.trim() ? this.cipher.encrypt(patch.apiKey.trim()) : null;
@@ -290,16 +313,25 @@ export class UserApiProviderStore {
       : patch.headers && Object.keys(patch.headers).length ? this.cipher.encrypt(JSON.stringify(patch.headers)) : null;
     const modelsJson = patch.models !== undefined ? JSON.stringify(sanitizeUserApiModels(patch.models)) : current.models_json;
     const authHeader = patch.authHeader !== undefined ? (patch.authHeader ? 1 : 0) : current.auth_header;
+    const supportsWebsockets = patch.supportsWebsockets !== undefined ? (patch.supportsWebsockets ? 1 : 0) : current.supports_websockets;
+    const codexFeaturesJson = patch.codexFeatures === undefined
+      ? current.codex_features_json
+      : patch.codexFeatures ? JSON.stringify(patch.codexFeatures) : null;
     this.store.run(
       `UPDATE user_api_providers
-       SET label=?, api_protocol=?, base_url=?, api_key_encrypted=?, auth_header=?, headers_encrypted=?, models_json=?, status=?, updated_at=datetime('now')
+       SET label=?, harness=?, api_protocol=?, base_url=?, model_catalog_url=?, api_key_encrypted=?, auth_header=?,
+           supports_websockets=?, headers_encrypted=?, codex_features_json=?, models_json=?, status=?, updated_at=datetime('now')
        WHERE id=? AND user_id=?`,
       patch.label !== undefined ? patch.label.trim() : current.label,
+      harness,
       patch.apiProtocol ?? current.api_protocol,
       baseUrl,
+      modelCatalogUrl,
       apiKeyEncrypted,
       authHeader,
+      supportsWebsockets,
       headersEncrypted,
+      codexFeaturesJson,
       modelsJson,
       patch.status ?? current.status,
       id, userId,
@@ -318,6 +350,7 @@ export class UserApiProviderStore {
     payload: {
       protocol: UserApiProtocol;
       baseUrl: string;
+      modelCatalogUrl?: string | null;
       apiKey: string | null;
       authHeader: boolean;
       headers: Record<string, string>;
@@ -356,6 +389,7 @@ export class UserApiProviderStore {
       {
         protocol: provider.api_protocol,
         baseUrl: provider.base_url,
+        modelCatalogUrl: provider.model_catalog_url,
         apiKey,
         authHeader: provider.auth_header === 1,
         headers,
@@ -382,6 +416,7 @@ export class UserApiProviderStore {
       id?: string;
       apiProtocol: UserApiProtocol;
       baseUrl: string;
+      modelCatalogUrl?: string | null;
       apiKey?: string | null;
       clearApiKey?: boolean;
       authHeader?: boolean;
@@ -394,6 +429,7 @@ export class UserApiProviderStore {
     this.assertEnabled();
     const baseUrl = normalizeBaseUrl(draft.baseUrl);
     this.assertBaseUrlAllowed(baseUrl, isAdmin);
+    const modelCatalogUrl = draft.modelCatalogUrl?.trim() ? normalizeBaseUrl(draft.modelCatalogUrl) : null;
     let apiKey: string | null = draft.apiKey?.trim() || null;
     let headers: Record<string, string> = draft.headers ? { ...draft.headers } : {};
     if (draft.id) {
@@ -406,7 +442,7 @@ export class UserApiProviderStore {
       : draft.authHeader;
     const models = await this.runProbeInWorkspace(
       userId,
-      { protocol: draft.apiProtocol, baseUrl, apiKey, authHeader, headers },
+      { protocol: draft.apiProtocol, baseUrl, modelCatalogUrl, apiKey, authHeader, headers },
       execution,
       assertWorkspaceBound,
     );
