@@ -1,6 +1,11 @@
 import { lstat, mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { isUserApiSlotId, userCodexApiHomeDir, type CodexCustomApiFeatures } from '../../accounts/user-api.js';
+import {
+  isUserApiSlotId,
+  resolveUserApiModelContextWindow,
+  userCodexApiHomeDir,
+  type CodexCustomApiFeatures,
+} from '../../accounts/user-api.js';
 import { HttpError } from '../../models.js';
 import type { AgentConfig, AgentContext } from '../types.js';
 
@@ -9,6 +14,7 @@ export interface CodexCustomApiRuntime {
   secrets: Record<string, string>;
   features: CodexCustomApiFeatures;
   defaultModel: string | null;
+  contextWindow: number | null;
 }
 
 const tomlString = (value: string): string => JSON.stringify(value);
@@ -57,6 +63,10 @@ export async function prepareCodexCustomApi(
   }
 
   const defaultModel = context.session.model?.trim() || models[0]?.id || null;
+  const selectedModel = defaultModel
+    ? (models.find(item => item.id === defaultModel) ?? { id: defaultModel })
+    : null;
+  const contextWindow = selectedModel ? resolveUserApiModelContextWindow(selectedModel) : null;
   const wireApi = codexFeatures.wireApi
     ?? (provider.api_protocol === 'openai-completions' ? 'chat' : 'responses');
   const supportsWebsockets = provider.supports_websockets === 1;
@@ -71,6 +81,7 @@ export async function prepareCodexCustomApi(
   const lines: string[] = [
     'model_provider = "clinavat_custom"',
     ...(defaultModel ? [`model = ${tomlString(defaultModel)}`, `review_model = ${tomlString(defaultModel)}`] : []),
+    ...(contextWindow ? [`model_context_window = ${contextWindow}`] : []),
     `web_search = ${tomlString(webSearch)}`,
     '',
     '[shell_environment_policy]',
@@ -112,5 +123,6 @@ export async function prepareCodexCustomApi(
       wireApi,
     },
     defaultModel,
+    contextWindow,
   };
 }

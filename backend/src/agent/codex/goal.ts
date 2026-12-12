@@ -36,6 +36,7 @@ export function codexServerArguments(context: AgentContext, workspaceDir?: strin
     '-c', 'features.shell_snapshot=false', '-c', `features.multi_agent=${isSuperAgent(context) ? 'false' : 'true'}`,
     // Codex's own defaults: OpenAI's cached index, which exposes less to prompt injection, and live pages with full access.
     '-c', `web_search="${webSearch}"`,
+    ...(customApi?.contextWindow ? ['-c', `model_context_window=${customApi.contextWindow}`] : []),
     '-c', `projects.${JSON.stringify(vmRoot)}.trust_level="untrusted"`,
     ...(vmCwd !== vmRoot ? ['-c', `projects.${JSON.stringify(vmCwd)}.trust_level="untrusted"`] : []),
     'app-server',

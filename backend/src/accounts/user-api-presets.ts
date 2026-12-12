@@ -245,7 +245,8 @@ export function inferKnownModelContextWindow(modelId: string | null | undefined)
   if (clean.startsWith('gemini-1.5-pro')) return 2_000_000;
   if (clean.startsWith('gemini-')) return 1_000_000;
   if (clean.startsWith('claude-')) return 200_000;
-  if (/^gpt-6\.(?:1-(?:sol|terra)|2-sol)(?:$|[.-])/.test(clean)) return 500_000;
+  if (/^gpt-6\.[2-9](?:$|[.-])/.test(clean)) return 1_000_000;
+  if (/^gpt-6\.1-(?:sol|terra)(?:$|[.-])/.test(clean)) return 500_000;
   if (clean.startsWith('gpt-6') || clean.startsWith('gpt-5') || clean.includes('codex')) return 272_000;
   if (clean.startsWith('gpt-4.1')) return 1_047_576;
   if (clean.startsWith('gpt-4o') || clean.startsWith('gpt-oss')) return 128_000;
@@ -329,6 +330,8 @@ const codexReasoningEfforts = [
   { value: 'medium', label: 'Medium' },
   { value: 'high', label: 'High' },
   { value: 'xhigh', label: 'Extra High' },
+  { value: 'max', label: 'Max' },
+  { value: 'ultra', label: 'Ultra' },
 ];
 
 export function userApiCatalogModels(row: Pick<UserApiProviderRow, 'models_json' | 'discovered_models_json'> & { harness?: UserApiHarness }): AgentModel[] {
