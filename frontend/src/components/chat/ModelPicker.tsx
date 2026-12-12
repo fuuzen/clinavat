@@ -67,7 +67,8 @@ export default function ModelPicker(props: Props) {
   const engineName = engineLabel(props.engine);
   const modelName = selected?.name || props.value.model || `${engineName} 默认`;
   const efforts = selected?.reasoningEfforts || [];
-  const currentEffort = effortName(props.value.reasoningEffort || selected?.defaultReasoningEffort);
+  const effectiveEffort = props.value.reasoningEffort || selected?.defaultReasoningEffort || null;
+  const currentEffort = effortName(effectiveEffort);
   const unknownModel = props.value.model && !models.some(
     (model) => model.id === props.value.model,
   );
@@ -100,7 +101,11 @@ export default function ModelPicker(props: Props) {
         trigger={(
           <>
             <span className="settings-trigger-label">{modelName}</span>
-            {(efforts.length > 0 || props.value.reasoningEffort) && <span className="model-trigger-effort">{currentEffort}</span>}
+            {(efforts.length > 0 || props.value.reasoningEffort) && (
+              <span className={`model-trigger-effort${effectiveEffort === "persistent" ? " model-trigger-effort-persistent" : ""}`}>
+                {currentEffort}
+              </span>
+            )}
             {tierBadge && (
               <span className={`model-trigger-tier${effectiveTier && effectiveTier !== standardServiceTier ? " model-trigger-tier-fast" : ""}`}>
                 {effectiveTier && effectiveTier !== standardServiceTier && <Zap size={10} aria-hidden="true" />}

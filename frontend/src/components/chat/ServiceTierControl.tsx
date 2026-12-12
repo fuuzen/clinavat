@@ -13,10 +13,17 @@ interface Props {
 
 export const standardServiceTier = "default";
 
-// Tier names come from the CLI's catalog, such as Fast or Ultra Fast; unknown IDs show as saved.
+const knownServiceTierNames: Record<string, string> = {
+  priority: "Fast",
+  fast: "Fast",
+  ultrafast: "Ultrafast",
+  flex: "Flex",
+};
+
+// Tier names come from the CLI's catalog, such as Fast or Ultrafast; known IDs fall back when no catalog is passed.
 export function serviceTierName(id: string | null | undefined, tiers: AgentModelServiceTier[] = []): string {
   if (!id || id === standardServiceTier) return "标准";
-  return tiers.find((tier) => tier.id === id)?.name || id;
+  return tiers.find((tier) => tier.id === id)?.name || knownServiceTierNames[id] || id;
 }
 
 /** Whether a tier still applies on a model: following the defaults and the standard speed always do. */

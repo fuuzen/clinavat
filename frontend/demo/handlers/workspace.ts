@@ -30,9 +30,17 @@ const efforts = [
   { value: "high", label: "High" },
 ];
 
+const codexEfforts = [
+  ...efforts,
+  { value: "xhigh", label: "Extra High" },
+  { value: "max", label: "Max" },
+  { value: "ultra", label: "Ultra", description: "Maximum reasoning with automatic task delegation" },
+  { value: "persistent", label: "Persistent", description: "Keep working on long-running tasks" },
+];
+
 const codexTiers = [
   { id: "priority", name: "Fast", description: "2x speed, increased usage" },
-  { id: "ultra", name: "Ultra Fast", description: "Fastest responses, highest usage" },
+  { id: "ultrafast", name: "Ultrafast", description: "The fastest available responses for latency-sensitive work." },
 ];
 
 const models: Record<string, AgentModel[]> = {
@@ -42,7 +50,8 @@ const models: Record<string, AgentModel[]> = {
     { id: "claude-haiku-5-5", name: "Haiku 5.5", description: "轻量快速", reasoningEfforts: [] },
   ],
   codex: [
-    { id: "gpt-5-codex", name: "GPT-5 Codex", description: "面向编码优化", reasoningEfforts: efforts, defaultReasoningEffort: "medium", serviceTiers: codexTiers, isDefault: true },
+    { id: "gpt-6.3-astra", name: "GPT-6.3-Astra", description: "Our most capable and intuitive model.", reasoningEfforts: codexEfforts, defaultReasoningEffort: "medium", serviceTiers: codexTiers, isDefault: true },
+    { id: "gpt-5-codex", name: "GPT-5 Codex", description: "面向编码优化", reasoningEfforts: efforts, defaultReasoningEffort: "medium", serviceTiers: codexTiers },
   ],
   antigravity: [
     { id: "gemini-2.5-pro", name: "Gemini 2.5 Pro", description: "超长上下文与多模态推理", reasoningEfforts: efforts, defaultReasoningEffort: "medium", isDefault: true },

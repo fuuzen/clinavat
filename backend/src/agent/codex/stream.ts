@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { RunServices } from '../types.js';
 
-const TEXT_LIMIT = 8 * 1024 * 1024;
+const DEFAULT_TEXT_LIMIT = 8 * 1024 * 1024;
+// Persistent turns can run for hours and accumulate far more reasoning/commentary than a normal turn.
+const PERSISTENT_TEXT_LIMIT = 32 * 1024 * 1024;
 
 /**
  * Tracks a Codex turn's streamed text, reasoning, retry notice, and mid-turn steering epochs.
@@ -19,8 +21,17 @@ export class CodexTurnStream {
   private steerEpoch = 0;
   private textSize = 0;
   private retry: { id: string; text: string } | undefined;
+  private readonly textLimit: number;
 
-  constructor(private services: RunServices) {}
+  constructor(private services: RunServices) {
+    this.textLimit = services.context.session.reasoning_effort === 'persistent'
+      ? PERSISTENT_TEXT_LIMIT
+      : DEFAULT_TEXT_LIMIT;
+  }
+
+  get limitMiB(): number {
+    return Math.round(this.textLimit / (1024 * 1024));
+  }
 
   queueSteer(messageId: string): void {
     this.pendingSteers.add(messageId);
@@ -73,7 +84,7 @@ export class CodexTurnStream {
 
   onAgentMessageDelta(params: Record<string, any>): boolean {
     const text = String(params.delta ?? '');
-    if (this.textSize + text.length > TEXT_LIMIT) return false;
+    if (this.textSize + text.length > this.textLimit) return false;
     const id = this.scopedId(String(params.itemId ?? 'partial'));
     this.currentAnswerIds.add(id);
     this.messages.set(id, (this.messages.get(id) ?? '') + text);
@@ -110,7 +121,7 @@ export class CodexTurnStream {
       const id = this.scopedId(String(item.id));
       this.currentAnswerIds.add(id);
       this.textSize += item.text.length - (this.messages.get(id)?.length ?? 0);
-      if (this.textSize > TEXT_LIMIT) return false;
+      if (this.textSize > this.textLimit) return false;
       this.messages.set(id, item.text);
       if (typeof item.phase === 'string') this.phases.set(id, item.phase);
       this.services.event('activity', { id, kind: 'text', text: item.text });
@@ -138,7 +149,7 @@ export class CodexTurnStream {
   }
 
   private appendReasoning(id: string, text: string): boolean {
-    if (this.textSize + text.length > TEXT_LIMIT) return false;
+    if (this.textSize + text.length > this.textLimit) return false;
     this.reasoning.set(id, (this.reasoning.get(id) ?? '') + text);
     this.textSize += text.length;
     this.services.event('activity', { id, kind: 'reasoning', text, append: true });
@@ -153,7 +164,7 @@ export class CodexTurnStream {
     const streamed = this.reasoning.get(id) ?? '';
     if (!text || text.length <= streamed.length) return true;
     this.textSize += text.length - streamed.length;
-    if (this.textSize > TEXT_LIMIT) return false;
+    if (this.textSize > this.textLimit) return false;
     this.reasoning.set(id, text);
     this.services.event('activity', { id, kind: 'reasoning', text });
     return true;

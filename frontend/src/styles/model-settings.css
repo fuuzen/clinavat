@@ -11,6 +11,10 @@
   background: color-mix(in srgb, var(--accent) 13%, transparent);
   color: var(--accent);
 }
+.model-trigger-effort-persistent {
+  background: color-mix(in srgb, var(--success) 15%, transparent);
+  color: var(--success);
+}
 .model-trigger-tier {
   display: inline-flex;
   flex: 0 0 auto;

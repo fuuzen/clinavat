@@ -29,7 +29,9 @@ export default function ReasoningEffortControl(props: Props) {
     : Math.max(0, defaultIndex);
   const unknownEffort = !!props.value && currentIndex < 0;
   const index = Math.max(0, currentIndex);
-  const label = effortName(unknownEffort ? props.value : stops[index]?.value);
+  const currentStop = stops[index];
+  const label = effortName(unknownEffort ? props.value : currentStop?.value);
+  const currentDescription = unknownEffort ? undefined : efforts.find((effort) => effort.value === currentStop?.value)?.description;
   const progress = stops.length > 1 ? index / (stops.length - 1) * 100 : 0;
   const adjustable = !props.loading && efforts.length > 0;
 
@@ -86,8 +88,8 @@ export default function ReasoningEffortControl(props: Props) {
           : unknownEffort ? "已保存的强度不可用，请调整滑动条或恢复默认。"
           : !props.model ? "选择模型后可调整思考强度。"
           : !efforts.length ? "此模型未提供可调节的思考强度。"
-          : !props.value ? "跟随模型默认 · 下次发送时生效"
-          : "思考强度 · 下次发送时生效"}
+          : !props.value ? `${currentDescription ? `跟随模型默认（${currentDescription}）` : "跟随模型默认"} · 下次发送时生效`
+          : `${currentDescription || "思考强度"} · 下次发送时生效`}
       </div>
     </>
   );

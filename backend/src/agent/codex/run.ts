@@ -140,11 +140,11 @@ export async function startCodex(services: RunServices, prompt: AgentPrompt, sig
       services.event('tool', { id: params.itemId, tool: subagents.toolName(params.itemId), output: String(params.delta ?? '').slice(0, 128 * 1024), status: 'running', append: true });
     }
     if (message.method === 'item/agentMessage/delta' && !stream.onAgentMessageDelta(params)) {
-      await finish(new Error('CLI 文本输出超过 8 MiB，已停止会话')); return;
+      await finish(new Error(`CLI 文本输出超过 ${stream.limitMiB} MiB，已停止会话`)); return;
     }
     const reasoningAccepted = message.method === 'item/reasoning/summaryTextDelta' ? stream.onReasoningDelta(params)
       : message.method === 'item/reasoning/textDelta' ? stream.onReasoningContentDelta(params) : true;
-    if (!reasoningAccepted) { await finish(new Error('CLI 文本输出超过 8 MiB，已停止会话')); return; }
+    if (!reasoningAccepted) { await finish(new Error(`CLI 文本输出超过 ${stream.limitMiB} MiB，已停止会话`)); return; }
     if (message.method === 'item/started') {
       const item = params.item;
       if (item && typeof item === 'object') requests.record(item);
@@ -156,7 +156,7 @@ export async function startCodex(services: RunServices, prompt: AgentPrompt, sig
       const item = params.item;
       if (item?.id) requests.forget(String(item.id));
       if (!stream.onItemCompleted(item)) {
-        await finish(new Error('CLI 文本输出超过 8 MiB，已停止会话')); return;
+        await finish(new Error(`CLI 文本输出超过 ${stream.limitMiB} MiB，已停止会话`)); return;
       }
       if (item && typeof item === 'object') {
         subagents.observeCall(item);
