@@ -9,8 +9,10 @@ import {
   WifiOff,
 } from "lucide-react";
 import type { DevHost, Project, SyncProgress } from "../../types";
+import type { MascotPresentation } from "../../plugins";
 import { isClientDirectProject, isClientHost, isClientHostOnline } from "../hosts/client-device";
 import SyncProgressBar from "../projects/SyncProgressBar";
+import MascotWidget from "./MascotWidget";
 import "../../styles/client-devices.css";
 
 const suggestions = [
@@ -24,17 +26,37 @@ export default function ProjectWelcome({
   host,
   syncProgress,
   maintenance,
+  mascot,
+  modelLabel,
   onPickPrompt,
 }: {
   project: Project;
   host?: DevHost;
   syncProgress?: SyncProgress;
   maintenance: boolean;
+  mascot?: MascotPresentation | null;
+  modelLabel?: string | null;
   onPickPrompt: (text: string) => void;
 }) {
   const client = isClientHost(host);
   const clientOnline = client && isClientHostOnline(host);
   const clientDirect = isClientDirectProject(project, host);
+
+  if (mascot) {
+    return (
+      <div className="project-welcome has-mascot">
+        <MascotWidget mascot={mascot} variant="hero" modelLabel={modelLabel} />
+        {client && !clientOnline ? (
+          <div className="project-client-status-pill offline" role="status">
+            <WifiOff size={13} />
+            <span>客户端离线，请在桌面客户端确认连接</span>
+          </div>
+        ) : (
+          project.sync_status === "CREATING" && <SyncProgressBar progress={syncProgress} />
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="project-welcome">

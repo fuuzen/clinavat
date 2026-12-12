@@ -43,6 +43,17 @@ export interface UsageRow {
   last_used_at: string;
 }
 
+export interface SessionUsageSummary {
+  input_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  output_tokens: number;
+  reasoning_tokens: number;
+  total_tokens: number;
+  cost_usd: number | null;
+  unpriced: number;
+}
+
 interface ReportRow extends Omit<UsageRow, 'cost_usd' | 'unpriced'> {
   cli_cost: number | null;
   /** Records without a CLI estimate, and their tokens, which the price book prices. */
@@ -139,6 +150,57 @@ export class TokenUsageLedger {
         return { ...row, unpriced: estimate === null ? estimated : 0,
           cost_usd: cli_cost === null && estimate === null ? null : (cli_cost ?? 0) + (estimate ?? 0) };
       });
+  }
+
+  /** Aggregated token usage and estimated USD cost for one conversation. */
+  sessionSummary(sessionId: string): SessionUsageSummary {
+    const estimated = (column: string) => `SUM(CASE WHEN t.cost_source='cli' THEN 0 ELSE t.${column} END)`;
+    const rows = this.store.all<{
+      model: string;
+      input_tokens: number; cache_read_tokens: number; cache_write_tokens: number; output_tokens: number; reasoning_tokens: number;
+      cli_cost: number | null;
+      estimated: number; estimated_input: number; estimated_cache_read: number; estimated_cache_write: number; estimated_output: number;
+    }>(`SELECT t.model,
+        SUM(t.input_tokens) AS input_tokens,SUM(t.cache_read_tokens) AS cache_read_tokens,
+        SUM(t.cache_write_tokens) AS cache_write_tokens,SUM(t.output_tokens) AS output_tokens,
+        SUM(t.reasoning_tokens) AS reasoning_tokens,SUM(CASE WHEN t.cost_source='cli' THEN t.cost_usd END) AS cli_cost,
+        SUM(t.cost_source IS NOT 'cli') AS estimated,${estimated('input_tokens')} AS estimated_input,
+        ${estimated('cache_read_tokens')} AS estimated_cache_read,${estimated('cache_write_tokens')} AS estimated_cache_write,
+        ${estimated('output_tokens')} AS estimated_output
+      FROM token_usage t WHERE t.session_id=? GROUP BY t.model`, sessionId);
+
+    let input_tokens = 0, cache_read_tokens = 0, cache_write_tokens = 0, output_tokens = 0, reasoning_tokens = 0;
+    let costSum = 0, hasCost = false, unpriced = 0;
+    for (const row of rows) {
+      input_tokens += row.input_tokens;
+      cache_read_tokens += row.cache_read_tokens;
+      cache_write_tokens += row.cache_write_tokens;
+      output_tokens += row.output_tokens;
+      reasoning_tokens += row.reasoning_tokens;
+      const found = this.prices.find(row.model);
+      if (found?.custom) {
+        costSum += costOf(found.price, counts(row.input_tokens, row.cache_read_tokens, row.cache_write_tokens, row.output_tokens));
+        hasCost = true;
+        continue;
+      }
+      const estimate = !row.estimated ? 0 : found
+        ? costOf(found.price, counts(row.estimated_input, row.estimated_cache_read, row.estimated_cache_write, row.estimated_output)) : null;
+      if (estimate === null) unpriced += row.estimated;
+      if (row.cli_cost !== null || estimate !== null) {
+        costSum += (row.cli_cost ?? 0) + (estimate ?? 0);
+        hasCost = true;
+      }
+    }
+    return {
+      input_tokens,
+      cache_read_tokens,
+      cache_write_tokens,
+      output_tokens,
+      reasoning_tokens,
+      total_tokens: input_tokens + cache_read_tokens + cache_write_tokens + output_tokens,
+      cost_usd: hasCost ? costSum : null,
+      unpriced,
+    };
   }
 
   /** Models used without a CLI estimate that no price covers, so that an administrator can add their prices. */

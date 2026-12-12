@@ -33,6 +33,7 @@ interface Props {
   tools: ToolEvent[];
   username: string;
   engine?: AgentEngine;
+  hideContextRing?: boolean;
   onFork?: (turn: Turn) => void;
 }
 
@@ -275,8 +276,8 @@ const ConversationTurns = memo(function ConversationTurns(props: Props) {
     ? props.session!.last_context_window!
     : inferFallbackContextWindow(latestTurnModel, engine);
   const contextUsage = useMemo<TurnContextUsage | undefined>(
-    () => (contextTokens > 0 ? { tokens: contextTokens, window: contextWindow } : undefined),
-    [contextTokens, contextWindow],
+    () => (!props.hideContextRing && contextTokens > 0 ? { tokens: contextTokens, window: contextWindow } : undefined),
+    [props.hideContextRing, contextTokens, contextWindow],
   );
   const streamingMeta = useMemo(
     () => resolveTurnAuthorMeta({ engine, session: props.session, models: props.models, preference: props.preference }),

@@ -174,8 +174,29 @@ export const sessionHandlers = [
   }),
   http.get("/api/sessions/:id/messages", ({ params }) =>
     HttpResponse.json(db.messages.filter((message) => message.session_id === params.id))),
-  http.get("/api/sessions/:id/runtime", () =>
-    HttpResponse.json({ resident: false, turnActive: false, queue: [], tasks: [] })),
+  http.get("/api/sessions/:id/runtime", ({ params }) => {
+    const id = String(params.id);
+    // Demo reviewSession keeps a background integration-test job so the sleeping mascot state can be previewed directly.
+    if (id === "00000000-0000-4000-8000-000000000402") {
+      return HttpResponse.json({
+        resident: true,
+        turnActive: false,
+        queue: [],
+        tasks: [
+          {
+            id: "demo-bg-job-1",
+            type: "shell",
+            description: "npm run test:integration -- --watch",
+            command: "npm run test:integration -- --watch",
+            status: "running",
+            startedAt: timestamp(-12),
+            canStop: true,
+          },
+        ],
+      });
+    }
+    return HttpResponse.json({ resident: false, turnActive: false, queue: [], tasks: [] });
+  }),
   http.get("/api/sessions/:id/agents", ({ params }) => HttpResponse.json(agentPanelOf(String(params.id)))),
   http.delete("/api/sessions/:id/agents/memories/:key", ({ params }) => {
     const id = String(params.id);
@@ -255,6 +276,38 @@ export const sessionHandlers = [
     const status = controlRun(String(params.id), action);
     return HttpResponse.json(action === "stop" ? { ok: true } : { status });
   })),
+  http.get("/api/sessions/:id/usage", ({ params }) => {
+    const session = findSession(String(params.id));
+    if (!session) return fail(404, "对话不存在");
+    const baseContext = session.last_context_tokens ?? 0;
+    const turnCount = Math.max(1, db.turns.filter((turn) => turn.session_id === session.id).length);
+    if (baseContext <= 0 && turnCount === 0) {
+      return HttpResponse.json({
+        input_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0,
+        output_tokens: 0, reasoning_tokens: 0, total_tokens: 0, cost_usd: null, unpriced: 0,
+      });
+    }
+    const effectiveBase = baseContext > 0 ? baseContext : turnCount * 18_500;
+    const input = Math.round(effectiveBase * 0.42);
+    const cacheRead = Math.round(effectiveBase * 1.15);
+    const cacheWrite = Math.round(effectiveBase * 0.18);
+    const output = Math.round(effectiveBase * 0.12);
+    const total = input + cacheRead + cacheWrite + output;
+    const isCodex = session.engine === "codex";
+    const costUsd = isCodex
+      ? (input * 2.5 + cacheRead * 0.625 + output * 10) / 1_000_000
+      : (input * 3 + cacheRead * 0.3 + cacheWrite * 3.75 + output * 15) / 1_000_000;
+    return HttpResponse.json({
+      input_tokens: input,
+      cache_read_tokens: cacheRead,
+      cache_write_tokens: cacheWrite,
+      output_tokens: output,
+      reasoning_tokens: Math.round(output * 0.35),
+      total_tokens: total,
+      cost_usd: Number(costUsd.toFixed(6)),
+      unpriced: 0,
+    });
+  }),
   http.get("/api/sessions/:id/questions", ({ params }) =>
     HttpResponse.json(db.questions.filter((question) => question.session_id === params.id))),
   http.post("/api/sessions/:id/questions/:requestId", async ({ params, request }) => {

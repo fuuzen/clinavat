@@ -40,6 +40,8 @@ import type {
 } from "../types";
 import { isActive } from "../api";
 import { engineProfiles } from "../engines";
+import MascotWidget from "./chat/MascotWidget";
+import { useChatMascot } from "./chat/useChatMascot";
 
 interface Props {
   overview: Overview;
@@ -181,6 +183,27 @@ export default function Chat(props: Props) {
   const composerWarning = getComposerWarning({
     maintenance, active, slotAvailable, accountSelection, occupied, slot, slotId, project, host, syncReady,
   });
+  const isNewConversation = props.messages.length === 0
+    && props.turns.length === 0
+    && btw.exchanges.length === 0
+    && !props.streaming
+    && !(session && (session.parent_session_id || session.agent_name));
+  const chatMascot = useChatMascot({
+    project,
+    session,
+    turns: props.turns,
+    engine: currentEngine,
+    slot,
+    catalogSlot,
+    catalogModels,
+    preference: overview.agentDefaults?.[currentEngine],
+    selection,
+    isNewConversation,
+    active,
+    runStatus,
+    runtimeTasksCount: sessionRuntime.runtime.tasks.length,
+    backgroundActivity: overview.backgroundActivity,
+  });
 
   return (
     <main className="chat-panel">
@@ -229,12 +252,14 @@ export default function Chat(props: Props) {
                     <LoaderCircle className="spin" size={22} />
                     <span>正在加载对话…</span>
                   </div>
-                ) : props.messages.length === 0 && props.turns.length === 0 && btw.exchanges.length === 0 && !props.streaming && !(session && (session.parent_session_id || session.agent_name)) ? (
+                ) : isNewConversation ? (
                   <ProjectWelcome
                     project={project}
                     host={host}
                     syncProgress={props.syncProgress}
                     maintenance={maintenance}
+                    mascot={chatMascot.mascot}
+                    modelLabel={chatMascot.modelLabel}
                     onPickPrompt={(text) => {
                       writeComposerDraft(getComposerDraftKey(overview.user.id, project.id, session?.id), text);
                       composerRef.current?.focus();
@@ -263,6 +288,7 @@ export default function Chat(props: Props) {
                       tools={props.tools}
                       username={overview.user.username}
                       engine={session?.engine}
+                      hideContextRing={!!chatMascot.mascot}
                       onFork={session && !maintenance ? props.onFork : undefined}
                     />
                   </>
@@ -281,6 +307,19 @@ export default function Chat(props: Props) {
                     <span className="thinking-dots"><i /><i /><i /></span>
                     <span>智能体正在处理任务</span>
                   </div>
+                )}
+                {!props.loading && !isNewConversation && chatMascot.mascot && (
+                  <MascotWidget
+                    mascot={chatMascot.mascot}
+                    variant="dock"
+                    state={chatMascot.state}
+                    modelLabel={chatMascot.modelLabel}
+                    effortLabel={chatMascot.effortLabel}
+                    tierLabel={chatMascot.tierLabel}
+                    tierFast={chatMascot.tierFast}
+                    contextUsage={chatMascot.contextUsage}
+                    sessionUsage={chatMascot.sessionUsage}
+                  />
                 )}
               </div>
             </MarkdownLinkProvider>

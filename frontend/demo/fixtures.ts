@@ -10,6 +10,8 @@ const ids = {
   claudeSlot: "00000000-0000-4000-8000-000000000101",
   codexSlot: "00000000-0000-4000-8000-000000000102",
   claudeBackupSlot: "00000000-0000-4000-8000-000000000103",
+  antigravitySlot: "00000000-0000-4000-8000-000000000104",
+  piSlot: "00000000-0000-4000-8000-000000000105",
   localHost: "00000000-0000-4000-8000-000000000201",
   remoteHost: "00000000-0000-4000-8000-000000000202",
   webProject: "00000000-0000-4000-8000-000000000301",
@@ -20,18 +22,28 @@ const ids = {
 
 const demoKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDemoOnlyPublicKeyForPreview clinavat-demo";
 
-function slot(id: string, label: string, engine: Slot["engine"]): Slot {
+function slot(id: string, label: string, engine: Slot["engine"], isUserApi = false): Slot {
   return {
     id, label, engine, status: "IDLE", auth_method: "oauth", allowed_user_ids: [], members_can_reset: false, can_reset_limits: true,
-    max_concurrent_users: 1, in_use: false, in_use_by_you: false, active_user_id: null,
+    max_concurrent_users: 1, is_user_api: isUserApi, in_use: false, in_use_by_you: false, active_user_id: null,
     home_dir: `/data/slots/${id}`, credential_revision: 1, updated_at: ago(600),
   };
 }
 
-function session(id: string, projectId: string, engine: Session["engine"], slotId: string, title: string, minutes: number): Session {
+function session(
+  id: string,
+  projectId: string,
+  engine: Session["engine"],
+  slotId: string,
+  title: string,
+  minutes: number,
+  context?: { tokens: number; window: number },
+): Session {
   return {
     id, project_id: projectId, engine, slot_mode: "manual", slot_id: slotId, title, status: "idle", updated_at: ago(minutes),
     model: null, reasoning_effort: null, permission_mode: "manual", agent_mode: "normal", role_preset: "default",
+    last_context_tokens: context?.tokens,
+    last_context_window: context?.window,
   };
 }
 
@@ -50,7 +62,13 @@ function historyTurn(sessionId: string, userMessageId: string, answerId: string,
 export function createFixtures() {
   const user: User = { id: ids.admin, username: "demo", role: "admin", created_at: ago(60 * 24 * 30), ssh_public_key: demoKey };
   const users: User[] = [user, { id: ids.member, username: "teammate", role: "user", created_at: ago(60 * 24 * 7) }];
-  const slots = [slot(ids.claudeSlot, "Claude 账号 A", "claude"), slot(ids.claudeBackupSlot, "Claude 账号 B", "claude"), slot(ids.codexSlot, "Codex 账号 A", "codex")];
+  const slots = [
+    slot(ids.claudeSlot, "Claude 账号 A", "claude"),
+    slot(ids.claudeBackupSlot, "Claude 账号 B", "claude"),
+    slot(ids.codexSlot, "Codex 账号 A", "codex"),
+    slot(ids.antigravitySlot, "Antigravity 账号 A", "antigravity"),
+    slot(ids.piSlot, "自定义 API (Pi)", "pi", true),
+  ];
   const hosts: DevHost[] = [
     { id: ids.localHost, kind: "local", name: "本机", host: "localhost", port: 22, username: "clinavat", status: "LOCAL" },
     {
@@ -69,8 +87,8 @@ export function createFixtures() {
     },
   ];
   const sessions = [
-    session(ids.refactorSession, ids.webProject, "claude", ids.claudeSlot, "重构购物车状态管理", 35),
-    session(ids.reviewSession, ids.apiProject, "codex", ids.codexSlot, "审查订单接口的错误处理", 180),
+    session(ids.refactorSession, ids.webProject, "claude", ids.claudeSlot, "重构购物车状态管理", 35, { tokens: 68_400, window: 200_000 }),
+    session(ids.reviewSession, ids.apiProject, "codex", ids.codexSlot, "审查订单接口的错误处理", 180, { tokens: 186_200, window: 272_000 }),
   ];
   const messages: DemoMessage[] = [
     message("m-1", ids.refactorSession, "user", "购物车状态散落在多个组件里，帮我收拢到一个 hook 中，并保持现有行为不变。", 40),

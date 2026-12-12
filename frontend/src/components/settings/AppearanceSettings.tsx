@@ -9,6 +9,7 @@ import {
   type ThemeMode,
   type ThemePreset,
 } from "../../theme";
+import PluginSettings from "./PluginSettings";
 
 const ZOOM_PRESETS = [0.8, 0.9, 1, 1.1, 1.25, 1.5] as const;
 
@@ -227,6 +228,8 @@ export default function AppearanceSettings() {
           <RotateCcw size={13} />恢复默认
         </button>
       </div>
+
+      <PluginSettings />
     </div>
   );
 }

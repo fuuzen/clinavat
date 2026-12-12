@@ -407,6 +407,17 @@ export interface TokenUsageReport {
   rows: TokenUsageRow[];
 }
 
+export interface SessionTokenUsage {
+  input_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  output_tokens: number;
+  reasoning_tokens: number;
+  total_tokens: number;
+  cost_usd: number | null;
+  unpriced: number;
+}
+
 /** USD per million tokens: input, cache read, cache write, output; a missing cache price uses the input price. */
 export type ModelPrice = [number, number | null, number | null, number];
 

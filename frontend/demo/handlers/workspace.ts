@@ -44,6 +44,20 @@ const models: Record<string, AgentModel[]> = {
   codex: [
     { id: "gpt-5-codex", name: "GPT-5 Codex", description: "面向编码优化", reasoningEfforts: efforts, defaultReasoningEffort: "medium", serviceTiers: codexTiers, isDefault: true },
   ],
+  antigravity: [
+    { id: "gemini-2.5-pro", name: "Gemini 2.5 Pro", description: "超长上下文与多模态推理", reasoningEfforts: efforts, defaultReasoningEffort: "medium", isDefault: true },
+    { id: "gemini-2.5-flash", name: "Gemini 2.5 Flash", description: "高速轻量响应", reasoningEfforts: [] },
+  ],
+  pi: [
+    { id: "deepseek-r1", name: "DeepSeek R1", description: "深度推理模型", reasoningEfforts: efforts, defaultReasoningEffort: "high", isDefault: true },
+    { id: "qwen-2.5-coder-32b", name: "Qwen 2.5 Coder 32B", description: "通义千问代码专精", reasoningEfforts: [] },
+    { id: "glm-4.5", name: "GLM 4.5", description: "智谱清言旗舰模型", reasoningEfforts: [] },
+    { id: "kimi-k2", name: "Kimi K2", description: "Moonshot 长文本模型", reasoningEfforts: [] },
+    { id: "grok-3", name: "Grok 3", description: "xAI 推理模型", reasoningEfforts: [] },
+    { id: "minimax-m1", name: "MiniMax M1", description: "海螺 AI 长思考模型", reasoningEfforts: [] },
+    { id: "mistral-large-2", name: "Mistral Large 2", description: "Mistral 通用旗舰", reasoningEfforts: [] },
+    { id: "acme/private-corp-v2", name: "Acme Private v2", description: "企业内部私有自定义模型（无法从 ID 推断）", reasoningEfforts: [] },
+  ],
 };
 
 function usage(slotId: string): SlotUsage {
@@ -89,7 +103,9 @@ export const workspaceHandlers = [
   http.get("/api/overview", () => db.signedIn
     ? HttpResponse.json({ user: db.user, slots: db.slots, hosts: db.hosts, projects: db.projects, sessions: db.sessions,
       questionDefaults: { mode: db.userQuestions.mode ?? db.siteQuestions.mode, timeoutMs: db.userQuestions.timeoutMs ?? db.siteQuestions.timeoutMs },
-      agentDefaults: db.agentDefaults, deferredQuestions: [], agentProfiles: db.agentProfiles })
+      agentDefaults: db.agentDefaults, deferredQuestions: [],
+      backgroundActivity: [{ session_id: "00000000-0000-4000-8000-000000000402", monitors: 0, tasks: 1 }],
+      agentProfiles: db.agentProfiles })
     : fail(401, "请先登录")),
   http.get("/api/slots", () => HttpResponse.json(db.slots)),
   http.get("/api/slots/usage", () => HttpResponse.json(Object.fromEntries(db.slots.map((slot) => [slot.id, usage(slot.id)])))),

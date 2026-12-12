@@ -416,6 +416,11 @@ export function sessionRoutes(app: FastifyInstance, context: Context) {
     sessionFor(context, id, request.user.id);
     return agents.view(id);
   });
+  app.get('/api/sessions/:id/usage', async request => {
+    const { id } = identifier.parse(request.params);
+    sessionFor(context, id, request.user.id);
+    return context.tokenUsage.sessionSummary(id);
+  });
   app.delete('/api/sessions/:id/queue/:inputId', async request => {
     const { id, inputId } = z.object({ id: z.uuid(), inputId: z.uuid() }).parse(request.params);
     sessionFor(context, id, request.user.id);
