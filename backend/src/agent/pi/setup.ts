@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { userPiHomeDir, type UserApiModelConfig } from '../../accounts/user-api.js';
+import { resolveUserApiModelContextWindow, userPiHomeDir, type UserApiModelConfig } from '../../accounts/user-api.js';
 import { HttpError } from '../../models.js';
 import { vmProjectRoot, vmWorkingDirectory } from '../environment.js';
 import { hubToolsFor, isClientDirect, isSuperAgent, nativeReadsEnabled, superNativeReadLimit, superReadModeOf } from '../orchestration-tools.js';
@@ -81,7 +81,7 @@ function buildPiModelEntry(model: UserApiModelConfig, defaultApi: string) {
     api: defaultApi,
     reasoning: Boolean(model.reasoning),
     input: model.input?.length ? model.input : ['text'],
-    contextWindow: model.contextWindow && model.contextWindow > 0 ? model.contextWindow : 128_000,
+    contextWindow: resolveUserApiModelContextWindow(model),
     maxTokens: model.maxTokens && model.maxTokens > 0 ? model.maxTokens : 16_384,
     cost: model.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     ...(model.compat ? { compat: model.compat } : {}),

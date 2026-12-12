@@ -1,4 +1,5 @@
 import type { Store } from '../database.js';
+import { inferKnownModelContextWindow } from '../accounts/user-api-presets.js';
 import { codexTotals, codexUsage, type UsageRecord } from './meters.js';
 import type { PriceBook } from './price-book.js';
 import { costOf, type TokenCounts } from './prices.js';
@@ -18,15 +19,8 @@ const positiveInteger = (value: unknown): value is number => typeof value === 'n
 
 /** Fallback context window when a CLI reports prompt tokens without stating the model's window size. */
 function inferContextWindow(model: string | null | undefined, engine: AgentEngine): number | null {
-  const raw = model?.trim().toLowerCase() ?? '';
-  if (/\[1m\]/i.test(raw)) return 1_000_000;
-  const clean = raw.replace(/\[[^\]]*\]$/, '');
-  if (clean.startsWith('gemini-')) return 1_000_000;
-  if (clean.startsWith('claude-')) return 200_000;
-  if (clean.startsWith('gpt-5') || clean.includes('codex')) return 272_000;
-  if (clean.startsWith('gpt-4.1')) return 1_047_576;
-  if (clean.startsWith('gpt-4o') || clean.startsWith('gpt-oss')) return 128_000;
-  if (/^o[134](?:\b|-)/.test(clean)) return 200_000;
+  const known = inferKnownModelContextWindow(model);
+  if (known !== null) return known;
   if (engine === 'claude') return 200_000;
   if (engine === 'antigravity') return 1_000_000;
   if (engine === 'pi') return 128_000;

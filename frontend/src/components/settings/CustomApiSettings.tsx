@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Check, KeyRound, LoaderCircle, Pencil, Plug, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { api, errorText, post } from "../../api";
+import { formatContextWindow, mergeProbedModels, resolveModelContextWindow } from "../../modelContextWindow";
 import type {
   CustomApiSettings as CustomApiPolicy,
   UserApiModelConfig,
@@ -9,6 +10,7 @@ import type {
   UserApiProvider,
   UserApiProvidersResponse,
 } from "../../types";
+import CustomApiModelEditor from "./CustomApiModelEditor";
 
 const protocolLabels: Record<UserApiProtocol, string> = {
   "openai-completions": "OpenAI Chat Completions",
@@ -51,12 +53,10 @@ export default function CustomApiSettings({ onRefresh, onNotice }: Props) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [probingId, setProbingId] = useState<string | null>(null);
+  const [probingDraft, setProbingDraft] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [editing, setEditing] = useState<DraftForm | null>(null);
-  const [newModelId, setNewModelId] = useState("");
-  const [newModelName, setNewModelName] = useState("");
-  const [newModelReasoning, setNewModelReasoning] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -80,9 +80,6 @@ export default function CustomApiSettings({ onRefresh, onNotice }: Props) {
   function startCreate(preset?: UserApiPreset) {
     setError("");
     setStatus("");
-    setNewModelId("");
-    setNewModelName("");
-    setNewModelReasoning(false);
     if (preset) {
       setEditing({
         id: null,
@@ -102,9 +99,7 @@ export default function CustomApiSettings({ onRefresh, onNotice }: Props) {
   function startEdit(provider: UserApiProvider) {
     setError("");
     setStatus("");
-    setNewModelId("");
-    setNewModelName("");
-    setNewModelReasoning(false);
+    const initialModels = provider.models.length > 0 ? provider.models : provider.discoveredModels;
     setEditing({
       id: provider.id,
       label: provider.label,
@@ -113,35 +108,38 @@ export default function CustomApiSettings({ onRefresh, onNotice }: Props) {
       apiKey: "",
       clearApiKey: false,
       authHeader: provider.authHeader,
-      models: provider.models.map((item) => ({ ...item })),
+      models: initialModels.map((item) => ({ ...item })),
     });
   }
 
-  function addDraftModel() {
-    if (!editing) return;
-    const id = newModelId.trim();
-    if (!id) return;
-    if (editing.models.some((item) => item.id === id)) return;
-    setEditing({
-      ...editing,
-      models: [
-        ...editing.models,
-        {
-          id,
-          ...(newModelName.trim() ? { name: newModelName.trim() } : {}),
-          reasoning: newModelReasoning,
-          input: ["text"],
-        },
-      ],
-    });
-    setNewModelId("");
-    setNewModelName("");
-    setNewModelReasoning(false);
-  }
+  async function probeDraft() {
+    if (!editing || !editing.baseUrl.trim()) return;
+    setProbingDraft(true);
+    setError("");
+    setStatus("");
+    try {
+      const payload: Record<string, unknown> = {
+        apiProtocol: editing.apiProtocol,
+        baseUrl: editing.baseUrl.trim(),
+        authHeader: editing.authHeader,
+        clearApiKey: editing.clearApiKey,
+      };
+      if (editing.id) payload.id = editing.id;
+      if (editing.apiKey.trim()) payload.apiKey = editing.apiKey.trim();
 
-  function removeDraftModel(id: string) {
-    if (!editing) return;
-    setEditing({ ...editing, models: editing.models.filter((item) => item.id !== id) });
+      const result = await post<{ models: UserApiModelConfig[] }>("/custom-api/probe", payload);
+      const { merged, addedCount } = mergeProbedModels(editing.models, result.models);
+      setEditing((current) => (current ? { ...current, models: merged } : current));
+      const msg = addedCount > 0
+        ? `探测到 ${result.models.length} 个模型（新增 ${addedCount} 个），可直接编辑后保存`
+        : `探测到 ${result.models.length} 个模型，当前列表已包含全部模型`;
+      setStatus(msg);
+      onNotice?.(msg, "success");
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setProbingDraft(false);
+    }
   }
 
   async function saveDraft(event: FormEvent) {
@@ -358,49 +356,20 @@ export default function CustomApiSettings({ onRefresh, onNotice }: Props) {
             )}
           </div>
 
-          <div className="custom-api-models-editor">
-            <span className="custom-api-models-title">手动配置模型（可选；留空时将使用「探测模型」自动发现的列表）</span>
-            <div className="custom-api-model-add">
-              <input
-                value={newModelId}
-                onChange={(event) => setNewModelId(event.target.value)}
-                placeholder="模型 ID，如 deepseek-chat"
-              />
-              <input
-                value={newModelName}
-                onChange={(event) => setNewModelName(event.target.value)}
-                placeholder="显示名（可选）"
-              />
-              <label className="checkbox-inline">
-                <input
-                  type="checkbox"
-                  checked={newModelReasoning}
-                  onChange={(event) => setNewModelReasoning(event.target.checked)}
-                />
-                思考模型
-              </label>
-              <button type="button" className="button button-secondary button-small" onClick={addDraftModel}>
-                添加
-              </button>
-            </div>
-            {editing.models.length > 0 && (
-              <div className="custom-api-model-chips">
-                {editing.models.map((model) => (
-                  <span key={model.id} className="badge custom-api-model-chip">
-                    {model.name && model.name !== model.id ? `${model.name} (${model.id})` : model.id}
-                    {model.reasoning ? " · 思考" : ""}
-                    <button type="button" onClick={() => removeDraftModel(model.id)} aria-label={`移除 ${model.id}`}>×</button>
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
+          <CustomApiModelEditor
+            models={editing.models}
+            onChange={(models) => setEditing({ ...editing, models })}
+            onProbe={probeDraft}
+            probing={probingDraft}
+            canProbe={Boolean(editing.baseUrl.trim())}
+            busy={busy}
+          />
 
           <div className="custom-api-form-actions">
-            <button type="submit" className="button button-primary button-small" disabled={busy}>
+            <button type="submit" className="button button-primary button-small" disabled={busy || probingDraft}>
               {busy && <LoaderCircle size={13} className="spin" />}保存配置
             </button>
-            <button type="button" className="button button-ghost button-small" disabled={busy} onClick={() => setEditing(null)}>
+            <button type="button" className="button button-ghost button-small" disabled={busy || probingDraft} onClick={() => setEditing(null)}>
               取消
             </button>
           </div>
@@ -418,7 +387,7 @@ export default function CustomApiSettings({ onRefresh, onNotice }: Props) {
       ) : (
         <div className="custom-api-list">
           {providers.map((provider) => {
-            const effectiveCount = provider.models.length || provider.discoveredModels.length;
+            const effectiveModels = provider.models.length > 0 ? provider.models : provider.discoveredModels;
             const probing = probingId === provider.id;
             return (
               <div className="settings-detail-card custom-api-card" key={provider.id}>
@@ -437,7 +406,7 @@ export default function CustomApiSettings({ onRefresh, onNotice }: Props) {
                       className="button button-secondary button-small"
                       disabled={busy || probing || policy?.enabled === false}
                       onClick={() => void probe(provider)}
-                      title="在你的工作区容器内测试连接并拉取 /models 列表"
+                      title="在你的工作区容器内测试连接并拉取 /models 列表（合并新模型并保留已有自定义设置）"
                     >
                       <RefreshCw size={13} className={probing ? "spin" : ""} />
                       {probing ? "探测中…" : "测试并拉取模型"}
@@ -469,9 +438,23 @@ export default function CustomApiSettings({ onRefresh, onNotice }: Props) {
                   </div>
                 </div>
                 <p className="custom-api-meta">
-                  <code>{provider.baseUrl}</code> · 可用模型：{effectiveCount} 个
-                  {provider.models.length > 0 ? "（手动配置优先）" : provider.discoveredModels.length > 0 ? "（自动探测）" : "（请先添加或探测模型）"}
+                  <code>{provider.baseUrl}</code> · 可用模型：{effectiveModels.length} 个
+                  {provider.models.length > 0 ? "（已编辑列表）" : provider.discoveredModels.length > 0 ? "（自动探测，点编辑可修改）" : "（请先添加或探测模型）"}
                 </p>
+                {effectiveModels.length > 0 && (
+                  <div className="custom-api-model-preview">
+                    {effectiveModels.slice(0, 6).map((model) => (
+                      <span key={model.id} className="badge">
+                        {model.name && model.name !== model.id ? model.name : model.id}
+                        {" · "}
+                        {formatContextWindow(resolveModelContextWindow(model))}
+                      </span>
+                    ))}
+                    {effectiveModels.length > 6 && (
+                      <span className="badge">+{effectiveModels.length - 6}</span>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })}
