@@ -9,7 +9,7 @@ Clinavat 由两部分组成：**Hub**（Node.js 后端，默认监听 `127.0.0.1
 | 系统 | Linux；Bash、coreutils、flock（util-linux）、ripgrep、OpenSSH 客户端、Python 3（本机网页终端使用） |
 | 运行时 | Node.js 22.13+（建议 22.23.4） |
 | 同步 | Mutagen 0.18.1 |
-| 官方 CLI | Claude Code（最低 2.1.295，建议 2.1.308）、Codex 0.164.0 |
+| 官方 CLI | Claude Code（最低 2.1.295，建议 2.1.346）、Codex 0.177.3、Antigravity CLI 1.5.30、Pi 1.10.0 |
 | 宿主机部署另需 | Caddy；虚拟机模式还需要 OpenSSH 服务器 |
 
 Docker 镜像已内置以上依赖，版本可以通过 `.env` 中的 `CLAUDE_CODE_VERSION`、`CODEX_VERSION`、`MUTAGEN_VERSION` 调整。
