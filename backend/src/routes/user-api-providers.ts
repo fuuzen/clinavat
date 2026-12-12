@@ -39,6 +39,16 @@ const createSchema = z.object({
 
 const updateSchema = createSchema.partial();
 
+const probeDraftSchema = z.object({
+  id: z.string().trim().min(1).max(64).optional(),
+  apiProtocol: z.enum(userApiProtocols),
+  baseUrl: z.string().trim().min(1).max(500),
+  apiKey: z.string().max(4000).nullable().optional(),
+  clearApiKey: z.boolean().optional(),
+  authHeader: z.boolean().optional(),
+  headers: headersSchema.nullable().optional(),
+});
+
 const idParams = z.object({ id: z.string().trim().min(1).max(64) });
 
 const adminSettingsSchema = z.object({
@@ -87,6 +97,18 @@ export function userApiProviderRoutes(app: FastifyInstance, context: Context): v
     context.userApiProviders.remove(user.id, id);
     context.events.broadcast(user.id, { type: 'slot', payload: { id } });
     return { deleted: true };
+  });
+
+  app.post('/api/custom-api/probe', async (request) => {
+    const user = request.user;
+    const body = probeDraftSchema.parse(request.body);
+    return context.userApiProviders.probeDraft(
+      user.id,
+      body,
+      context.config.execution,
+      context.config.egress?.assertWorkspaceBound,
+      user.role === 'admin',
+    );
   });
 
   app.post('/api/custom-api/providers/:id/probe', async (request) => {

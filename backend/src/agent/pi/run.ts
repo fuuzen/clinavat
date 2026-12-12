@@ -1,3 +1,4 @@
+import { resolveUserApiModelContextWindow } from '../../accounts/user-api.js';
 import { agentEnvironment, agentScope, observeProcessClose, terminateProcess, vmWorkingDirectory } from '../environment.js';
 import { readJsonLines } from '../ndjson.js';
 import type { AgentPrompt, AgentRun, RunServices, TurnOutcome } from '../types.js';
@@ -101,8 +102,7 @@ export async function startPi(services: RunServices, prompt: AgentPrompt, signal
     terminateProcess(child);
   };
 
-  const contextWindow = setup.modelConfig.contextWindow && setup.modelConfig.contextWindow > 0
-    ? setup.modelConfig.contextWindow : 128_000;
+  const contextWindow = resolveUserApiModelContextWindow(setup.modelConfig);
   const stream = new PiStream(services, setup.modelId, contextWindow, () => fail(new Error('CLI 文本输出超过 8 MiB，已停止会话')));
 
   const writeRecord = (record: Record<string, unknown>) => {

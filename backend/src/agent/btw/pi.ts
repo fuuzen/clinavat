@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { userPiHomeDir } from '../../accounts/user-api.js';
+import { resolveUserApiModelContextWindow, userPiHomeDir } from '../../accounts/user-api.js';
 import { agentEnvironment, agentScope, observeProcessClose, terminateProcess, vmWorkingDirectory } from '../environment.js';
 import { readJsonLines } from '../ndjson.js';
 import type { BtwEngineInput } from './types.js';
@@ -45,7 +45,7 @@ export async function runPiBtw(input: BtwEngineInput): Promise<string> {
           api: provider.api_protocol,
           reasoning: Boolean(modelEntry.reasoning),
           input: ['text'],
-          contextWindow: modelEntry.contextWindow || 128_000,
+          contextWindow: resolveUserApiModelContextWindow(modelEntry),
           maxTokens: modelEntry.maxTokens || 8_192,
           cost: modelEntry.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         }],

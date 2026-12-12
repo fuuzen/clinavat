@@ -4,6 +4,8 @@ import type { ExecutionHost } from '../execution/types.js';
 import { HttpError, type Slot } from '../models.js';
 import {
   USER_API_PREFIX,
+  enrichProbedModels,
+  mergeUserApiModels,
   normalizeBaseUrl,
   parseUserApiModels,
   presetBaseUrls,
@@ -12,6 +14,7 @@ import {
   type CustomApiSettings,
   type PublicUserApiProvider,
   type UserApiModelConfig,
+  type UserApiProtocol,
   type UserApiProviderInput,
   type UserApiProviderRow,
 } from './user-api-presets.js';
@@ -102,15 +105,61 @@ process.stdin.on('end', async () => {
             : id;
       const lower = id.toLowerCase();
       const reasoning = Boolean(item?.reasoning) || /(^|[\\/:-])(r1|qwq|o[134]|thinking|reasoner|deepseek-r|glm-4\\.5|glm-5|kimi-k2-thinking|minimax-m)/i.test(lower);
-      const ctx = Number(item?.context_length ?? item?.context_window ?? item?.inputTokenLimit ?? item?.max_context_tokens);
-      const maxTok = Number(item?.max_output_tokens ?? item?.outputTokenLimit ?? item?.top_provider?.max_completion_tokens);
+      const collectNumbers = (...values) => {
+        const out = [];
+        for (const value of values) {
+          if (Array.isArray(value)) {
+            for (const entry of value) {
+              const rawNum = typeof entry === 'object' && entry
+                ? (entry.context_length ?? entry.context_window ?? entry.max_tokens ?? entry.tokens ?? entry.size)
+                : entry;
+              const n = Number(rawNum);
+              if (Number.isFinite(n) && n > 0) out.push(Math.round(n));
+            }
+          } else {
+            const n = Number(value);
+            if (Number.isFinite(n) && n > 0) out.push(Math.round(n));
+          }
+        }
+        return out;
+      };
+      const ctxCandidates = collectNumbers(
+        item?.context_length,
+        item?.context_window,
+        item?.contextWindow,
+        item?.contextLength,
+        item?.inputTokenLimit,
+        item?.input_token_limit,
+        item?.max_context_tokens,
+        item?.max_context_length,
+        item?.max_model_len,
+        item?.max_input_tokens,
+        item?.top_provider?.context_length,
+        item?.limit?.context,
+        item?.limits?.context,
+        item?.limits?.max_context_window_tokens,
+        item?.capabilities?.limits?.max_context_window_tokens,
+        item?.supported_context_windows,
+        item?.context_windows,
+      );
+      const ctx = ctxCandidates.length ? Math.max(...ctxCandidates) : 0;
+      const maxTokCandidates = collectNumbers(
+        item?.max_output_tokens,
+        item?.outputTokenLimit,
+        item?.output_token_limit,
+        item?.max_completion_tokens,
+        item?.top_provider?.max_completion_tokens,
+        item?.limit?.output,
+        item?.limits?.output,
+      );
+      const maxTok = maxTokCandidates.length ? Math.max(...maxTokCandidates) : 0;
       models.push({
         id,
         name,
         reasoning,
         input: ['text'],
-        ...(Number.isFinite(ctx) && ctx > 0 ? { contextWindow: Math.round(ctx) } : {}),
-        ...(Number.isFinite(maxTok) && maxTok > 0 ? { maxTokens: Math.round(maxTok) } : {}),
+        ...(ctx > 0 ? { contextWindow: ctx } : {}),
+        ...(maxTok > 0 ? { maxTokens: maxTok } : {}),
       });
       if (models.length >= 250) break;
     }
@@ -264,26 +313,23 @@ export class UserApiProviderStore {
     this.store.run('DELETE FROM user_api_providers WHERE id=? AND user_id=?', id, userId);
   }
 
-  /** Probes `/models` from inside the user's workspace container so Hub never fetches user-supplied URLs directly. */
-  async probeModels(
+  private async runProbeInWorkspace(
     userId: string,
-    id: string,
+    payload: {
+      protocol: UserApiProtocol;
+      baseUrl: string;
+      apiKey: string | null;
+      authHeader: boolean;
+      headers: Record<string, string>;
+    },
     execution: ExecutionHost,
     assertWorkspaceBound?: (userId: string) => Promise<void>,
-  ): Promise<{ provider: PublicUserApiProvider; models: UserApiModelConfig[] }> {
-    const { provider, apiKey, headers } = this.readSecrets(userId, id);
+  ): Promise<UserApiModelConfig[]> {
     await assertWorkspaceBound?.(userId);
     const scope = { userId, paths: [] };
     const nodeBin = await execution.binary(scope, 'node');
-    const payload = JSON.stringify({
-      protocol: provider.api_protocol,
-      baseUrl: provider.base_url,
-      apiKey,
-      authHeader: provider.auth_header === 1,
-      headers,
-    });
     const result = await execution.run(nodeBin, ['-e', probeModelsScript], {
-      scope, timeout: 25_000, maxBytes: 1024 * 1024, input: payload,
+      scope, timeout: 25_000, maxBytes: 1024 * 1024, input: JSON.stringify(payload),
     });
     if (result.code !== 0) {
       throw new HttpError(502, `工作区容器探测模型失败：${(result.stderr || result.stdout).trim().slice(0, 300) || `退出码 ${result.code}`}`);
@@ -294,13 +340,77 @@ export class UserApiProviderStore {
     if (!parsed.ok || !Array.isArray(parsed.models)) {
       throw new HttpError(502, `拉取模型列表失败：${parsed.error || '未知错误'}`);
     }
-    const discovered = sanitizeUserApiModels(parsed.models);
+    return enrichProbedModels(parsed.models);
+  }
+
+  /** Probes `/models` from inside the user's workspace container so Hub never fetches user-supplied URLs directly. */
+  async probeModels(
+    userId: string,
+    id: string,
+    execution: ExecutionHost,
+    assertWorkspaceBound?: (userId: string) => Promise<void>,
+  ): Promise<{ provider: PublicUserApiProvider; models: UserApiModelConfig[] }> {
+    const { provider, apiKey, headers } = this.readSecrets(userId, id);
+    const discovered = await this.runProbeInWorkspace(
+      userId,
+      {
+        protocol: provider.api_protocol,
+        baseUrl: provider.base_url,
+        apiKey,
+        authHeader: provider.auth_header === 1,
+        headers,
+      },
+      execution,
+      assertWorkspaceBound,
+    );
     const now = new Date().toISOString();
+    const configured = parseUserApiModels(provider.models_json);
+    const nextModelsJson = configured.length
+      ? JSON.stringify(mergeUserApiModels(configured, discovered))
+      : provider.models_json;
     this.store.run(
-      "UPDATE user_api_providers SET discovered_models_json=?, discovered_at=?, updated_at=datetime('now') WHERE id=? AND user_id=?",
-      JSON.stringify(discovered), now, id, userId,
+      "UPDATE user_api_providers SET models_json=?, discovered_models_json=?, discovered_at=?, updated_at=datetime('now') WHERE id=? AND user_id=?",
+      nextModelsJson, JSON.stringify(discovered), now, id, userId,
     );
     return { provider: this.get(userId, id), models: discovered };
+  }
+
+  /** Probes `/models` for an unsaved or edited draft so users can inspect and customize the list before saving. */
+  async probeDraft(
+    userId: string,
+    draft: {
+      id?: string;
+      apiProtocol: UserApiProtocol;
+      baseUrl: string;
+      apiKey?: string | null;
+      clearApiKey?: boolean;
+      authHeader?: boolean;
+      headers?: Record<string, string> | null;
+    },
+    execution: ExecutionHost,
+    assertWorkspaceBound?: (userId: string) => Promise<void>,
+    isAdmin = false,
+  ): Promise<{ models: UserApiModelConfig[] }> {
+    this.assertEnabled();
+    const baseUrl = normalizeBaseUrl(draft.baseUrl);
+    this.assertBaseUrlAllowed(baseUrl, isAdmin);
+    let apiKey: string | null = draft.apiKey?.trim() || null;
+    let headers: Record<string, string> = draft.headers ? { ...draft.headers } : {};
+    if (draft.id) {
+      const existing = this.readSecrets(userId, draft.id);
+      if (!apiKey && !draft.clearApiKey) apiKey = existing.apiKey;
+      if (!draft.headers) headers = existing.headers;
+    }
+    const authHeader = draft.authHeader === undefined
+      ? (draft.apiProtocol !== 'anthropic-messages' && draft.apiProtocol !== 'google-generative-ai')
+      : draft.authHeader;
+    const models = await this.runProbeInWorkspace(
+      userId,
+      { protocol: draft.apiProtocol, baseUrl, apiKey, authHeader, headers },
+      execution,
+      assertWorkspaceBound,
+    );
+    return { models };
   }
 
   virtualSlotsFor(userId: string): Slot[] {
