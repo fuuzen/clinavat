@@ -394,8 +394,9 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
     const planning = context.session.agent_mode === 'plan';
     const instructions = await conversationInstructions(context, 'antigravity', services.config.orchestration?.briefing?.(context), services.config.workspaces) + (planning
       ? '\nThe user selected Plan mode in the web UI. When the plan is complete, present the whole plan in your final response: the user cannot open files outside the project.' : '');
+    // agy >= 1.5.26 loads client MCP servers lazily by default; keep the Hub's orchestration/client tools eager.
     const opening = { cwd: vmCwd, mcpServers: tools ? [tools.server] : [],
-      _meta: { antigravity: { systemPrompt: { append: instructions } } } };
+      _meta: { antigravity: { systemPrompt: { append: instructions }, ...(tools ? { eagerMcpServers: [tools.server.name] } : {}) } } };
     const nativeId = context.session.native_session_id;
     const session = nativeId ? await rpc.request('session/resume', { ...opening, sessionId: nativeId }, 120_000)
       : await rpc.request('session/new', opening, 120_000);

@@ -124,8 +124,16 @@ export async function startToolBridge(services: RunServices, shim: string, signa
 }
 
 /** A permission request for one of the Hub's tools; the Hub approves those itself when they run. */
-export function isHubToolCall(call: { name?: unknown; title?: unknown; kind?: unknown }, services: RunServices): boolean {
+export function isHubToolCall(call: { name?: unknown; title?: unknown; kind?: unknown; rawInput?: unknown }, services: RunServices): boolean {
   const tools = hubToolsFor(services.config, services.context);
+  if (call.name === 'call_mcp_tool' && call.rawInput && typeof call.rawInput === 'object') {
+    const raw = call.rawInput as Record<string, unknown>;
+    const serverName = typeof raw.ServerName === 'string' ? raw.ServerName.trim()
+      : typeof raw.serverName === 'string' ? raw.serverName.trim() : '';
+    const toolName = typeof raw.ToolName === 'string' ? raw.ToolName.trim()
+      : typeof raw.toolName === 'string' ? raw.toolName.trim() : '';
+    if (serverName === hubToolNamespace && tools.some(tool => tool.name === toolName)) return true;
+  }
   const names = [call.name, call.title].filter((value): value is string => typeof value === 'string');
   return names.some(name => {
     const match = new RegExp(`^(?:mcp[_:./]+)?${hubToolNamespace}[_:./]+([a-z_]+)$`).exec(name.trim());
