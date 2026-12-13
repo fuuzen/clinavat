@@ -20,7 +20,7 @@ import { renderClientRemoteShell, renderRemoteShell } from './remote-shell.js';
 import { SshManager } from './ssh.js';
 import { loadSyncPolicy } from './sync-policy.js';
 import { pruneChangedPaths } from './sync-rules.js';
-import { parseSyncProgress, parseSyncStatus, summarizeSyncFailure, syncBlockers, type SkippedLinks, type SyncProgress } from './sync-status.js';
+import { parseSyncProgress, parseSyncStatus, runWatchedSyncFlush, syncBlockers, type SkippedLinks, type SyncProgress } from './sync-status.js';
 import { assertHostOwner, assertIdentifier, assertRemotePath, assertSshHost, type DevHost, type RuntimeConfig, type WorkspaceProject } from './types.js';
 
 interface SessionSummary {
@@ -110,7 +110,7 @@ export class WorkspaceManager {
     if (!child || child.startsWith(`..${sep}`) || child === '..' || isAbsolute(child)) throw new Error('工作区路径不在受管理的目录内');
   }
 
-  private async mutagen(project: WorkspaceProject, args: string[], timeout = 60_000) {
+  private async mutagen(project: WorkspaceProject, args: string[], timeout = 60_000, signal?: AbortSignal) {
     this.validate(project);
     if (project.execution_mode === 'local' || this.isClientHost(project.dev_host_id)) {
       throw new Error('该项目不使用 Mutagen 文件同步');
@@ -118,7 +118,7 @@ export class WorkspaceManager {
     const scope = this.scope(project);
     const binary = await this.execution.binary(scope, 'mutagen');
     const result = await this.execution.run(binary, args, {
-      scope, env: await this.ssh.mutagenEnvironment(project.user_id), timeout,
+      scope, env: await this.ssh.mutagenEnvironment(project.user_id), timeout, signal,
     });
     if (result.code !== 0) throw new Error((result.stderr || result.stdout || `${binary} 退出码 ${result.code}`).trim().slice(0, 4000));
     return result;
@@ -235,12 +235,11 @@ export class WorkspaceManager {
   }
 
   private async flushBarrier(project: WorkspaceProject, timeout = 120_000): Promise<void> {
-    try { await this.mutagen(project, ['sync', 'flush', project.sync_name], timeout); }
-    catch (error) {
-      const diagnosis = await this.mutagen(project, ['sync', 'list', project.sync_name, '--template', '{{json .}}'], 10_000)
-        .then(result => summarizeSyncFailure(result.stdout)).catch(() => '');
-      throw new Error(`${error instanceof Error ? error.message : String(error)}${diagnosis ? `\n${diagnosis}` : ''}`);
-    }
+    await runWatchedSyncFlush(
+      timeout,
+      async signal => { await this.mutagen(project, ['sync', 'flush', project.sync_name], timeout, signal); },
+      signal => this.mutagen(project, ['sync', 'list', project.sync_name, '--template', '{{json .}}'], 10_000, signal).then(result => result.stdout),
+    );
   }
 
   /** Waits for a full sync cycle, then requires that the mirror holds nothing the remote lacks. */

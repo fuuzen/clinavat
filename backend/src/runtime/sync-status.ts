@@ -1,3 +1,5 @@
+import { setTimeout as delay } from 'node:timers/promises';
+
 interface SyncProblem { path?: string; error?: string }
 
 interface StagingProgress {
@@ -186,6 +188,66 @@ export function summarizeSyncFailure(stdout: string): string {
   return parseSyncStatus(stdout).detail;
 }
 
+const activeSyncStatuses = new Set(['staging-alpha', 'staging-beta', 'transitioning', 'saving', 'watching']);
+
+/**
+ * Inspects a running sync session during `mutagen sync flush`. Halted/paused sessions cannot self-recover (`fatal`),
+ * while a persistent `lastError` outside active transfer phases indicates a stuck retry loop such as permission denied.
+ */
+export function inspectSyncFlush(stdout: string): { fatal: boolean; detail: string } | undefined {
+  let session: SyncSession;
+  try { session = readSession(stdout); }
+  catch { return undefined; }
+  if (session.paused || session.status.startsWith('halted-')) {
+    return { fatal: true, detail: parseSyncStatus(stdout).detail };
+  }
+  if (session.lastError && !activeSyncStatuses.has(session.status)) {
+    return { fatal: false, detail: parseSyncStatus(stdout).detail };
+  }
+  return undefined;
+}
+
+/**
+ * Runs a `mutagen sync flush` operation while polling session status so persistent failures (such as permission
+ * denied or halted roots) fail fast instead of stalling for the full flush timeout.
+ */
+export async function runWatchedSyncFlush(
+  timeout: number,
+  flush: (signal: AbortSignal) => Promise<void>,
+  readStatus: (signal?: AbortSignal) => Promise<string | undefined>,
+): Promise<void> {
+  const flushController = new AbortController();
+  const pollController = new AbortController();
+  const pollIntervalMs = 5_000;
+  const maxConsecutiveErrors = 3;
+  let watchdogError: Error | undefined;
+  const watchdog = timeout > pollIntervalMs * maxConsecutiveErrors ? (async () => {
+    let consecutiveErrors = 0;
+    while (!pollController.signal.aborted) {
+      try { await delay(pollIntervalMs, undefined, { signal: pollController.signal }); }
+      catch { return; }
+      const stdout = await readStatus(pollController.signal).catch(() => undefined);
+      if (pollController.signal.aborted || !stdout) continue;
+      const check = inspectSyncFlush(stdout);
+      if (!check) { consecutiveErrors = 0; continue; }
+      if (check.fatal || (consecutiveErrors += 1) >= maxConsecutiveErrors) {
+        watchdogError = new Error(`${check.fatal ? '同步已停止' : '同步持续失败'}\n${check.detail}`);
+        flushController.abort(watchdogError);
+        return;
+      }
+    }
+  })() : Promise.resolve();
+  try { await flush(flushController.signal); }
+  catch (error) {
+    if (watchdogError) throw watchdogError;
+    const diagnosis = await readStatus().then(stdout => (stdout ? summarizeSyncFailure(stdout) : '')).catch(() => '');
+    throw new Error(`${error instanceof Error ? error.message : String(error)}${diagnosis ? `\n${diagnosis}` : ''}`);
+  } finally {
+    pollController.abort();
+    await watchdog.catch(() => undefined);
+  }
+}
+
 export interface SyncProgress {
   description: string;
   /** Completed share between 0 and 1, or null while the amount of work is still unknown. */
@@ -194,6 +256,7 @@ export interface SyncProgress {
   expectedFiles?: number;
   receivedBytes?: number;
   totalBytes?: number;
+  error?: string;
 }
 
 // The mirror starts empty, so the first sync stages every remote file into it.
@@ -201,6 +264,7 @@ export function parseSyncProgress(stdout: string): SyncProgress {
   const session = readSession(stdout);
   const description = statusDescriptions[session.status] ?? compact(session.status);
   const totalBytes = session.alpha.scanned ? session.alpha.totalFileSize ?? 0 : undefined;
+  const error = session.lastError ? compact(session.lastError) : undefined;
   if (session.status === 'staging-beta') {
     const staging = session.beta.stagingProgress ?? {};
     const receivedBytes = staging.totalReceivedSize ?? 0;
@@ -209,8 +273,9 @@ export function parseSyncProgress(stdout: string): SyncProgress {
     return {
       description, ratio: ratio === null ? null : Math.min(1, ratio),
       receivedFiles: staging.receivedFiles ?? 0, expectedFiles: staging.expectedFiles, receivedBytes, totalBytes,
+      ...(error ? { error } : {}),
     };
   }
   const applied = ['transitioning', 'saving', 'watching'].includes(session.status);
-  return { description, ratio: applied ? 1 : null, totalBytes };
+  return { description, ratio: applied ? 1 : null, totalBytes, ...(error ? { error } : {}) };
 }

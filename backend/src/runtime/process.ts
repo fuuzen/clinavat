@@ -9,6 +9,7 @@ interface CommandOptions {
   timeout?: number;
   maxBytes?: number;
   input?: string;
+  signal?: AbortSignal;
 }
 
 // An allowlist, so secrets loaded into the Hub's environment never reach child processes.
@@ -31,6 +32,10 @@ export async function atomicWrite(path: string, content: string, mode = 0o600): 
 
 export function runCommand(binary: string, args: string[], options: CommandOptions = {}): Promise<CommandResult> {
   return new Promise((resolve, reject) => {
+    const abortError = () => (options.signal?.reason instanceof Error
+      ? options.signal.reason
+      : new Error(typeof options.signal?.reason === 'string' ? options.signal.reason : `${binary} 已中止`));
+    if (options.signal?.aborted) return reject(abortError());
     const child = spawn(binary, args, {
       cwd: options.cwd, env: options.env ?? childEnvironment(),
       stdio: [options.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], detached: true,
@@ -43,11 +48,24 @@ export function runCommand(binary: string, args: string[], options: CommandOptio
     const errors: Buffer[] = [];
     let bytes = 0;
     let failure: Error | undefined;
-    const terminate = () => {
+    let killTimer: NodeJS.Timeout | undefined;
+    const terminate = (signal: NodeJS.Signals = 'SIGKILL') => {
       if (child.pid) {
-        try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
+        try { process.kill(-child.pid, signal); } catch { child.kill(signal); }
       }
     };
+    const cleanup = () => {
+      clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
+      options.signal?.removeEventListener('abort', onAbort);
+    };
+    const onAbort = () => {
+      failure ??= abortError();
+      terminate('SIGTERM');
+      killTimer = setTimeout(() => terminate('SIGKILL'), 1000);
+      killTimer.unref();
+    };
+    options.signal?.addEventListener('abort', onAbort, { once: true });
     const timer = setTimeout(() => {
       failure = new Error(`${binary} 执行超时`);
       terminate();
@@ -61,9 +79,9 @@ export function runCommand(binary: string, args: string[], options: CommandOptio
     };
     child.stdout!.on('data', collect(output));
     child.stderr!.on('data', collect(errors));
-    child.on('error', error => { clearTimeout(timer); reject(error); });
+    child.on('error', error => { cleanup(); reject(error); });
     child.on('close', code => {
-      clearTimeout(timer);
+      cleanup();
       if (failure) return reject(failure);
       resolve({stdout: Buffer.concat(output).toString(), stderr: Buffer.concat(errors).toString(), code: code ?? 1});
     });

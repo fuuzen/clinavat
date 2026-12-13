@@ -44,11 +44,17 @@ export class ProcessExecutionHost implements ExecutionHost {
 
   run(binary: string, args: string[], options: ExecutionRunOptions) {
     return runCommand(binary, args, {
-      cwd: options.cwd, env: childEnvironment(options.env), timeout: options.timeout, maxBytes: options.maxBytes, input: options.input,
+      cwd: options.cwd, env: childEnvironment(options.env), timeout: options.timeout, maxBytes: options.maxBytes, input: options.input, signal: options.signal,
     });
   }
 
   async ensureWorkspace(): Promise<void> { /* Host processes run directly on the Hub machine. */ }
+
+  async disconnectSsh(_userId: string, configPath: string, aliases: string[]): Promise<void> {
+    for (const alias of aliases) {
+      await runCommand(this.binaries.ssh, ['-F', configPath, '-O', 'exit', alias], { timeout: 5000 }).catch(() => undefined);
+    }
+  }
 
   assertReleased(home: string, sessionId?: string, workspaceCgroups?: ReadonlySet<string>): Promise<void> {
     return assertSlotProcessesStopped(home, sessionId, workspaceCgroups);

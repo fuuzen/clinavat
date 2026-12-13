@@ -47,6 +47,7 @@ export interface ExecutionRunOptions {
   timeout?: number;
   maxBytes?: number;
   input?: string;
+  signal?: AbortSignal;
 }
 
 export interface ExecutionHealth {
@@ -70,6 +71,8 @@ export interface ExecutionHost {
   run(binary: string, args: string[], options: ExecutionRunOptions): Promise<CommandResult>;
   /** Ensures the user's workspace machine is booted and ready to run commands (no-op in process mode). */
   ensureWorkspace(userId: string): Promise<void>;
+  /** Closes active SSH ControlMaster sockets for the user's aliases inside whichever environment hosts them. */
+  disconnectSsh(userId: string, configPath: string, aliases: string[]): Promise<void>;
   /** Fails while any process still uses the slot home; with a session, only that session's processes count. */
   assertReleased(home: string, sessionId?: string): Promise<void>;
   /**

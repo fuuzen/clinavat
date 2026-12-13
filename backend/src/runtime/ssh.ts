@@ -214,20 +214,26 @@ export class SshManager {
       const blocks: string[] = [];
       const allEndpoints = [host, ...jumps];
       for (const endpoint of allEndpoints) {
-        const controlPath = join(controlDirectory, createHash('sha256').update(`${userId}:${endpoint.id}`).digest('hex').slice(0, 24));
-        if (Buffer.byteLength(controlPath) > 95) throw new Error('DATA_DIR 路径过长，无法创建 SSH 连接复用套接字');
         const jumpIndex = jumps.findIndex(item => item.id === endpoint.id);
         const proxyJump = endpoint.id === host.id && jumps.length
           ? this.alias(jumps[jumps.length - 1]!)
           : jumpIndex > 0
             ? this.alias(jumps[jumpIndex - 1]!)
             : undefined;
+        const endpointProxyCommand = endpoint.id === first.endpoint.id ? proxyCommand : undefined;
+        const identity = await this.keys.identityPath(userId, endpoint.id);
+        // Include connection parameters and upstream hops so editing a host cannot reuse a stale ControlMaster.
+        const upstreamHops = (endpoint.id === host.id ? jumps : jumps.slice(0, Math.max(0, jumpIndex)))
+          .map(item => `${item.username}@${item.host}:${item.port}`);
+        const controlKey = JSON.stringify([userId, endpoint.id, endpoint.username, endpoint.host, endpoint.port, identity, endpointProxyCommand ?? '', proxyJump ?? '', upstreamHops]);
+        const controlPath = join(controlDirectory, createHash('sha256').update(controlKey).digest('hex').slice(0, 24));
+        if (Buffer.byteLength(controlPath) > 95) throw new Error('DATA_DIR 路径过长，无法创建 SSH 连接复用套接字');
         blocks.push(endpointConfig(this.alias(endpoint), endpoint, {
-          identity: await this.keys.identityPath(userId, endpoint.id),
+          identity,
           knownHosts: this.knownHostsPath(userId),
           hostKeyChecking: 'yes',
           controlPath,
-          proxyCommand: endpoint.id === first.endpoint.id ? proxyCommand : undefined,
+          proxyCommand: endpointProxyCommand,
           proxyJump,
         }));
       }
@@ -474,8 +480,13 @@ export class SshManager {
 
   async disconnectHost(userId: string, host: DevHost): Promise<void> {
     assertHostOwner(userId, host);
-    for (const endpoint of [host, ...this.jumpHosts(host)]) {
-      await runCommand(this.config.sshBinary ?? 'ssh', ['-F', this.configPath(userId), '-O', 'exit', this.alias(endpoint)], { timeout: 5000 }).catch(() => undefined);
+    const aliases = [host, ...this.jumpHosts(host)].map(endpoint => this.alias(endpoint));
+    if (this.execution) {
+      await this.execution.disconnectSsh(userId, this.configPath(userId), aliases).catch(() => undefined);
+    } else {
+      for (const alias of aliases) {
+        await runCommand(this.config.sshBinary ?? 'ssh', ['-F', this.configPath(userId), '-O', 'exit', alias], { timeout: 5000 }).catch(() => undefined);
+      }
     }
     this.masters.delete(`${userId}:${host.id}`);
   }

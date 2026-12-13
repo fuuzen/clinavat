@@ -127,6 +127,7 @@ export interface SyncProgress {
   expectedFiles?: number;
   receivedBytes?: number;
   totalBytes?: number;
+  error?: string;
 }
 
 export interface ProjectUsage {

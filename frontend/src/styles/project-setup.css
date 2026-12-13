@@ -155,6 +155,12 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.sync-progress-error {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--danger);
+  word-break: break-word;
+}
 @keyframes sync-progress-slide {
   from { transform: translateX(-100%); }
   to { transform: translateX(290%); }

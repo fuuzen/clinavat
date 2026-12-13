@@ -15,6 +15,7 @@ export default function SyncProgressBar({ progress, compact = false }: { progres
   const ratio = progress?.ratio ?? null;
   const description = progress?.description || "正在准备同步";
   const detail = progress ? progressDetail(progress) : "";
+  const error = progress?.error;
   return (
     <div
       className={`sync-progress${compact ? " sync-progress-compact" : ""}`}
@@ -23,16 +24,19 @@ export default function SyncProgressBar({ progress, compact = false }: { progres
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={ratio === null ? undefined : Math.floor(ratio * 100)}
-      title={compact ? [description, detail].filter(Boolean).join(" · ") : undefined}
+      title={compact ? [description, detail, error].filter(Boolean).join(" · ") : undefined}
     >
       <div className="sync-progress-track">
         <span className={ratio === null ? "sync-progress-indeterminate" : undefined} style={ratio === null ? undefined : { width: `${ratio * 100}%` }} />
       </div>
       {!compact && (
-        <div className="sync-progress-text">
-          <span>{description}</span>
-          {detail && <span>{detail}</span>}
-        </div>
+        <>
+          <div className="sync-progress-text">
+            <span>{description}</span>
+            {detail && <span>{detail}</span>}
+          </div>
+          {error && <div className="sync-progress-error">{error}</div>}
+        </>
       )}
     </div>
   );

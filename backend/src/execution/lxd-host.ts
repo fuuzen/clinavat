@@ -171,9 +171,9 @@ export class LxdExecutionHost implements ExecutionHost, MachineResourceHost {
     machine.prepared = true;
   }
 
-  private exec(machine: Machine, command: string[], options: { env?: NodeJS.ProcessEnv; timeout?: number; maxBytes?: number; input?: string } = {}) {
+  private exec(machine: Machine, command: string[], options: { env?: NodeJS.ProcessEnv; timeout?: number; maxBytes?: number; input?: string; signal?: AbortSignal } = {}) {
     return runCommand(this.config.lxcBinary, this.execArguments(machine, command, options.env),
-      { env: childEnvironment(), timeout: options.timeout ?? 60_000, maxBytes: options.maxBytes, input: options.input });
+      { env: childEnvironment(), timeout: options.timeout ?? 60_000, maxBytes: options.maxBytes, input: options.input, signal: options.signal });
   }
   private execArguments(machine: Machine, command: string[], env: NodeJS.ProcessEnv = {}): string[] {
     const environment = machine.kind === 'slot' ? { ...env, TZ: this.services.plan.get('slot', machine.owner)?.timezone ?? defaultTimezone() } : env;
@@ -240,6 +240,24 @@ export class LxdExecutionHost implements ExecutionHost, MachineResourceHost {
   }
 
   async ensureWorkspace(userId: string): Promise<void> { await this.attach({ userId, paths: [] }); }
+
+  async disconnectSsh(userId: string, configPath: string, aliases: string[]): Promise<void> {
+    if (!aliases.length) return;
+    await this.load();
+    const targets = [...this.machines.values()].filter(machine =>
+      machine.kind === 'workspace' ? machine.owner === userId : machine.occupant === userId,
+    );
+    await Promise.allSettled(targets.map(machine => this.serialized(machine, async () => {
+      const row = await this.instance(machine.name);
+      if (row?.status !== 'Running') return;
+      const env = guestEnvironment(this.services.plan);
+      for (const alias of aliases) {
+        await this.exec(machine, this.command(this.runId({ userId, paths: [] }), '/', 'ssh', ['-F', configPath, '-O', 'exit', alias]), {
+          env, timeout: 5000,
+        }).catch(() => undefined);
+      }
+    })));
+  }
   async binary(_scope: ExecutionScope, name: ExecutionBinary): Promise<string> { return name; }
   private command(id: string, cwd: string, binary: string, args: string[]): string[] {
     return ['bash', '-c', runScript, 'clinavat-run', id, String(this.uid), String(this.gid), cwd, binary, ...args];
@@ -281,7 +299,7 @@ export class LxdExecutionHost implements ExecutionHost, MachineResourceHost {
       if (started.code !== 0) throw new Error(`无法启动虚拟机内的同步服务：${started.stderr.trim().slice(0, 300)}`);
     }
     return this.exec(machine, this.command(this.runId(options.scope), options.cwd ?? '/', binary, args),
-      { env, timeout: options.timeout ?? 30_000, maxBytes: options.maxBytes, input: options.input });
+      { env, timeout: options.timeout ?? 30_000, maxBytes: options.maxBytes, input: options.input, signal: options.signal });
   }
 
   async loginCommand(slotId: string, home: string, argv: string[], env: Record<string, string>): Promise<string> {
