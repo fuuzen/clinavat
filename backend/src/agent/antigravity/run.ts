@@ -1,5 +1,3 @@
-import { lstat, realpath } from 'node:fs/promises';
-import path from 'node:path';
 import { openContained } from '../../runtime/contained-files.js';
 import { antigravityProbe } from '../../accounts/usage-probes.js';
 import { AntigravityPromptRounds, antigravityUsage } from '../../token-usage/meters.js';
@@ -8,7 +6,8 @@ import { getPermissionMode } from '../permissions.js';
 import { conversationInstructions } from '../project-instructions.js';
 import { superAntigravityModel } from '../model-catalog.js';
 import { assertWritable, hasHubMcp, isClientDirect, isSuperAgent } from '../orchestration-tools.js';
-import { isHubToolCall, startToolBridge } from './tool-bridge.js';
+import { isHookRoutedCommand, isStrictlyInBrain } from './guards.js';
+import { isHubToolCall, isUnknownHubToolError, startToolBridge } from './tool-bridge.js';
 import { RpcClient, type RpcMessage } from '../rpc.js';
 import type { AgentPrompt, AgentRun, RunServices, TurnOutcome } from '../types.js';
 import { prepareAntigravityHome, rewrittenCommandNotice } from './setup.js';
@@ -22,46 +21,11 @@ const PROMPT_TIMEOUT_MS = 7 * 24 * 3_600_000;
 // How long a finished prompt waits for the Stop hook to record whether agy still runs commands in the background.
 const STOP_RECORD_WAIT_MS = 3_000;
 const STOP_READ_LIMIT = 1024 * 1024;
+// How long startup waits for agy's eager MCP preload to connect to the Hub bridge.
+const MCP_HANDSHAKE_TIMEOUT_MS = 8_000;
 
 interface ConfigOption { id: string; category?: string; currentValue?: unknown; options?: { value?: unknown }[] }
 interface ActiveAcpPrompt { rounds: AntigravityPromptRounds; steerMessageId?: string; consumed: boolean; reportedLiveContext?: boolean }
-
-/** Resolves symlinks along existing ancestors while rejecting dangling symlinks. */
-async function resolveExistingRealpath(candidate: string): Promise<string | null> {
-  const missing: string[] = [];
-  let cursor = path.resolve(candidate);
-  while (true) {
-    try {
-      const actual = await realpath(cursor);
-      return missing.length ? path.join(actual, ...missing.reverse()) : actual;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return null;
-      if ((await lstat(cursor).catch(() => undefined))?.isSymbolicLink()) return null;
-      const parent = path.dirname(cursor);
-      if (parent === cursor) return null;
-      missing.push(path.basename(cursor));
-      cursor = parent;
-    }
-  }
-}
-
-function isWithinRoot(root: string, target: string): boolean {
-  const rel = path.relative(root, target);
-  return rel === '' || (!rel.startsWith(`..${path.sep}`) && rel !== '..' && !path.isAbsolute(rel));
-}
-
-async function isStrictlyInBrain(brainRoot: string | undefined, cwd: string, target: string): Promise<boolean> {
-  if (!brainRoot || !target || /[\0\r\n]/.test(target)) return false;
-  const lexicalBrain = path.resolve(brainRoot);
-  if ((await lstat(lexicalBrain).catch(() => undefined))?.isSymbolicLink()) return false;
-  const realBrain = await resolveExistingRealpath(lexicalBrain);
-  if (!realBrain) return false;
-  const lexicalTarget = path.resolve(cwd, target);
-  const realTarget = await resolveExistingRealpath(lexicalTarget);
-  if (!realTarget) return false;
-  const inLexical = isWithinRoot(lexicalBrain, lexicalTarget) || isWithinRoot(realBrain, lexicalTarget);
-  return inLexical && isWithinRoot(realBrain, realTarget);
-}
 
 export async function startAntigravity(services: RunServices, prompt: AgentPrompt, signal: AbortSignal): Promise<AgentRun> {
   if (signal.aborted) throw new Error('会话已停止');
@@ -105,6 +69,10 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
   let stopped = false;
   let exitGrace: NodeJS.Timeout | undefined;
   let turnAbort = new AbortController();
+  let turnHadText = false;
+  let turnFailureHint = '';
+  const turnCompletedTools = new Set<string>();
+  const turnFailedTools = new Set<string>();
   const runningCommands = new Set<string>();
   const stream = new AntigravityStream(services);
   const tracker = new AntigravityTaskTracker(home.taskDir);
@@ -138,11 +106,16 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
     tracker.setTurnActive(true);
     turnAbort = new AbortController();
     inUserMessageChunk = false;
+    turnHadText = false;
+    turnFailureHint = '';
+    turnCompletedTools.clear();
+    turnFailedTools.clear();
     stream.reset();
     turnStops = stops;
   };
 
   const append = (kind: 'text' | 'reasoning', text: string) => {
+    if (kind === 'text' && text.trim()) turnHadText = true;
     if (!stream.append(kind, text)) fail(new Error('CLI 文本输出超过 8 MiB，已停止会话'));
   };
 
@@ -150,6 +123,8 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
     if (!call.toolCallId) return;
     stream.breakBlocks();
     const status = toolStatus(call.status);
+    if (status === 'completed') { turnCompletedTools.add(call.toolCallId); turnFailedTools.delete(call.toolCallId); }
+    else if (status === 'failed') { turnFailedTools.add(call.toolCallId); turnCompletedTools.delete(call.toolCallId); }
     if (call.name === 'run_command') {
       if (status === 'running') runningCommands.add(call.toolCallId);
       else if (runningCommands.delete(call.toolCallId)) services.activityChanged();
@@ -165,6 +140,11 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
     if (tracker.observeTool(call, status, output)) services.activityChanged();
     if (call.name === 'run_command') syncTasks();
     services.event('tool', { id: call.toolCallId, tool, input, status, ...(output !== undefined ? { output } : {}) });
+    // If agy fell back to a degraded config that skipped CustomizationDiscovery, recycle the broken process immediately.
+    if (tools && status === 'failed' && isUnknownHubToolError(output)) {
+      turnFailureHint = 'Antigravity 未加载平台工具（MCP），可能是启动时上游配置拉取失败触发了降级，已重启该会话进程，请重试';
+      fail(new Error(turnFailureHint));
+    }
   };
 
   const onUpdate = (update: Record<string, any>) => {
@@ -217,14 +197,24 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
         rpc.send({ id: message.id, result: { outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' } } });
         return;
       }
-      if (tool === 'Bash' && home.shell) await services.verifyShell();
+      const rawInput = params.toolCall?.rawInput && typeof params.toolCall.rawInput === 'object'
+        ? params.toolCall.rawInput as Record<string, unknown> : {};
+      if (tool === 'Bash' && home.shell && !isSuperAgent(context) && !isClientDirect(context)) {
+        const routed = await isHookRoutedCommand(home, rawInput.CommandLine,
+          typeof params.toolCall?.toolCallId === 'string' ? params.toolCall.toolCallId : undefined);
+        if (!routed) {
+          const rejectId = requestSignal.aborted ? undefined : pick('reject_once');
+          rpc.send({ id: message.id, result: { outcome: rejectId ? { outcome: 'selected', optionId: rejectId } : { outcome: 'cancelled' } } });
+          fail(new Error('Antigravity 本次启动未加载钩子（命令未经过开发机路由），已停止会话，请重试'));
+          return;
+        }
+        await services.verifyShell();
+      }
       // Full access lets the CLI's own rules decide; agy has no mode that skips its asks, so the Hub allows them.
       const leavingPlan = params.toolCall?.name === 'exit_plan_mode';
       const writes = !leavingPlan && (['edit', 'delete', 'move'].includes(String(params.toolCall?.kind ?? '')) || ['Write', 'Edit'].includes(tool));
       const executes = !leavingPlan && (params.toolCall?.kind === 'execute' || tool === 'Bash');
       // A child confined to a directory may change only paths agy names inside it; a change naming none is refused.
-      const rawInput = params.toolCall?.rawInput && typeof params.toolCall.rawInput === 'object'
-        ? params.toolCall.rawInput as Record<string, unknown> : {};
       const targets = [
         input.file_path,
         rawInput.Path, rawInput.TargetFile, rawInput.AbsolutePath, rawInput.FilePath, rawInput.DirectoryPath,
@@ -237,6 +227,7 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
         || (await Promise.all(targets.map(target => assertWritable(context, target).then(() => false, () => true)))).some(Boolean));
       const blockedBySuper = isSuperAgent(context) && (writes || executes);
       const blockedByDirect = isClientDirect(context) && (executes || (writes && !allTargetsInBrain));
+      if (blockedBySuper) turnFailureHint ||= 'Super Agent 禁止直接执行本地命令或修改文件，本轮工具被拒绝后提前结束，请重试';
       const decision = blockedBySuper || blockedByDirect || (context.session.agent_access === 'read' && writes) || outside ? { decision: 'deny' as const }
         : getPermissionMode(context.session) === 'full-access' && context.session.agent_mode !== 'plan'
           ? { decision: 'allow' as const } : await services.approve(tool, input, requestSignal);
@@ -284,13 +275,20 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
     }
     if (!turnActive) return;
     const reason = result?.stopReason;
-    if (error) endTurn('error', error.message);
+    if (error) endTurn('error', failure || error.message);
     else if (interruptRequested || reason === 'cancelled') endTurn('interrupted');
     else if (reason === 'end_turn') {
       // agy also ends a turn while a command it moved to the background runs, and resumes when it finishes. Only the Stop
       // hook tells the two apart, so the turn ends once its record is read and the process can say whether it is idle.
       const key = stream.turnKey;
-      void awaitTurnStop().then(() => { if (stream.turnKey === key && prompts === 0) endTurn('completed'); });
+      void awaitTurnStop().then(() => {
+        if (stream.turnKey !== key || prompts !== 0) return;
+        if (!turnHadText && turnCompletedTools.size === 0 && turnFailedTools.size > 0) {
+          endTurn('error', turnFailureHint || 'Antigravity 本轮工具调用全部失败且未返回回复，请重试');
+          return;
+        }
+        endTurn('completed');
+      });
     }
     else endTurn('error', reason === 'refusal' ? '模型拒绝了这次请求' : `Antigravity 本轮提前结束（${String(reason)}）`);
   };
@@ -434,6 +432,9 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
     model = String(options.find(item => item.category === 'model')?.currentValue ?? model);
     const currentThought = options.find(item => item.category === 'thought_level')?.currentValue;
     if (typeof currentThought === 'string' && currentThought) resolvedEffort = currentThought;
+    if (tools && !(await tools.waitForHandshake(MCP_HANDSHAKE_TIMEOUT_MS, signal))) {
+      throw new Error('Antigravity 未加载平台编排工具（MCP），可能是启动时上游配置拉取失败触发了降级，请重试');
+    }
     emitTurnMeta();
     sendPrompt(prompt);
   } catch (error) {

@@ -77,6 +77,10 @@ connection.shutdown(socket.SHUT_WR)
 export interface ToolBridge {
   /** The ACP stdio MCP server entry for session/new and session/resume. */
   server: { name: string; command: string; args: string[]; env: { name: string; value: string }[] };
+  /** True once agy has actually connected to the shim and sent an MCP request. */
+  hasHandshake(): boolean;
+  /** Waits briefly for agy to connect and initialize the Hub MCP server; returns false if agy ignored it. */
+  waitForHandshake(timeoutMs: number, abortSignal?: AbortSignal): Promise<boolean>;
   close(): void;
 }
 
@@ -95,12 +99,19 @@ export async function startToolBridge(services: RunServices, shim: string, signa
   let markReady!: () => void;
   let fail!: (error: Error) => void;
   const ready = new Promise<void>((resolve, reject) => { markReady = resolve; fail = reject; });
+  let handshaked = false;
+  const handshakeWaiters = new Set<(connected: boolean) => void>();
+  const resolveHandshake = (connected: boolean) => {
+    if (connected) handshaked = true;
+    for (const notify of handshakeWaiters) notify(connected);
+    handshakeWaiters.clear();
+  };
   let diagnostics = '';
   child.stderr.setEncoding('utf8');
   child.stderr.on('data', chunk => { diagnostics = (diagnostics + chunk).slice(-4096); });
   child.stdin.on('error', () => undefined);
-  child.once('error', error => fail(error));
-  child.once('close', code => fail(new Error(`编排工具通道已退出（${code}）：${diagnostics.trim()}`)));
+  child.once('error', error => { resolveHandshake(false); fail(error); });
+  child.once('close', code => { resolveHandshake(false); fail(new Error(`编排工具通道已退出（${code}）：${diagnostics.trim()}`)); });
   readJsonLines(child.stdout, (event: { ready?: boolean; conn?: number; line?: string }) => {
     if (event.ready) { markReady(); return; }
     if (typeof event.conn !== 'number' || typeof event.line !== 'string') return;
@@ -108,6 +119,7 @@ export async function startToolBridge(services: RunServices, shim: string, signa
     let message: { id?: unknown; method?: unknown; params?: unknown };
     try { message = JSON.parse(event.line); }
     catch { send(conn, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); return; }
+    if (!handshaked && typeof message.method === 'string') resolveHandshake(true);
     void answerHubMcp(services, message, signal).then(reply => {
       if (reply && message.id !== undefined) send(conn, { jsonrpc: '2.0', id: message.id, ...reply });
     });
@@ -119,8 +131,36 @@ export async function startToolBridge(services: RunServices, shim: string, signa
   finally { clearTimeout(timer); }
   return {
     server: { name: hubToolNamespace, command: 'python3', args: ['-I', shim, socket], env: [{ name: 'CLINAVAT_TOOLS_TOKEN', value: token }] },
-    close: () => { child.stdin.end(); setTimeout(() => terminateProcess(child), 2000).unref(); },
+    hasHandshake: () => handshaked,
+    waitForHandshake: (timeoutMs, abortSignal) => {
+      if (handshaked) return Promise.resolve(true);
+      if (abortSignal?.aborted) return Promise.resolve(false);
+      return new Promise<boolean>(resolve => {
+        let settled = false;
+        const finish = (connected: boolean) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(waitTimer);
+          handshakeWaiters.delete(finish);
+          abortSignal?.removeEventListener('abort', onAbort);
+          resolve(connected);
+        };
+        const onAbort = () => finish(false);
+        const waitTimer = setTimeout(() => finish(handshaked), timeoutMs);
+        waitTimer.unref();
+        handshakeWaiters.add(finish);
+        abortSignal?.addEventListener('abort', onAbort, { once: true });
+      });
+    },
+    close: () => { resolveHandshake(false); child.stdin.end(); setTimeout(() => terminateProcess(child), 2000).unref(); },
   };
+}
+
+const unknownHubToolPattern = new RegExp(`unknown tool:\\s*["']?(?:mcp[_:./]+)?${hubToolNamespace}[_:./]+[a-z_]+`, 'i');
+
+/** Detects when agy rejects a Hub MCP tool name as unknown because its MCP customization loader was skipped. */
+export function isUnknownHubToolError(output: string | undefined): boolean {
+  return typeof output === 'string' && unknownHubToolPattern.test(output);
 }
 
 /** A permission request for one of the Hub's tools; the Hub approves those itself when they run. */
