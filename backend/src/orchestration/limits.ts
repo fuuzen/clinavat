@@ -26,7 +26,10 @@ export const orchestrationDefaults: OrchestrationSettings = {
   discussionParticipants: 5, debateRounds: 4,
 };
 
-const configuredRolloverTokens = Number(process.env.CLINAVAT_SUPER_AUTO_ROLLOVER_TOKENS);
+const rawRolloverTokens = process.env.CLINAVAT_SUPER_AUTO_ROLLOVER_TOKENS?.trim();
+const configuredRolloverTokens = rawRolloverTokens ? Number(rawRolloverTokens) : NaN;
+const rawRolloverRatio = process.env.CLINAVAT_SUPER_AUTO_ROLLOVER_RATIO?.trim();
+const configuredRolloverRatio = rawRolloverRatio ? Number(rawRolloverRatio) : NaN;
 const configuredBoostHardTimeoutMs = Number(process.env.CLINAVAT_BOOST_HARD_TIMEOUT_MS);
 const configuredTeamworkHardTimeoutMs = Number(process.env.CLINAVAT_TEAMWORK_HARD_TIMEOUT_MS);
 
@@ -35,8 +38,14 @@ function boundedDurationMs(value: number, fallbackMs: number, minMs: number, max
 }
 
 export const orchestrationConstants = {
+  /** Optional hard token ceiling for Super Agent auto-rollover (unset by default so native CLI auto-compaction runs first). */
   superAutoRolloverTokens: Number.isSafeInteger(configuredRolloverTokens) && configuredRolloverTokens > 0
-    ? Math.max(32_000, configuredRolloverTokens) : 140_000,
+    ? Math.max(32_000, configuredRolloverTokens) : null,
+  /** Ratio of model context window at which Super Agent falls back to auto-rollover when native compaction did not keep usage below it. */
+  superAutoRolloverRatio: Number.isFinite(configuredRolloverRatio) && configuredRolloverRatio > 0 && configuredRolloverRatio < 1
+    ? Math.min(0.99, Math.max(0.5, configuredRolloverRatio)) : 0.95,
+  /** Fallback Super Agent auto-rollover token threshold when the model's context window is unknown. */
+  superAutoRolloverFallbackTokens: 400_000,
   /** Max silence without observed progress or live background tasks before an orchestrated child is treated as stalled. */
   childInactivityTimeoutMs: 30 * 60_000,
   /** Interval between activity-fingerprint checks while waiting; task completion still wakes immediately. */

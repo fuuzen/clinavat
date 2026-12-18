@@ -27,8 +27,13 @@ interface DeferredReport { turnId?: string; idle: boolean; timer: NodeJS.Timeout
 const messageLimit = 90_000;
 
 function needsRollover(session: Session): boolean {
-  const limit = orchestrationConstants.superAutoRolloverTokens;
-  const threshold = session.last_context_window > 0 ? Math.min(limit, Math.floor(session.last_context_window * 0.7)) : limit;
+  const cap = orchestrationConstants.superAutoRolloverTokens;
+  const byWindow = session.last_context_window > 0
+    ? Math.floor(session.last_context_window * orchestrationConstants.superAutoRolloverRatio)
+    : null;
+  const threshold = byWindow !== null
+    ? (cap !== null ? Math.min(cap, byWindow) : byWindow)
+    : (cap ?? orchestrationConstants.superAutoRolloverFallbackTokens);
   return orchestrationModeOf(session) === 'super' && !!session.native_session_id
     && session.last_context_tokens > 0 && session.last_context_tokens >= threshold;
 }
