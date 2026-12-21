@@ -200,7 +200,13 @@ export default function clinavatPiExtension(pi) {
   const allowedTools = new Set();
 
   pi.on("before_agent_start", async (event) => {
-    const parts = [event.systemPrompt];
+    const parts = [];
+    if (cfg.userSystemPrompt && cfg.userSystemPromptMode === "replace") {
+      parts.push(cfg.userSystemPrompt);
+    } else {
+      if (event.systemPrompt) parts.push(event.systemPrompt);
+      if (cfg.userSystemPrompt) parts.push(cfg.userSystemPrompt);
+    }
     if (cfg.systemAppend) parts.push(cfg.systemAppend);
     if (cfg.planMode) {
       parts.push("## Plan Mode\\nYou are currently in Plan mode. Inspect the codebase and present a clear, actionable plan in your final response without modifying files.");

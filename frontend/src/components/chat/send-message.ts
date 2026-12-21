@@ -24,7 +24,7 @@ interface MessageSenderOptions {
 
 export function createMessageSender(options: MessageSenderOptions) {
   return async function send(content: string, images: ComposerImage[], selection: AgentSelection, permissionMode: PermissionMode,
-    account: AccountSelection, behavior: AgentBehavior, mode?: InputMode): Promise<boolean> {
+    account: AccountSelection, behavior: AgentBehavior, mode?: InputMode, systemPromptId?: string | null): Promise<boolean> {
     const { project, session, userId } = options;
     if (!project || !userId) return false;
     if (/^\s*\/btw(?:\s|$)/i.test(content)) return false;
@@ -45,6 +45,7 @@ export function createMessageSender(options: MessageSenderOptions) {
         target = await post<Session>("/sessions", {
           projectId: project.id, engine: account.engine, slotMode: account.slotMode,
           ...(account.slotMode === "manual" ? { slotId: account.slotId } : {}),
+          ...(systemPromptId !== undefined ? { systemPromptId } : {}),
           ...agentSelection, permissionMode, ...behavior, title: content.trim().slice(0, 40) || "图片",
         });
         moveComposerDraft(originDraftKey, getComposerDraftKey(userId, originProjectId, target.id),
@@ -64,6 +65,7 @@ export function createMessageSender(options: MessageSenderOptions) {
       })).id));
       await post(`/sessions/${target.id}/messages`, {
         content, images: imageIds, ...agentSelection, permissionMode, ...behavior, ...(mode ? { mode } : {}),
+        ...(systemPromptId !== undefined ? { systemPromptId } : {}),
         // The backend owns the actual account in automatic mode; the view may still show the former one.
         ...(target.slot_mode === "manual" ? { slotId: account.slotId ?? target.slot_id } : {}),
       });

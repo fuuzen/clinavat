@@ -94,6 +94,7 @@ export function initializeSchema(db: DatabaseSync): void {
       created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')),
       model TEXT, reasoning_effort TEXT, service_tier TEXT, permission_mode TEXT NOT NULL DEFAULT 'manual', slot_id TEXT,
       agent_mode TEXT NOT NULL DEFAULT 'normal', role_preset TEXT NOT NULL DEFAULT 'default',
+      system_prompt_id TEXT,
       super_read_mode ${superReadModeColumn}
     );
     CREATE TABLE IF NOT EXISTS messages (
@@ -383,6 +384,7 @@ export function initializeSchema(db: DatabaseSync): void {
       supports_websockets INTEGER NOT NULL DEFAULT 0 CHECK(supports_websockets IN (0,1)),
       headers_encrypted TEXT,
       codex_features_json TEXT,
+      system_prompt_id TEXT,
       models_json TEXT NOT NULL DEFAULT '[]',
       discovered_models_json TEXT,
       discovered_at TEXT,
@@ -391,6 +393,18 @@ export function initializeSchema(db: DatabaseSync): void {
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS user_api_providers_user ON user_api_providers(user_id);
+    CREATE TABLE IF NOT EXISTS user_system_prompts (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      description TEXT,
+      mode TEXT NOT NULL DEFAULT 'append' CHECK(mode IN ('append','replace')),
+      content TEXT NOT NULL,
+      is_default INTEGER NOT NULL DEFAULT 0 CHECK(is_default IN (0,1)),
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS user_system_prompts_user ON user_system_prompts(user_id);
     CREATE TABLE IF NOT EXISTS custom_api_settings (
       id INTEGER PRIMARY KEY CHECK(id=1),
       enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),

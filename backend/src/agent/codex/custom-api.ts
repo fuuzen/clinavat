@@ -6,6 +6,7 @@ import {
   userCodexApiHomeDir,
   type CodexCustomApiFeatures,
 } from '../../accounts/user-api.js';
+import type { ResolvedUserSystemPrompt } from '../../accounts/user-system-prompts.js';
 import { HttpError } from '../../models.js';
 import type { AgentConfig, AgentContext } from '../types.js';
 
@@ -15,6 +16,7 @@ export interface CodexCustomApiRuntime {
   features: CodexCustomApiFeatures;
   defaultModel: string | null;
   contextWindow: number | null;
+  systemPrompt: ResolvedUserSystemPrompt | null;
 }
 
 const tomlString = (value: string): string => JSON.stringify(value);
@@ -34,7 +36,7 @@ async function ensureSymlink(target: string, linkPath: string): Promise<void> {
  * Secrets are never written to `config.toml`; Codex reads them from `env_key` / `env_http_headers` supplied via stdin.
  */
 export async function prepareCodexCustomApi(
-  config: Pick<AgentConfig, 'dataDir' | 'userApiProviders'>,
+  config: Pick<AgentConfig, 'dataDir' | 'userApiProviders' | 'userSystemPrompts'>,
   context: Pick<AgentContext, 'user' | 'slot' | 'session'>,
 ): Promise<CodexCustomApiRuntime | null> {
   if (!isUserApiSlotId(context.slot.id)) return null;
@@ -124,5 +126,9 @@ export async function prepareCodexCustomApi(
     },
     defaultModel,
     contextWindow,
+    systemPrompt: config.userSystemPrompts?.resolve(context.user.id, {
+      sessionPromptId: context.session.system_prompt_id,
+      providerPromptId: provider.system_prompt_id,
+    }) ?? null,
   };
 }

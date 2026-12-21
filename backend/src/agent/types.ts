@@ -1,6 +1,7 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { AccountCredentials } from '../accounts/credentials.js';
 import type { UserApiProviderStore } from '../accounts/user-api.js';
+import type { UserSystemPromptStore } from '../accounts/user-system-prompts.js';
 import type { SlotUsage } from '../accounts/usage.js';
 import type { UsageUpdate } from '../accounts/usage-parsers.js';
 import type { DeferredQuestion, UserInputOutcome, UserInputQuestion } from './user-input.js';
@@ -76,8 +77,10 @@ export interface AgentConfig {
   catalogs: SlotModelCatalogs;
   /** Refuses a run whose slot or workspace container has no egress yet, instead of letting the CLI fail on network errors. */
   egress?: { assertBound(slotId: string): Promise<void>; assertWorkspaceBound?(userId: string): Promise<void> };
-  /** User-configured custom API providers for the workspace-container Pi engine. */
+  /** User-configured custom API providers for the workspace-container Pi/Codex custom API harnesses. */
   userApiProviders?: UserApiProviderStore;
+  /** User-managed custom System Prompt templates for custom API harnesses. */
+  userSystemPrompts?: UserSystemPromptStore;
   /** The wrapper that runs a local project's shell commands on the host; null where they run beside the CLI. */
   hostShell?(context: AgentContext): Promise<string | null>;
   /** The tools a master agent uses to start and direct child agents. */
@@ -138,6 +141,9 @@ export interface AgentContext {
     permission_mode?: string | null;
     agent_mode?: string | null;
     role_preset?: string | null;
+    system_prompt_id?: string | null;
+    /** Content-derived signature of the resolved custom System Prompt so edits invalidate stale resident CLIs. */
+    system_prompt_signature?: string | null;
     command?: 'compact';
     turn_id?: string;
     goal?: { action: 'create' | 'resume'; objective?: string };

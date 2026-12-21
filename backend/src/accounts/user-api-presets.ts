@@ -47,6 +47,7 @@ export interface UserApiProviderRow {
   supports_websockets: 0 | 1;
   headers_encrypted: string | null;
   codex_features_json: string | null;
+  system_prompt_id: string | null;
   models_json: string;
   discovered_models_json: string | null;
   discovered_at: string | null;
@@ -67,6 +68,7 @@ export interface PublicUserApiProvider {
   supportsWebsockets: boolean;
   headerNames: string[];
   codexFeatures: CodexCustomApiFeatures;
+  systemPromptId: string | null;
   models: UserApiModelConfig[];
   discoveredModels: UserApiModelConfig[];
   discoveredAt: string | null;
@@ -86,6 +88,7 @@ export interface UserApiProviderInput {
   supportsWebsockets?: boolean;
   headers?: Record<string, string> | null;
   codexFeatures?: CodexCustomApiFeatures | null;
+  systemPromptId?: string | null;
   models?: UserApiModelConfig[];
   status?: 'IDLE' | 'DISABLED';
 }
@@ -396,6 +399,7 @@ export function userApiRowToSlot(row: UserApiProviderRow, dataDir: string): Slot
     model_catalog: JSON.stringify(catalog),
     model_catalog_at: row.discovered_at ?? row.updated_at,
     credential_revision: 0,
+    system_prompt_id: row.system_prompt_id ?? null,
     updated_at: row.updated_at,
   };
 }

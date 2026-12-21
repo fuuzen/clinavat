@@ -13,6 +13,7 @@ interface Props {
   selection: AgentSelection;
   permissionMode: PermissionMode;
   behavior: AgentBehavior;
+  systemPromptId?: string | null;
   onFocusComposer?: () => void;
   onOpenSession: (session: Session | string) => void;
   onProjectRefresh: () => Promise<void>;
@@ -81,6 +82,7 @@ export function useModeLauncher(props: Props) {
       engine: props.accountSelection.engine,
       slotMode: props.accountSelection.slotMode,
       ...(props.accountSelection.slotMode === "manual" ? { slotId: props.accountSelection.slotId } : {}),
+      ...(props.systemPromptId !== undefined ? { systemPromptId: props.systemPromptId } : {}),
       ...agentSelection,
       permissionMode: props.permissionMode,
       ...nextBehavior,

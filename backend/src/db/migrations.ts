@@ -477,11 +477,25 @@ export function runMigrations(db: DatabaseSync, store: MigrationStore): void {
       allow_custom_base_url INTEGER NOT NULL DEFAULT 1 CHECK(allow_custom_base_url IN (0,1)),
       default_workspace_egress_node TEXT
     );
+    CREATE TABLE IF NOT EXISTS user_system_prompts (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      description TEXT,
+      mode TEXT NOT NULL DEFAULT 'append' CHECK(mode IN ('append','replace')),
+      content TEXT NOT NULL,
+      is_default INTEGER NOT NULL DEFAULT 0 CHECK(is_default IN (0,1)),
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS user_system_prompts_user ON user_system_prompts(user_id);
   `);
   addColumn(db, store, 'user_api_providers', 'harness', "TEXT NOT NULL DEFAULT 'pi' CHECK(harness IN ('pi','codex'))");
   addColumn(db, store, 'user_api_providers', 'model_catalog_url', 'TEXT');
   addColumn(db, store, 'user_api_providers', 'supports_websockets', 'INTEGER NOT NULL DEFAULT 0 CHECK(supports_websockets IN (0,1))');
   addColumn(db, store, 'user_api_providers', 'codex_features_json', 'TEXT');
+  addColumn(db, store, 'user_api_providers', 'system_prompt_id', 'TEXT');
+  addColumn(db, store, 'sessions', 'system_prompt_id', 'TEXT');
   migrateSlotQuotaLimits(db, store);
   widenEngineChecks(db, store);
   allowNullableAgentProfileEngine(db, store);

@@ -168,6 +168,10 @@ export async function preparePiRun(services: RunServices): Promise<PiRunSetup> {
     config.orchestration?.briefing?.(context),
     config.workspaces,
   );
+  const customSystemPrompt = config.userSystemPrompts?.resolve(context.user.id, {
+    sessionPromptId: context.session.system_prompt_id,
+    providerPromptId: provider.system_prompt_id,
+  }) ?? null;
   const hubTools = hubToolsFor(config, context);
 
   const extensionConfig = {
@@ -185,6 +189,8 @@ export async function preparePiRun(services: RunServices): Promise<PiRunSetup> {
     shell,
     allowLocalBash,
     systemAppend,
+    userSystemPrompt: customSystemPrompt?.content || null,
+    userSystemPromptMode: customSystemPrompt?.mode || null,
     hubTools,
   };
 

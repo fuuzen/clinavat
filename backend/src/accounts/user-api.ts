@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { Store } from '../database.js';
 import type { ExecutionHost } from '../execution/types.js';
 import { HttpError, type Slot } from '../models.js';
+import type { UserSystemPromptStore } from './user-system-prompts.js';
 import {
   USER_API_PREFIX,
   enrichProbedModels,
@@ -179,6 +180,7 @@ export class UserApiProviderStore {
     private readonly cipher: SecretCipher,
     private readonly settings: CustomApiSettingsStore,
     private readonly dataDir: string,
+    private readonly systemPrompts?: UserSystemPromptStore,
   ) {}
 
   private decryptHeaders(encrypted: string | null): Record<string, string> {
@@ -207,6 +209,7 @@ export class UserApiProviderStore {
       supportsWebsockets: row.supports_websockets === 1,
       headerNames,
       codexFeatures: parseCodexFeatures(row.codex_features_json),
+      systemPromptId: row.system_prompt_id ?? null,
       models: parseUserApiModels(row.models_json),
       discoveredModels: parseUserApiModels(row.discovered_models_json),
       discoveredAt: row.discovered_at,
@@ -286,11 +289,14 @@ export class UserApiProviderStore {
     const authHeader = input.authHeader === undefined ? (input.apiProtocol !== 'anthropic-messages' && input.apiProtocol !== 'google-generative-ai') : input.authHeader;
     const supportsWebsockets = input.supportsWebsockets === true ? 1 : 0;
     const codexFeaturesJson = input.codexFeatures ? JSON.stringify(input.codexFeatures) : null;
+    const systemPromptId = this.systemPrompts
+      ? this.systemPrompts.validateBinding(userId, input.systemPromptId)
+      : (input.systemPromptId?.trim() || null);
     this.store.run(
-      `INSERT INTO user_api_providers(id,user_id,label,harness,api_protocol,base_url,model_catalog_url,api_key_encrypted,auth_header,supports_websockets,headers_encrypted,codex_features_json,models_json,status)
-       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      `INSERT INTO user_api_providers(id,user_id,label,harness,api_protocol,base_url,model_catalog_url,api_key_encrypted,auth_header,supports_websockets,headers_encrypted,codex_features_json,system_prompt_id,models_json,status)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       id, userId, input.label.trim(), harness, input.apiProtocol, baseUrl, modelCatalogUrl, apiKeyEncrypted,
-      authHeader ? 1 : 0, supportsWebsockets, headersEncrypted, codexFeaturesJson, JSON.stringify(models), input.status ?? 'IDLE',
+      authHeader ? 1 : 0, supportsWebsockets, headersEncrypted, codexFeaturesJson, systemPromptId, JSON.stringify(models), input.status ?? 'IDLE',
     );
     return this.get(userId, id);
   }
@@ -317,10 +323,15 @@ export class UserApiProviderStore {
     const codexFeaturesJson = patch.codexFeatures === undefined
       ? current.codex_features_json
       : patch.codexFeatures ? JSON.stringify(patch.codexFeatures) : null;
+    const systemPromptId = patch.systemPromptId === undefined
+      ? current.system_prompt_id
+      : (this.systemPrompts
+        ? this.systemPrompts.validateBinding(userId, patch.systemPromptId)
+        : (patch.systemPromptId?.trim() || null));
     this.store.run(
       `UPDATE user_api_providers
        SET label=?, harness=?, api_protocol=?, base_url=?, model_catalog_url=?, api_key_encrypted=?, auth_header=?,
-           supports_websockets=?, headers_encrypted=?, codex_features_json=?, models_json=?, status=?, updated_at=datetime('now')
+           supports_websockets=?, headers_encrypted=?, codex_features_json=?, system_prompt_id=?, models_json=?, status=?, updated_at=datetime('now')
        WHERE id=? AND user_id=?`,
       patch.label !== undefined ? patch.label.trim() : current.label,
       harness,
@@ -332,6 +343,7 @@ export class UserApiProviderStore {
       supportsWebsockets,
       headersEncrypted,
       codexFeaturesJson,
+      systemPromptId,
       modelsJson,
       patch.status ?? current.status,
       id, userId,

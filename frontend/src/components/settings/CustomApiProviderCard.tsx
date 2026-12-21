@@ -1,10 +1,12 @@
 import { Pencil, RefreshCw, Trash2 } from "lucide-react";
 import { formatContextWindow, resolveModelContextWindow } from "../../modelContextWindow";
-import type { UserApiProtocol, UserApiProvider } from "../../types";
+import { SYSTEM_PROMPT_NONE, type UserApiProtocol, type UserApiProvider, type UserSystemPrompt } from "../../types";
 
 interface Props {
   provider: UserApiProvider;
   protocolLabel: string;
+  systemPrompts: UserSystemPrompt[];
+  defaultSystemPrompt?: UserSystemPrompt;
   busy: boolean;
   probing: boolean;
   disabled: boolean;
@@ -17,6 +19,8 @@ interface Props {
 export default function CustomApiProviderCard({
   provider,
   protocolLabel,
+  systemPrompts,
+  defaultSystemPrompt,
   busy,
   probing,
   disabled,
@@ -26,6 +30,16 @@ export default function CustomApiProviderCard({
   onRemove,
 }: Props) {
   const effectiveModels = provider.models.length > 0 ? provider.models : provider.discoveredModels;
+  const boundPrompt = provider.systemPromptId && provider.systemPromptId !== SYSTEM_PROMPT_NONE
+    ? systemPrompts.find((item) => item.id === provider.systemPromptId)
+    : undefined;
+  const promptBadge = provider.systemPromptId === SYSTEM_PROMPT_NONE
+    ? { label: "Prompt: 仅默认", title: "已关闭自定义 System Prompt，仅使用 harness 默认与平台指令" }
+    : boundPrompt
+      ? { label: `Prompt: ${boundPrompt.name}`, title: `已绑定模板「${boundPrompt.name}」（${boundPrompt.mode === "replace" ? "替换基础" : "追加"}）` }
+      : defaultSystemPrompt
+        ? { label: `默认 Prompt: ${defaultSystemPrompt.name}`, title: `跟随全局默认模板「${defaultSystemPrompt.name}」（${defaultSystemPrompt.mode === "replace" ? "替换基础" : "追加"}）` }
+        : null;
   return (
     <div className="settings-detail-card custom-api-card">
       <div className="custom-api-card-head">
@@ -40,6 +54,11 @@ export default function CustomApiProviderCard({
           {provider.headerNames.length > 0 && (
             <span className="badge" title={`自定义 Headers：${provider.headerNames.join(", ")}`}>
               Headers ×{provider.headerNames.length}
+            </span>
+          )}
+          {promptBadge && (
+            <span className="badge" title={promptBadge.title}>
+              {promptBadge.label}
             </span>
           )}
         </div>

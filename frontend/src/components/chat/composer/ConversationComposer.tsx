@@ -29,6 +29,7 @@ interface Props {
   permissionSaving: boolean;
   behaviorSaving: boolean;
   slotSaving: boolean;
+  systemPromptSaving?: boolean;
   slotAvailable: boolean;
   syncReady: boolean;
   streamConnected: boolean;
@@ -42,6 +43,7 @@ interface Props {
   permissionMode: PermissionMode;
   accountSelection: AccountSelection;
   behavior: AgentBehavior;
+  systemPromptId?: string | null;
   composerWarning?: string;
   runStatus?: string;
   controlPending: boolean;
@@ -57,6 +59,7 @@ interface Props {
     account: AccountSelection,
     behavior: AgentBehavior,
     mode?: InputMode,
+    systemPromptId?: string | null,
   ) => Promise<boolean>;
   onStickToBottom: () => void;
   onStop: () => void;
@@ -132,7 +135,7 @@ export default function ConversationComposer(props: Props) {
     if (version !== draftVersion.current.revision) return;
     if (props.armedWorkflow && props.onRunArmedWorkflow) {
       if (!draft.trim()) return;
-      if (props.permissionSaving || props.behaviorSaving || props.slotSaving || props.controlsBlocked || !props.slotAvailable || !props.syncReady || !props.streamConnected) {
+      if (props.permissionSaving || props.behaviorSaving || props.slotSaving || props.systemPromptSaving || props.controlsBlocked || !props.slotAvailable || !props.syncReady || !props.streamConnected) {
         return;
       }
       if (await props.onRunArmedWorkflow(props.armedWorkflow, draft)) {
@@ -148,6 +151,7 @@ export default function ConversationComposer(props: Props) {
       props.permissionSaving ||
       props.behaviorSaving ||
       props.slotSaving ||
+      props.systemPromptSaving ||
       props.controlsBlocked ||
       !props.slotAvailable ||
       !props.syncReady ||
@@ -167,6 +171,7 @@ export default function ConversationComposer(props: Props) {
         props.accountSelection,
         props.behavior,
         running ? sendMode : undefined,
+        props.systemPromptId,
       );
       removeImages(sentKey, sentImages.map((image) => image.id));
       if (stillSelected) props.onStickToBottom();
@@ -213,6 +218,7 @@ export default function ConversationComposer(props: Props) {
           props.permissionSaving ||
           props.behaviorSaving ||
           props.slotSaving ||
+          props.systemPromptSaving ||
           props.controlsBlocked ||
           !props.slotAvailable ||
           !props.syncReady

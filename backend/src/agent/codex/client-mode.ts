@@ -19,6 +19,7 @@ export function buildCodexThreadParams(options: {
   context: AgentContext;
   root: string;
   permissions: { sandbox: string; approvalPolicy: string; approvalsReviewer: string };
+  baseInstructions?: string;
   developerInstructions: string;
   model?: string;
   effort?: string;
@@ -30,6 +31,7 @@ export function buildCodexThreadParams(options: {
     sandbox: options.permissions.sandbox,
     approvalPolicy: options.permissions.approvalPolicy,
     approvalsReviewer: options.permissions.approvalsReviewer,
+    ...(options.baseInstructions ? { baseInstructions: options.baseInstructions } : {}),
     developerInstructions: options.developerInstructions,
     ...(options.model ? { model: options.model } : {}),
     // "default" asks for standard speed; leaving it out keeps the thread's or CLI's tier.

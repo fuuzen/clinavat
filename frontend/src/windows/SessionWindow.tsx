@@ -11,11 +11,11 @@ import { createMessageSender } from "../components/chat/send-message";
 import { useSyncProgress } from "../components/projects/useSyncProgress";
 import { useWorkbenchLayout } from "../hooks/useWorkbenchLayout";
 import { useConversationHistory } from "../useConversationHistory";
-import { useSessionBehavior, useSessionPermissions, useSessionQuestions, useSessionSlot } from "../useSessionPermissions";
+import { useSessionBehavior, useSessionPermissions, useSessionQuestions, useSessionSlot, useSessionSystemPrompt } from "../useSessionPermissions";
 import { useSessionRunControl } from "../useSessionRunControl";
 import { useWorkspaceEvents } from "../useWorkspaceEvents";
 import { broadcastWindowEvent, subscribeWindowEvents } from "./channel";
-import { closeCurrentWindow, focusMainWindow } from "./launcher";
+import { closeCurrentWindow, focusMainWindow, openDetachedWindow } from "./launcher";
 import { buildDetachedWindowUrl, type SessionWindowTarget } from "./types";
 
 interface Props {
@@ -96,6 +96,7 @@ export default function SessionWindow({ target, overview, setOverview, onRefresh
   const syncProgress = useSyncProgress(overview.projects, onNotice, onRefresh);
   const changePermission = useSessionPermissions(setOverview, onNotice);
   const changeSlot = useSessionSlot(setOverview, onNotice);
+  const changeSystemPrompt = useSessionSystemPrompt(setOverview, onNotice);
   const changeBehavior = useSessionBehavior(setOverview, onNotice);
   const changeQuestions = useSessionQuestions(setOverview, onNotice);
   const runControl = useSessionRunControl(session, selectedSessionRef, setOverview, onRefresh, reloadMessages, onNotice);
@@ -294,6 +295,8 @@ export default function SessionWindow({ target, overview, setOverview, onRefresh
         onDiff={() => { setInspectorRequest({ tab: "changes", id: Date.now() }); setInspectorOpen(true); }}
         onLocatePath={locateInInspector}
         onSlotChange={changeSlot}
+        onSystemPromptChange={changeSystemPrompt}
+        onManageSystemPrompts={() => openDetachedWindow({ kind: "settings", tab: "custom-api" })}
         onPause={runControl.pause}
         onResume={runControl.resume}
         onRestore={restoreSession}

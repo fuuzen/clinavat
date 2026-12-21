@@ -96,6 +96,8 @@ export const settingsKey = (context: AgentContext) => JSON.stringify([
   context.session.permission_mode ?? null,
   context.session.agent_mode ?? null,
   context.session.role_preset ?? null,
+  context.session.system_prompt_id ?? null,
+  context.session.system_prompt_signature ?? null,
   orchestrationModeOf(context.session),
   context.session.agent_access ?? null,
   context.host?.kind ?? 'ssh',

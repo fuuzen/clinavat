@@ -4,6 +4,7 @@ import { requireAdmin } from '../auth.js';
 import type { Context } from '../context.js';
 import { HttpError } from '../models.js';
 import { userApiHarnesses, userApiPresets, userApiProtocols, userApiRowToSlot } from '../accounts/user-api.js';
+import { userSystemPromptModes, userSystemPromptPresets } from '../accounts/user-system-prompts.js';
 import { refreshModelCatalog } from '../agent/model-catalog.js';
 
 const modelSchema = z.object({
@@ -61,6 +62,7 @@ const createSchema = z.object({
   supportsWebsockets: z.boolean().optional(),
   headers: headersSchema.nullable().optional(),
   codexFeatures: codexFeaturesSchema.nullable().optional(),
+  systemPromptId: z.string().trim().min(1).max(64).nullable().optional(),
   models: z.array(modelSchema).max(250).optional(),
   status: z.enum(['IDLE', 'DISABLED']).optional(),
 });
@@ -86,6 +88,19 @@ const adminSettingsSchema = z.object({
   defaultWorkspaceEgressNode: z.string().trim().max(120).nullable().optional(),
 });
 
+const systemPromptCreateSchema = z.object({
+  name: z.string().trim().min(1, '请输入模板名称').max(80),
+  description: z.string().trim().max(200).nullable().optional(),
+  mode: z.enum(userSystemPromptModes).default('append'),
+  content: z.string().trim().min(1, '请输入 System Prompt 内容').max(32_000),
+  isDefault: z.boolean().optional(),
+}).strict();
+
+const systemPromptUpdateSchema = systemPromptCreateSchema.partial().refine(
+  value => Object.values(value).some(item => item !== undefined),
+  { message: '请提供要更新的字段' },
+);
+
 export function userApiProviderRoutes(app: FastifyInstance, context: Context): void {
   app.get('/api/custom-api/providers', async (request) => {
     const user = request.user;
@@ -108,7 +123,7 @@ export function userApiProviderRoutes(app: FastifyInstance, context: Context): v
     const user = request.user;
     const { id } = idParams.parse(request.params);
     const body = updateSchema.parse(request.body);
-    if (body.status === 'DISABLED') await context.agents.reclaimWhere({ slotId: id });
+    await context.agents.reclaimWhere({ slotId: id });
     const updated = context.userApiProviders.update(user.id, id, body, user.role === 'admin');
     context.events.broadcast(user.id, { type: 'slot', payload: { id: updated.id } });
     return updated;
@@ -160,6 +175,45 @@ export function userApiProviderRoutes(app: FastifyInstance, context: Context): v
     );
     context.events.broadcast(user.id, { type: 'slot', payload: { id } });
     return result;
+  });
+
+  app.get('/api/custom-api/system-prompts', async (request) => {
+    const user = request.user;
+    return {
+      presets: userSystemPromptPresets,
+      prompts: context.userSystemPrompts.list(user.id),
+    };
+  });
+
+  app.post('/api/custom-api/system-prompts', async (request, reply) => {
+    const user = request.user;
+    const body = systemPromptCreateSchema.parse(request.body);
+    const created = context.userSystemPrompts.create(user.id, body);
+    if (created.isDefault) await context.agents.reclaimWhere({ userId: user.id });
+    context.events.broadcast(user.id, { type: 'system-prompts', payload: { id: created.id } });
+    return reply.code(201).send(created);
+  });
+
+  app.patch('/api/custom-api/system-prompts/:id', async (request) => {
+    const user = request.user;
+    const { id } = idParams.parse(request.params);
+    const body = systemPromptUpdateSchema.parse(request.body);
+    const updated = context.userSystemPrompts.update(user.id, id, body);
+    await context.agents.reclaimWhere({ userId: user.id });
+    context.events.broadcast(user.id, { type: 'system-prompts', payload: { id: updated.id } });
+    return updated;
+  });
+
+  app.delete('/api/custom-api/system-prompts/:id', async (request) => {
+    const user = request.user;
+    const { id } = idParams.parse(request.params);
+    const { affectedProviderIds } = context.userSystemPrompts.remove(user.id, id);
+    await context.agents.reclaimWhere({ userId: user.id });
+    for (const providerId of affectedProviderIds) {
+      context.events.broadcast(user.id, { type: 'slot', payload: { id: providerId } });
+    }
+    context.events.broadcast(user.id, { type: 'system-prompts', payload: { id, deleted: true } });
+    return { deleted: true };
   });
 
   app.get('/api/admin/custom-api/settings', async (request) => {

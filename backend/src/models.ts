@@ -20,6 +20,8 @@ export interface Slot {
   model_catalog: string | null;
   model_catalog_at: string | null;
   credential_revision: number;
+  /** Bound custom System Prompt template ID (or 'none') for virtual custom API slots. */
+  system_prompt_id?: string | null;
   updated_at: string;
 }
 export interface Host {
@@ -77,6 +79,8 @@ export interface Session {
   permission_mode: PermissionMode;
   agent_mode: AgentMode;
   role_preset: RolePreset;
+  /** Optional per-session System Prompt override for custom API slots: null (follow provider), 'none' (disable), or prompt ID. */
+  system_prompt_id?: string | null;
   question_mode: QuestionMode | null;
   question_timeout_ms: number | null;
   /** Archived conversations are hidden from the workspace list and accept no input until restored. */

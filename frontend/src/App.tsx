@@ -7,7 +7,7 @@ import { useWorkspaceEvents } from "./useWorkspaceEvents";
 import { useConversationHistory } from "./useConversationHistory";
 import { useSelectedSession } from "./hooks/useSelectedSession";
 import { useWorkbenchLayout } from "./hooks/useWorkbenchLayout";
-import { useSessionBehavior, useSessionPermissions, useSessionQuestions, useSessionSlot } from "./useSessionPermissions";
+import { useSessionBehavior, useSessionPermissions, useSessionQuestions, useSessionSlot, useSessionSystemPrompt } from "./useSessionPermissions";
 import { useSessionRunControl } from "./useSessionRunControl";
 import { usePendingSends } from "./components/chat/usePendingSends";
 import { createMessageSender } from "./components/chat/send-message";
@@ -75,6 +75,7 @@ export default function App() {
   const syncProgress = useSyncProgress(overview?.projects, notify, refresh);
   const changePermission = useSessionPermissions(setOverview, notify);
   const changeSlot = useSessionSlot(setOverview, notify);
+  const changeSystemPrompt = useSessionSystemPrompt(setOverview, notify);
   const changeBehavior = useSessionBehavior(setOverview, notify);
   const changeQuestions = useSessionQuestions(setOverview, notify);
   const runControl = useSessionRunControl(session, selectedSessionRef, setOverview, refresh, reloadMessages, notify);
@@ -413,6 +414,8 @@ export default function App() {
           onDiff={() => { setInspectorRequest({ tab: "changes", id: Date.now() }); setInspectorOpen(true); }}
           onLocatePath={locateInInspector}
           onSlotChange={changeSlot}
+          onSystemPromptChange={changeSystemPrompt}
+          onManageSystemPrompts={() => openSettings("custom-api")}
           onPause={runControl.pause}
           onResume={runControl.resume}
           onRestore={(target) => archiveSession(target, false).then(() => undefined)}

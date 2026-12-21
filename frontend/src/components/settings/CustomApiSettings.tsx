@@ -2,19 +2,24 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Check, KeyRound, LoaderCircle, Plug, Plus } from "lucide-react";
 import { api, errorText, post } from "../../api";
 import { mergeProbedModels } from "../../modelContextWindow";
-import type {
-  CodexCustomApiFeatures,
-  CustomApiSettings as CustomApiPolicy,
-  UserApiHarness,
-  UserApiModelConfig,
-  UserApiPreset,
-  UserApiProtocol,
-  UserApiProvider,
-  UserApiProvidersResponse,
+import {
+  SYSTEM_PROMPT_NONE,
+  type CodexCustomApiFeatures,
+  type CustomApiSettings as CustomApiPolicy,
+  type UserApiHarness,
+  type UserApiModelConfig,
+  type UserApiPreset,
+  type UserApiProtocol,
+  type UserApiProvider,
+  type UserApiProvidersResponse,
+  type UserSystemPrompt,
+  type UserSystemPromptPreset,
+  type UserSystemPromptsResponse,
 } from "../../types";
 import CustomApiModelEditor from "./CustomApiModelEditor";
 import CustomApiCodexFields, { type HeaderDraftEntry, type ParsedCodexToml } from "./CustomApiCodexFields";
 import CustomApiProviderCard from "./CustomApiProviderCard";
+import CustomApiSystemPrompts from "./CustomApiSystemPrompts";
 
 const harnessLabels: Record<UserApiHarness, string> = {
   pi: "Pi（通用开源 / 聚合 API）",
@@ -43,6 +48,7 @@ interface DraftForm {
   existingHeaderNames: string[];
   clearHeaders: boolean;
   codexFeatures: CodexCustomApiFeatures;
+  systemPromptId: string;
   models: UserApiModelConfig[];
 }
 
@@ -61,6 +67,7 @@ const emptyDraft = (): DraftForm => ({
   existingHeaderNames: [],
   clearHeaders: false,
   codexFeatures: {},
+  systemPromptId: "",
   models: [],
 });
 
@@ -73,6 +80,8 @@ export default function CustomApiSettings({ onRefresh, onNotice }: Props) {
   const [policy, setPolicy] = useState<CustomApiPolicy | null>(null);
   const [presets, setPresets] = useState<UserApiPreset[]>([]);
   const [providers, setProviders] = useState<UserApiProvider[]>([]);
+  const [systemPrompts, setSystemPrompts] = useState<UserSystemPrompt[]>([]);
+  const [systemPromptPresets, setSystemPromptPresets] = useState<UserSystemPromptPreset[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [probingId, setProbingId] = useState<string | null>(null);
@@ -85,10 +94,15 @@ export default function CustomApiSettings({ onRefresh, onNotice }: Props) {
     setLoading(true);
     setError("");
     try {
-      const data = await api<UserApiProvidersResponse>("/custom-api/providers");
+      const [data, promptData] = await Promise.all([
+        api<UserApiProvidersResponse>("/custom-api/providers"),
+        api<UserSystemPromptsResponse>("/custom-api/system-prompts"),
+      ]);
       setPolicy(data.settings);
       setPresets(data.presets);
       setProviders(data.providers);
+      setSystemPrompts(promptData.prompts);
+      setSystemPromptPresets(promptData.presets);
     } catch (cause) {
       setError(errorText(cause));
     } finally {
@@ -119,6 +133,7 @@ export default function CustomApiSettings({ onRefresh, onNotice }: Props) {
         existingHeaderNames: [],
         clearHeaders: false,
         codexFeatures: preset.codexFeatures ? { ...preset.codexFeatures } : {},
+        systemPromptId: "",
         models: preset.sampleModels.map((item) => ({ ...item })),
       });
     } else {
@@ -145,6 +160,7 @@ export default function CustomApiSettings({ onRefresh, onNotice }: Props) {
       existingHeaderNames: provider.headerNames ?? [],
       clearHeaders: false,
       codexFeatures: provider.codexFeatures ? { ...provider.codexFeatures } : {},
+      systemPromptId: provider.systemPromptId ?? "",
       models: initialModels.map((item) => ({ ...item })),
     });
   }
@@ -233,6 +249,7 @@ export default function CustomApiSettings({ onRefresh, onNotice }: Props) {
           ...editing.codexFeatures,
           wireApi: editing.apiProtocol === "openai-completions" ? "chat" : "responses",
         } : null,
+        systemPromptId: editing.systemPromptId || null,
         models: editing.models,
       };
       const hdrs = draftHeadersObject(editing);
@@ -313,6 +330,8 @@ export default function CustomApiSettings({ onRefresh, onNotice }: Props) {
       setProbingId(null);
     }
   }
+
+  const defaultSystemPrompt = systemPrompts.find((item) => item.isDefault);
 
   return (
     <div className="custom-api-settings">
@@ -481,6 +500,24 @@ export default function CustomApiSettings({ onRefresh, onNotice }: Props) {
             onImportToml={applyImportedToml}
           />
 
+          <label>
+            默认 System Prompt
+            <select
+              value={editing.systemPromptId}
+              onChange={(event) => setEditing({ ...editing, systemPromptId: event.target.value })}
+            >
+              <option value="">
+                跟随全局默认（{defaultSystemPrompt ? `${defaultSystemPrompt.name} · ${defaultSystemPrompt.mode === "replace" ? "替换基础" : "追加"}` : "无，仅 harness 默认"}）
+              </option>
+              <option value={SYSTEM_PROMPT_NONE}>仅使用 harness 默认（不继承全局默认）</option>
+              {systemPrompts.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}（{item.mode === "replace" ? "替换基础" : "追加"}{item.isDefault ? " · 全局默认" : ""}）
+                </option>
+              ))}
+            </select>
+          </label>
+
           <CustomApiModelEditor
             models={editing.models}
             onChange={(models) => setEditing({ ...editing, models })}
@@ -516,6 +553,8 @@ export default function CustomApiSettings({ onRefresh, onNotice }: Props) {
               key={provider.id}
               provider={provider}
               protocolLabel={protocolLabels[provider.apiProtocol]}
+              systemPrompts={systemPrompts}
+              defaultSystemPrompt={defaultSystemPrompt}
               busy={busy}
               probing={probingId === provider.id}
               disabled={policy?.enabled === false}
@@ -527,6 +566,15 @@ export default function CustomApiSettings({ onRefresh, onNotice }: Props) {
           ))}
         </div>
       )}
+
+      <CustomApiSystemPrompts
+        prompts={systemPrompts}
+        presets={systemPromptPresets}
+        loading={loading}
+        onReload={load}
+        onRefresh={onRefresh}
+        onNotice={onNotice}
+      />
     </div>
   );
 }

@@ -36,6 +36,8 @@ export interface Slot {
   active_user_id?: string | null;
   home_dir?: string;
   credential_revision: number;
+  /** Bound custom System Prompt template ID (or "none") for virtual custom API slots. */
+  system_prompt_id?: string | null;
   updated_at: string;
 }
 
@@ -55,6 +57,8 @@ export interface Session {
   permission_mode?: PermissionMode;
   agent_mode?: AgentMode;
   role_preset?: RolePreset;
+  /** Optional per-session System Prompt override for custom API slots: null (follow provider), "none" (disable), or template ID. */
+  system_prompt_id?: string | null;
   question_mode?: QuestionMode | null;
   question_timeout_ms?: number | null;
   /** Archived conversations are read-only and listed apart until restored. */
@@ -268,6 +272,7 @@ export interface Overview {
   deferredQuestions: { session_id: string; count: number }[];
   backgroundActivity?: SessionBackgroundActivity[];
   agentProfiles: AgentProfile[];
+  systemPrompts?: UserSystemPrompt[];
   maintenance?: MaintenanceState;
 }
 
@@ -468,6 +473,7 @@ export interface UserApiProvider {
   supportsWebsockets: boolean;
   headerNames: string[];
   codexFeatures: CodexCustomApiFeatures;
+  systemPromptId: string | null;
   models: UserApiModelConfig[];
   discoveredModels: UserApiModelConfig[];
   discoveredAt: string | null;
@@ -498,4 +504,31 @@ export interface UserApiProvidersResponse {
   settings: CustomApiSettings;
   presets: UserApiPreset[];
   providers: UserApiProvider[];
+}
+
+export const SYSTEM_PROMPT_NONE = "none" as const;
+export type UserSystemPromptMode = "append" | "replace";
+
+export interface UserSystemPrompt {
+  id: string;
+  name: string;
+  description: string | null;
+  mode: UserSystemPromptMode;
+  content: string;
+  isDefault: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UserSystemPromptPreset {
+  id: string;
+  name: string;
+  description: string;
+  mode: UserSystemPromptMode;
+  content: string;
+}
+
+export interface UserSystemPromptsResponse {
+  presets: UserSystemPromptPreset[];
+  prompts: UserSystemPrompt[];
 }

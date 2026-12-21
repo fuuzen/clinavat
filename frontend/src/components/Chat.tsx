@@ -6,6 +6,7 @@ import MaintenanceBanner from "./MaintenanceBanner";
 import ConversationTurns from "./chat/ConversationTurns";
 import ModelPicker from "./chat/ModelPicker";
 import SlotPicker from "./chat/SlotPicker";
+import SystemPromptPicker, { useConversationSystemPrompt } from "./chat/SystemPromptPicker";
 import { useConversationSlot } from "./chat/useConversationSlot";
 import WorkspaceHeader from "./chat/WorkspaceHeader";
 import ProjectWelcome from "./chat/ProjectWelcome";
@@ -67,13 +68,15 @@ interface Props {
   onNewProject: () => void;
   onSelectProject: (project: Project) => void;
   onProjectRefresh: () => Promise<void>;
-  onSend: (content: string, images: ComposerImage[], selection: AgentSelection, permissionMode: PermissionMode, account: AccountSelection, behavior: AgentBehavior, mode?: InputMode) => Promise<boolean>;
+  onSend: (content: string, images: ComposerImage[], selection: AgentSelection, permissionMode: PermissionMode, account: AccountSelection, behavior: AgentBehavior, mode?: InputMode, systemPromptId?: string | null) => Promise<boolean>;
   onBehaviorChange: (sessionId: string, value: AgentBehavior) => Promise<void>;
   onQuestionsChange: (sessionId: string, value: QuestionPreference) => Promise<void>;
   onNotice: (message: string, kind?: "error" | "success") => void;
   onDiff: () => void;
   onLocatePath?: LocateProjectPathHandler;
   onSlotChange: (sessionId: string, selection: AccountSelection) => Promise<void>;
+  onSystemPromptChange: (sessionId: string, systemPromptId: string | null) => Promise<void>;
+  onManageSystemPrompts?: () => void;
   onPermissionChange: (sessionId: string, mode: PermissionMode) => Promise<void>;
   onStop: () => void;
   onPause: () => Promise<boolean>;
@@ -110,6 +113,7 @@ export default function Chat(props: Props) {
   const runStatus = controlsBlocked ? "running" : isActive(session?.status) ? session!.status : currentTurn?.status;
   const active = controlsBlocked || props.sending || isActive(session?.status) || !!currentTurn;
   const { slot, slotId, accountSelection, catalogSlot, slotAvailable, slotSaving, changeSlot } = useConversationSlot(overview, project?.id, session, props.onSlotChange);
+  const { systemPromptId, systemPromptSaving, changeSystemPrompt } = useConversationSystemPrompt(project?.id, session, slot, props.onSystemPromptChange);
   const host = overview.hosts.find((item) => item.id === project?.dev_host_id);
   const isClientProject = isClientHost(host);
   const syncReady = isProjectWorkspaceReady(project, host);
@@ -139,11 +143,12 @@ export default function Chat(props: Props) {
   const revealAnchor = useCallback((domId: string) => revealAnchorRef.current?.(domId) ?? false, []);
   const modeLauncher = useModeLauncher({
     project, session, accountSelection, selection, permissionMode, behavior,
+    systemPromptId: slot?.is_user_api ? systemPromptId : undefined,
     onFocusComposer: () => composerRef.current?.focus(),
     onOpenSession: props.onOpenSession, onProjectRefresh: props.onProjectRefresh, onStickBottom: stickBottom, onNotice: props.onNotice,
   });
   const commands = useChatCommands({
-    engine: currentEngine, session, active, switching, settling, busy: behaviorSaving || permissionSaving || slotSaving,
+    engine: currentEngine, session, active, switching, settling, busy: behaviorSaving || permissionSaving || slotSaving || systemPromptSaving,
     behavior, selection, permissionMode, onBehavior: changeBehavior,
     onNew: () => { if (project && !maintenance) props.onSelectProject(project); },
     onStop: props.onStop, onDiff: props.onDiff, onNotice: props.onNotice,
@@ -351,6 +356,7 @@ export default function Chat(props: Props) {
           permissionSaving={permissionSaving}
           behaviorSaving={behaviorSaving}
           slotSaving={slotSaving}
+          systemPromptSaving={systemPromptSaving}
           slotAvailable={slotAvailable}
           syncReady={syncReady}
           streamConnected={props.streamConnected}
@@ -364,13 +370,14 @@ export default function Chat(props: Props) {
           permissionMode={permissionMode}
           accountSelection={accountSelection}
           behavior={behavior}
+          systemPromptId={slot?.is_user_api ? systemPromptId : undefined}
           composerWarning={composerWarning}
           runStatus={runStatus}
           controlPending={props.controlPending || controlsBlocked}
           stopPending={props.stopPending}
           showScrollToBottom={!stickToBottom}
           onToggleMode={() => {
-            if (!maintenance && !active && !permissionSaving && !slotSaving && !behaviorSaving)
+            if (!maintenance && !active && !permissionSaving && !slotSaving && !behaviorSaving && !systemPromptSaving)
               void changeBehavior({ ...behavior, agentMode: behavior.agentMode === "plan" ? "normal" : "plan" });
           }}
           onSend={props.onSend}
@@ -397,7 +404,7 @@ export default function Chat(props: Props) {
             slotId={slotId}
             selection={accountSelection}
             engine={session?.engine}
-            disabled={maintenance || active || permissionSaving || behaviorSaving}
+            disabled={maintenance || active || permissionSaving || behaviorSaving || systemPromptSaving}
             saving={slotSaving}
             onChange={(value) => void changeSlot(value)}
           />
@@ -406,13 +413,13 @@ export default function Chat(props: Props) {
             engine={currentEngine}
             session={session}
             permissionMode={permissionMode}
-            permissionDisabled={maintenance || active || slotSaving || behaviorSaving || !slotAvailable}
+            permissionDisabled={maintenance || active || slotSaving || behaviorSaving || systemPromptSaving || !slotAvailable}
             permissionSaving={permissionSaving}
             permissionOpenRequest={commands.permissionRequest}
             clientHostWarning={isClientProject}
             onPermissionChange={requestPermissionChange}
             behavior={behavior}
-            behaviorDisabled={maintenance || active || slotSaving || permissionSaving || !slotAvailable}
+            behaviorDisabled={maintenance || active || slotSaving || permissionSaving || systemPromptSaving || !slotAvailable}
             behaviorSaving={behaviorSaving}
             behaviorOpenRequest={commands.behaviorRequest}
             orchestrationLock={session?.parent_session_id
@@ -428,7 +435,7 @@ export default function Chat(props: Props) {
             questionDefaults={overview.questionDefaults}
             onQuestionsChange={props.onQuestionsChange}
             workflowSupported={engineProfiles[currentEngine].orchestration && !session?.parent_session_id}
-            workflowDisabled={maintenance || slotSaving || permissionSaving || behaviorSaving || !slotAvailable}
+            workflowDisabled={maintenance || slotSaving || permissionSaving || behaviorSaving || systemPromptSaving || !slotAvailable}
             workflowDisabledHint={session?.parent_session_id ? "子智能体不可用" : !engineProfiles[currentEngine].orchestration ? "当前 CLI 不支持" : "暂不可用"}
             armedWorkflow={modeLauncher.armedWorkflow}
             onSelectWorkflow={modeLauncher.armWorkflow}
@@ -440,10 +447,19 @@ export default function Chat(props: Props) {
             accountKey={accountKey}
             slotId={catalogSlot?.id || ""}
             accountAvailable={catalogAvailable}
-            disabled={maintenance || active || slotSaving || permissionSaving || behaviorSaving || !slotAvailable}
+            disabled={maintenance || active || slotSaving || permissionSaving || behaviorSaving || systemPromptSaving || !slotAvailable}
             value={selection}
             preference={overview.agentDefaults?.[currentEngine]}
             onChange={setSelection}
+          />
+          <SystemPromptPicker
+            slot={slot}
+            prompts={overview.systemPrompts ?? []}
+            value={systemPromptId}
+            disabled={maintenance || active || slotSaving || permissionSaving || behaviorSaving || !slotAvailable}
+            saving={systemPromptSaving}
+            onChange={(value) => void changeSystemPrompt(value)}
+            onManage={props.onManageSystemPrompts}
           />
         </ConversationComposer>
       )}

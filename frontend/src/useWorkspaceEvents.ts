@@ -196,6 +196,7 @@ export function useWorkspaceEvents({
         data.type === "question-defaults" ||
         data.type === "agent-defaults" ||
         data.type === "agent-profiles" ||
+        data.type === "system-prompts" ||
         data.type === "project" ||
         data.type === "done" ||
         data.type === "error"

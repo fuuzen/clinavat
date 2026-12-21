@@ -61,6 +61,7 @@ import { sessionModeRoutes } from './routes/session-modes.js';
 import { AccountCredentials } from './accounts/credentials.js';
 import { SlotTokens } from './accounts/slot-tokens.js';
 import { CustomApiSettingsStore, UserApiProviderStore } from './accounts/user-api.js';
+import { UserSystemPromptStore } from './accounts/user-system-prompts.js';
 import { userApiProviderRoutes } from './routes/user-api-providers.js';
 import { ensureClaudeSlotIdentity } from './accounts/claude-identity.js';
 import { SlotUsage } from './accounts/usage.js';
@@ -169,9 +170,11 @@ const slotMachines = config.executionHost === 'lxd' ? machines : undefined;
 let gateway: GatewayService | undefined;
 const hostCommands = execution.kind === 'vm' ? new HostCommands(config, ssh.keys) : undefined;
 const customApiSettings = new CustomApiSettingsStore(store);
-const userApiProviders = new UserApiProviderStore(store, ssh.keys, customApiSettings, config.dataDir);
+const userSystemPrompts = new UserSystemPromptStore(store);
+const userApiProviders = new UserApiProviderStore(store, ssh.keys, customApiSettings, config.dataDir, userSystemPrompts);
 const agentConfig = { ...config, credentials, usage, execution, catalogs: new SlotModelCatalogs(store),
   userApiProviders,
+  userSystemPrompts,
   orchestration: undefined as OrchestrationHost | undefined,
   workspaces: undefined as AgentWorkspaceBridge | undefined,
   jobs: undefined as AgentConfig['jobs'],
@@ -404,7 +407,7 @@ registerAuth(app, store, config, ssh, connections, siteAccess);
 registerMaintenanceGuard(app, maintenanceService);
 events.register(app, connections);
 const context = { config: agentConfig, store, events, ssh, targetPolicy, devHostApprovals, sshRelay, clientHostRegistry, clientSsh, clientWorkspaceAdapter, clientMirrorSync, workspaces, agents, connections, turns, slots, questionDefaults, agentDefaults, tokenUsage, prices, hostCommands,
-  usageSettings, orchestrationSettings: new OrchestrationSettingsStore(store), machineResourceSettings, machineResources: execution instanceof LxdExecutionHost ? execution : undefined, maintenance: maintenanceService, btw: undefined as unknown as BtwService, customApiSettings, userApiProviders };
+  usageSettings, orchestrationSettings: new OrchestrationSettingsStore(store), machineResourceSettings, machineResources: execution instanceof LxdExecutionHost ? execution : undefined, maintenance: maintenanceService, btw: undefined as unknown as BtwService, customApiSettings, userApiProviders, userSystemPrompts };
 const btw = new BtwService(context);
 const worktrees = new WorktreeManager(context);
 Object.assign(context, { worktrees, btw });

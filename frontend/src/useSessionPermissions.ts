@@ -7,6 +7,7 @@ function useSessionUpdate(
   notify: (message: string) => void,
 ) {
   return useCallback(async (sessionId: string, values: { permissionMode?: PermissionMode; slotId?: string; slotMode?: SlotMode;
+    systemPromptId?: string | null;
     questionMode?: QuestionPreference["mode"]; questionTimeoutMs?: QuestionPreference["timeoutMs"] } & Partial<AgentBehavior>) => {
     try {
       const updated = await api<Session>(`/sessions/${sessionId}`, {
@@ -57,4 +58,13 @@ export function useSessionSlot(
   const update = useSessionUpdate(setOverview, notify);
   return useCallback((sessionId: string, selection: AccountSelection) =>
     update(sessionId, { slotMode: selection.slotMode, ...(selection.slotMode === "manual" ? { slotId: selection.slotId } : {}) }), [update]);
+}
+
+export function useSessionSystemPrompt(
+  setOverview: Dispatch<SetStateAction<Overview | null>>,
+  notify: (message: string) => void,
+) {
+  const update = useSessionUpdate(setOverview, notify);
+  return useCallback((sessionId: string, systemPromptId: string | null) =>
+    update(sessionId, { systemPromptId }), [update]);
 }

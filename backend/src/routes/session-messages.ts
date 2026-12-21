@@ -6,6 +6,7 @@ import { HttpError, type Session, type User } from '../models.js';
 import { resolveAgentSelection, validateAgentSelection } from '../agent/model-catalog.js';
 import { permissionModes, validatePermissionMode } from '../agent/permissions.js';
 import { slotForUser } from '../accounts/access.js';
+import { isUserApiSlotId } from '../accounts/user-api.js';
 import { nativeSessionLost } from '../accounts/session-state/index.js';
 import { agentModes, rolePresets, validateSessionSettings } from '../agent/session-settings.js';
 import { expandProjectReferences } from '../runtime/project-references.js';
@@ -25,6 +26,7 @@ export const selectionFields = {
   permissionMode: z.enum(permissionModes).optional(),
   agentMode: z.enum(agentModes).optional(),
   rolePreset: z.enum(rolePresets).optional(),
+  systemPromptId: z.string().trim().min(1).max(64).nullable().optional(),
 };
 
 export const messageInput = z.object({ content: z.string().trim().max(100000), slotId: selectedSlotId.optional(),
@@ -141,6 +143,18 @@ export async function sendSessionMessage(context: Context, user: User, id: strin
       : input.slotId ?? session.slot_id;
     if (!slotId) throw new HttpError(409, '请先为当前对话选择授权槽位');
     const slot = slotForUser(store, slotId, user.id, session.engine);
+    const isCustomSlot = isUserApiSlotId(slot.id);
+    const rawSystemPromptId = input.systemPromptId === undefined
+      ? (isCustomSlot ? (session.system_prompt_id ?? null) : null)
+      : context.userSystemPrompts.validateBinding(user.id, input.systemPromptId);
+    if (rawSystemPromptId !== null && !isCustomSlot) {
+      throw new HttpError(400, '自定义 System Prompt 仅适用于自定义 API 引擎');
+    }
+    const systemPromptId = isCustomSlot ? rawSystemPromptId : null;
+    const resolvedSystemPrompt = isCustomSlot
+      ? context.userSystemPrompts.resolveForSlot(user.id, slot.id, systemPromptId)
+      : null;
+    const systemPromptSignature = context.userSystemPrompts.signature(resolvedSystemPrompt);
     // The conversation keeps what it chose; the run also applies the user's defaults for what it left open.
     const resolved = await resolveAgentSelection(config, { user, slot, session },
       { model, reasoningEffort, serviceTier }, context.agentDefaults.forUser(user.id, session.engine), true);
@@ -176,6 +190,7 @@ export async function sendSessionMessage(context: Context, user: User, id: strin
       session: { ...session, slot_id: slot.id, model: resolved.model, reasoning_effort: resolved.reasoningEffort,
         service_tier: resolved.serviceTier, permission_mode: permissionMode,
         model_is_explicit: !!model, reasoning_effort_is_explicit: !!reasoningEffort, agent_mode: agentMode, role_preset: rolePreset,
+        system_prompt_id: systemPromptId, system_prompt_signature: systemPromptSignature,
         ...(renewThread ? { native_session_id: null, jsonl_file_path: null, fork_native_id: null, fork_native_anchor: null } : {}),
         ...(compact ? { command: 'compact' as const } : {}) },
     };
@@ -218,9 +233,9 @@ export async function sendSessionMessage(context: Context, user: User, id: strin
       store.transaction(() => {
         if (renewThread) turns.clearNativeSession(id);
         if (noticeId) store.run("INSERT INTO messages(id,session_id,role,content) VALUES(?,?,'system',?)", noticeId, id, nativeLostNotice);
-        store.run(`UPDATE sessions SET slot_id=?,model=?,reasoning_effort=?,service_tier=?,permission_mode=?,agent_mode=?,role_preset=?,
+        store.run(`UPDATE sessions SET slot_id=?,model=?,reasoning_effort=?,service_tier=?,permission_mode=?,agent_mode=?,role_preset=?,system_prompt_id=?,
           status='running',updated_at=datetime('now') WHERE id=?`,
-          slot.id, model, reasoningEffort, serviceTier, permissionMode, agentMode, rolePreset, id);
+          slot.id, model, reasoningEffort, serviceTier, permissionMode, agentMode, rolePreset, systemPromptId, id);
         store.run("INSERT INTO messages(id,session_id,role,content,images,source) VALUES(?,?,'user',?,?,?)", messageId, id, input.content,
           storedImages(images), delivery?.source ?? null);
       });

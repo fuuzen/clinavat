@@ -266,10 +266,18 @@ export async function startCodex(services: RunServices, prompt: AgentPrompt, sig
     resolvedModel = model;
     resolvedEffort = effort;
     await services.verifyShell();
-    const developerInstructions = await conversationInstructions(
+    const platformInstructions = await conversationInstructions(
       services.context, 'codex', services.config.orchestration?.briefing?.(services.context), services.config.workspaces,
     ) + roleInstructions(selection.role_preset);
-    const shared = buildCodexThreadParams({ context: services.context, root, permissions, developerInstructions, model, effort, serviceTier: selection.service_tier });
+    const customPrompt = customApi?.systemPrompt ?? null;
+    const baseInstructions = customPrompt?.mode === 'replace' ? customPrompt.content : undefined;
+    const developerInstructions = customPrompt?.mode === 'append'
+      ? `${customPrompt.content}\n\n${platformInstructions}`
+      : platformInstructions;
+    const shared = buildCodexThreadParams({
+      context: services.context, root, permissions, baseInstructions, developerInstructions,
+      model, effort, serviceTier: selection.service_tier,
+    });
     const nativeId = services.context.session.native_session_id;
     // Each slot indexes the shared history through its own path; native resume resolves that path by ID.
     const { fork_native_id: forkFrom, fork_native_anchor: forkAt } = services.context.session;
