@@ -4,9 +4,12 @@ import { AntigravityPromptRounds, antigravityUsage } from '../../token-usage/met
 import { agentEnvironment, agentScope, observeProcessClose, terminateProcess, vmWorkingDirectory } from '../environment.js';
 import { getPermissionMode } from '../permissions.js';
 import { conversationInstructions } from '../project-instructions.js';
-import { superAntigravityModel } from '../model-catalog.js';
 import { assertWritable, hasHubMcp, isClientDirect, isSuperAgent } from '../orchestration-tools.js';
 import { isHookRoutedCommand, isStrictlyInBrain } from './guards.js';
+import {
+  configureAntigravitySession, createStartupCommandMonitor, DEGRADED_STARTUP_MAX_ATTEMPTS,
+  DEGRADED_STARTUP_RETRY_DELAY_MS, DegradedStartupError, sleepAbortable,
+} from './startup-health.js';
 import { isHubToolCall, isUnknownHubToolError, startToolBridge } from './tool-bridge.js';
 import { RpcClient, type RpcMessage } from '../rpc.js';
 import type { AgentPrompt, AgentRun, RunServices, TurnOutcome } from '../types.js';
@@ -24,10 +27,25 @@ const STOP_READ_LIMIT = 1024 * 1024;
 // How long startup waits for agy's eager MCP preload to connect to the Hub bridge.
 const MCP_HANDSHAKE_TIMEOUT_MS = 8_000;
 
-interface ConfigOption { id: string; category?: string; currentValue?: unknown; options?: { value?: unknown }[] }
 interface ActiveAcpPrompt { rounds: AntigravityPromptRounds; steerMessageId?: string; consumed: boolean; reportedLiveContext?: boolean }
 
 export async function startAntigravity(services: RunServices, prompt: AgentPrompt, signal: AbortSignal): Promise<AgentRun> {
+  if (signal.aborted) throw new Error('会话已停止');
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await startAntigravityAttempt(services, prompt, signal);
+    } catch (error) {
+      if (attempt < DEGRADED_STARTUP_MAX_ATTEMPTS && error instanceof DegradedStartupError && !signal.aborted) {
+        await sleepAbortable(DEGRADED_STARTUP_RETRY_DELAY_MS, signal);
+        continue;
+      }
+      if (signal.aborted && error instanceof Error && error.message === '会话已停止') throw error;
+      throw new Error(`Antigravity 启动失败：${error instanceof Error ? error.message : '协议不兼容'}`);
+    }
+  }
+}
+
+async function startAntigravityAttempt(services: RunServices, prompt: AgentPrompt, signal: AbortSignal): Promise<AgentRun> {
   if (signal.aborted) throw new Error('会话已停止');
   const { execution, workspaceDir } = services.config;
   const { context } = services;
@@ -35,15 +53,17 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
   const vmCwd = vmWorkingDirectory(context, workspaceDir);
   const binary = await execution.binary(scope, 'agy');
   const home = await prepareAntigravityHome(context, workspaceDir);
-  if (signal.aborted) throw new Error('会话已停止');
+  if (signal.aborted) { await home.close().catch(() => undefined); throw new Error('会话已停止'); }
   // Hub tools (orchestration and/or client-direct) reach agy as a stdio MCP server, through a bridge back to the Hub.
   const tools = hasHubMcp(context) ? await startToolBridge(services, home.toolShim, signal) : undefined;
   const child = await home.resetReadBudget().then(() => execution.spawn(binary, ['acp', '--disable-telemetry'], {
     scope, cwd: vmCwd, env: { ...agentEnvironment(execution, context, scope), ...home.hookEnvironment },
   })).catch(async (error: unknown) => { tools?.close(); await home.close().catch(() => undefined); throw error; });
   services.control.track(child);
+  let childExited = false;
   const closed = observeProcessClose(child);
-  void closed.then(() => { tools?.close(); return home.close(); }).catch(() => undefined);
+  const cleanup = closed.then(() => { childExited = true; tools?.close(); return home.close(); }).catch(() => undefined);
+  const startupCommands = createStartupCommandMonitor();
   let diagnostics = '';
   child.stderr.setEncoding('utf8');
   child.stderr.on('data', chunk => { diagnostics = (diagnostics + chunk).slice(-16 * 1024); });
@@ -141,7 +161,7 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
     if (call.name === 'run_command') syncTasks();
     services.event('tool', { id: call.toolCallId, tool, input, status, ...(output !== undefined ? { output } : {}) });
     // If agy fell back to a degraded config that skipped CustomizationDiscovery, recycle the broken process immediately.
-    if (tools && status === 'failed' && isUnknownHubToolError(output)) {
+    if (tools && status === 'failed' && call.name !== 'run_command' && isUnknownHubToolError(output)) {
       turnFailureHint = 'Antigravity 未加载平台工具（MCP），可能是启动时上游配置拉取失败触发了降级，已重启该会话进程，请重试';
       fail(new Error(turnFailureHint));
     }
@@ -247,7 +267,11 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
 
   const rpc = new RpcClient(child, async message => {
     if (message.id !== undefined && message.method) await onRequest(message);
-    else if (message.method === 'session/update' && message.params?.sessionId === sessionId) onUpdate(message.params.update ?? {});
+    else if (message.method === 'session/update') {
+      const update = message.params?.update ?? {};
+      if (!sessionId || message.params?.sessionId === sessionId) startupCommands.observe(update);
+      if (message.params?.sessionId === sessionId) onUpdate(update);
+    }
   }, fail, services.control, { name: 'Antigravity', connection: 'Antigravity ACP', jsonrpc: true });
 
   const promptEnded = (entry: ActiveAcpPrompt, result: any, error?: Error) => {
@@ -370,6 +394,7 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
       clearTimeout(exitGrace);
       signal.removeEventListener('abort', abort);
       turnAbort.abort();
+      startupCommands.close();
       rpc.close();
       const reason = failure || diagnostics.trim() || `Antigravity CLI 已退出（${code ?? exitSignal}）`;
       if (!stopped && (turnActive || failure || (!closing && code !== 0))) reject(new Error(reason));
@@ -401,50 +426,25 @@ export async function startAntigravity(services: RunServices, prompt: AgentPromp
     sessionId = nativeId ?? String(session?.sessionId ?? '');
     if (!sessionId) throw new Error('Antigravity 未返回会话 ID');
     if (signal.aborted) throw new Error('会话已停止');
-    await services.update({ native_session_id: sessionId });
-    let options: ConfigOption[] = Array.isArray(session?.configOptions) ? session.configOptions : [];
-    const choose = async (category: string, value: string, required: string) => {
-      const option = options.find(item => item.category === category);
-      if (option?.currentValue === value) return;
-      if (!option?.options?.some(item => item.value === value)) throw new Error(required);
-      const changed = await rpc.request('session/set_config_option', { sessionId, configId: option.id, value }, 30_000);
-      if (Array.isArray(changed?.configOptions)) options = changed.configOptions;
-    };
-    const superAgent = isSuperAgent(context);
-    const modelOption = options.find(item => item.category === 'model');
-    const available = modelOption?.options?.flatMap(item => typeof item.value === 'string' ? [item.value] : []) ?? [];
-    const nativeModel = typeof modelOption?.currentValue === 'string' ? modelOption.currentValue : undefined;
-    let selectedModel = context.session.model;
-    if (superAgent && !(context.session.model_is_explicit ?? !!selectedModel)) {
-      const fallback = selectedModel && available.includes(selectedModel) ? selectedModel : nativeModel;
-      if (fallback) selectedModel = superAntigravityModel(fallback, available);
-    }
-    if (selectedModel) await choose('model', selectedModel, `当前账号不提供模型 ${selectedModel}，请刷新模型列表后重新选择`);
-    const efforts = options.find(item => item.category === 'thought_level')?.options;
-    let effort = context.session.reasoning_effort;
-    if (superAgent && !(context.session.reasoning_effort_is_explicit ?? !!effort)) {
-      effort = efforts?.some(item => item.value === 'medium') ? 'medium'
-        : efforts?.find(item => item.value === effort) ? effort : null;
-    }
-    if (effort) await choose('thought_level', effort, '所选模型不支持该思考强度');
-    const mode = planning ? 'plan' : getPermissionMode(context.session) === 'accept-edits' ? 'accept-edits' : 'default';
-    await choose('mode', mode, `Antigravity 不提供 ${mode} 模式`);
-    model = String(options.find(item => item.category === 'model')?.currentValue ?? model);
-    const currentThought = options.find(item => item.category === 'thought_level')?.currentValue;
-    if (typeof currentThought === 'string' && currentThought) resolvedEffort = currentThought;
+    ({ model, resolvedEffort } = await configureAntigravitySession(rpc, sessionId, context, session?.configOptions, planning));
     if (tools && !(await tools.waitForHandshake(MCP_HANDSHAKE_TIMEOUT_MS, signal))) {
-      throw new Error('Antigravity 未加载平台编排工具（MCP），可能是启动时上游配置拉取失败触发了降级，请重试');
+      throw new DegradedStartupError('Antigravity 未加载平台编排工具（MCP），可能是启动时上游配置拉取失败触发了降级，请重试');
     }
+    const commandsHealthy = await startupCommands.isHealthy(signal);
+    if (signal.aborted) throw new Error('会话已停止');
+    if (childExited) throw new Error(failure || diagnostics.trim() || 'Antigravity CLI 在启动阶段异常退出');
+    if (!commandsHealthy) throw new DegradedStartupError('Antigravity 启动处于降级配置（上游配置拉取失败，平台工具或钩子可能未生效），请重试');
+    await services.update({ native_session_id: sessionId });
     emitTurnMeta();
     sendPrompt(prompt);
   } catch (error) {
     signal.removeEventListener('abort', abort);
     clearInterval(stopWatch);
+    startupCommands.close();
     rpc.close();
     terminateProcess(child);
-    await closed;
-    await completion.catch(() => undefined);
-    throw new Error(`Antigravity 启动失败：${error instanceof Error ? error.message : '协议不兼容'}`);
+    await Promise.allSettled([closed, cleanup, completion]);
+    throw error;
   }
 
   return {

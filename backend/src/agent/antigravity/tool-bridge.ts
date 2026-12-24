@@ -156,11 +156,16 @@ export async function startToolBridge(services: RunServices, shim: string, signa
   };
 }
 
-const unknownHubToolPattern = new RegExp(`unknown tool:\\s*["']?(?:mcp[_:./]+)?${hubToolNamespace}[_:./]+[a-z_]+`, 'i');
+const hubMcpUnavailablePatterns = [
+  new RegExp(`unknown tool:\\s*["']?(?:mcp[_:./]+)?${hubToolNamespace}[_:./]+[a-z_]+`, 'i'),
+  new RegExp(`server\\s+["']?${hubToolNamespace}["']?\\s+is\\s+not\\s+allowed\\s+in\\s+this\\s+context`, 'i'),
+  new RegExp(`(?:mcp\\s+)?server\\s+["']?${hubToolNamespace}["']?\\s+(?:not\\s+found|is\\s+not\\s+(?:connected|available|configured|enabled|allowed))`, 'i'),
+  new RegExp(`unknown\\s+(?:mcp\\s+)?server\\s*:?\\s*["']?${hubToolNamespace}["']?(?:\\b|$)`, 'i'),
+];
 
-/** Detects when agy rejects a Hub MCP tool name as unknown because its MCP customization loader was skipped. */
+/** Detects when agy rejects a Hub MCP tool or server because its MCP customization loader was skipped or degraded. */
 export function isUnknownHubToolError(output: string | undefined): boolean {
-  return typeof output === 'string' && unknownHubToolPattern.test(output);
+  return typeof output === 'string' && hubMcpUnavailablePatterns.some(pattern => pattern.test(output));
 }
 
 /** A permission request for one of the Hub's tools; the Hub approves those itself when they run. */
