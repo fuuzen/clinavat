@@ -1,5 +1,6 @@
 import type { RunControl } from './run-control.js';
 import { hasClientDirectTools, orchestrationModeOf, superReadModeOf } from './orchestration-tools.js';
+import { resolveSessionMcpSignature } from '../mcp/client-manager.js';
 import type { AgentContext, AgentErrorDetail, AgentRun, QueuedInput, QuotaFailure, RunTask } from './types.js';
 import type { SlotUsage } from '../accounts/usage.js';
 import { relevantWindowsForEngine } from '../accounts/selection.js';
@@ -98,7 +99,7 @@ export const settingsKey = (context: AgentContext) => JSON.stringify([
   context.session.role_preset ?? null,
   context.session.system_prompt_id ?? null,
   context.session.system_prompt_signature ?? null,
-  context.session.mcp_signature ?? null,
+  resolveSessionMcpSignature(context) || null,
   orchestrationModeOf(context.session),
   context.session.agent_access ?? null,
   context.host?.kind ?? 'ssh',

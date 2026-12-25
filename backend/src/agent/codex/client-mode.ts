@@ -7,6 +7,7 @@ import {
   isClientDirect, isClientMirrored, isSuperAgent, nativeReadsEnabled, orchestrationModeOf, toHubMirrorPath,
 } from '../orchestration-tools.js';
 import { sanitizeToolSchemaForCompat } from '../../mcp/types.js';
+import { resolveSessionMcpSignature } from '../../mcp/client-manager.js';
 import { isProtectedInternalSegment, normalizePlatform } from '../../client-host/path-utils.js';
 
 export type CodexInput = { type: 'text'; text: string } | { type: 'image'; url: string };
@@ -81,11 +82,15 @@ const extraProtected = new Set(['.claude', '.codex']);
 
 type SessionLike = Pick<AgentContext['session'],
   'engine' | 'native_session_id' | 'orchestration' | 'orchestration_mode' | 'super_read_mode'
-  | 'parent_session_id' | 'agent_access' | 'swarm_id' | 'mcp_signature'
+  | 'parent_session_id' | 'agent_access' | 'swarm_id' | 'agent_mode' | 'mcp_servers_json' | 'mcp_signature'
 > & {
+  id?: string | null;
+  user_id?: string | null;
+  project_id?: string | null;
+  agent_profile?: string | null;
   native_inspect_tools?: number | null;
 };
-type ProjectLike = Pick<Project, 'client_mode'>;
+type ProjectLike = Pick<Project, 'client_mode'> & { id?: string | null; user_id?: string | null };
 type HostLike = Pick<AgentHostInfo, 'kind'>;
 
 /** Deterministic 24-bit FNV-1a hash folded into 1..0xffffff (0 reserved for empty signature). */
@@ -121,7 +126,10 @@ export function codexNativeToolsState(
     if (session.agent_access !== 'read') state |= 4;
   }
   if (session.parent_session_id && session.swarm_id) state |= 8;
-  const mcpHash = hashMcpSignature24(mcpSignature !== undefined ? mcpSignature : session.mcp_signature);
+  const resolvedSignature = mcpSignature !== undefined
+    ? mcpSignature
+    : resolveSessionMcpSignature({ project, session });
+  const mcpHash = hashMcpSignature24(resolvedSignature);
   return state + mcpHash * 256;
 }
 

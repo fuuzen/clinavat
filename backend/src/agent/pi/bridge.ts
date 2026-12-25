@@ -1,5 +1,5 @@
 import { callHubTool, externalMcpServersFor } from '../orchestration-tools.js';
-import type { RunServices } from '../types.js';
+import type { HubToolResult, RunServices } from '../types.js';
 import { unansweredNotice, type UserInputQuestion } from '../user-input.js';
 
 export interface PiUiRequest {
@@ -13,6 +13,20 @@ export interface PiUiRequest {
 }
 
 type ReplyFn = (response: Record<string, unknown>) => void;
+
+/** Pi tool results only support text and image blocks; convert audio blocks to explicit text placeholders so they are never silently dropped. */
+function normalizePiToolResult(result: HubToolResult): HubToolResult {
+  if (!result.content?.some(item => item.type === 'audio')) return result;
+  return {
+    ...result,
+    content: result.content.map(item => {
+      if (item.type !== 'audio') return item;
+      const bytes = item.bytes ?? Math.max(1, Math.floor((item.data.length * 3) / 4));
+      const kib = Math.max(1, Math.ceil(bytes / 1024));
+      return { type: 'text', text: `[音频 ${item.mimeType}，约 ${kib} KiB]` };
+    }),
+  };
+}
 
 function parseQuestions(raw: unknown): UserInputQuestion[] {
   if (!Array.isArray(raw)) return [];
@@ -108,7 +122,7 @@ export async function handlePiUiRequest(
       } else {
         result = await callHubTool(services, rawName, payload.args ?? {}, signal);
       }
-      reply({ type: 'extension_ui_response', id, value: JSON.stringify(result) });
+      reply({ type: 'extension_ui_response', id, value: JSON.stringify(normalizePiToolResult(result)) });
     } catch (error) {
       reply({
         type: 'extension_ui_response',

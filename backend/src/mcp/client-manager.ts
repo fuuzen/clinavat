@@ -33,6 +33,18 @@ export interface McpClientManagerOptions {
   runtimeIdleMs?: number;
 }
 export interface ProbeMcpServerOptions { projectId?: string; devHostId?: string; isAdmin?: boolean; signal?: AbortSignal }
+export interface McpSignatureInput {
+  user?: { id?: string | null } | null;
+  project?: { id?: string | null; user_id?: string | null } | null;
+  session: Pick<AgentContext['session'],
+    'agent_mode' | 'agent_access' | 'orchestration' | 'orchestration_mode' | 'parent_session_id' | 'mcp_servers_json' | 'mcp_signature'
+  > & {
+    id?: string | null;
+    user_id?: string | null;
+    project_id?: string | null;
+    agent_profile?: string | null;
+  };
+}
 interface ConnectionScope { key: string; userId: string; sessionId: string; serverId: string }
 interface PooledConnection extends ConnectionScope {
   slug: string; session: McpJsonRpcSession; liveTools: Map<string, McpDiscoveredTool>;
@@ -125,6 +137,37 @@ function parseAllowlist(raw: string | null): Set<string> | null {
   catch { return null; }
 }
 
+const registeredManagers: McpClientManager[] = [];
+
+/**
+ * Resolves the deterministic external MCP toolset signature for a session or partial context.
+ * Prefers an explicitly populated `session.mcp_signature`, otherwise computes it live via the active `McpClientManager`
+ * so callers like `settingsKey` and `codexInspectToolsChanged` always observe live MCP changes without stale/empty mismatches.
+ */
+export function resolveSessionMcpSignature(input: McpSignatureInput): string {
+  if (input.session.mcp_signature !== undefined) return input.session.mcp_signature ?? '';
+  if (!registeredManagers.length) return '';
+  const userId = input.user?.id || input.session.user_id || input.project?.user_id || '';
+  const projectId = input.project?.id || input.session.project_id || '';
+  if (!userId || !projectId) return '';
+  let manager = registeredManagers[registeredManagers.length - 1]!;
+  if (registeredManagers.length > 1) {
+    for (let i = registeredManagers.length - 1; i >= 0; i--) {
+      const candidate = registeredManagers[i]!;
+      if (candidate.ownsProject(projectId)) { manager = candidate; break; }
+    }
+  }
+  try {
+    return manager.effectiveToolsForSession({
+      user: { id: userId },
+      project: { id: projectId } as AgentContext['project'],
+      session: input.session as AgentContext['session'],
+    }).signature;
+  } catch {
+    return '';
+  }
+}
+
 export class McpClientManager {
   private readonly pool = new Map<string, PooledConnection>();
   private readonly connecting = new Map<string, InFlightConnect>();
@@ -132,6 +175,15 @@ export class McpClientManager {
 
   constructor(private readonly options: McpClientManagerOptions) {
     this.idleMs = options.runtimeIdleMs ?? DEFAULT_IDLE_MS;
+    const existingIdx = registeredManagers.indexOf(this);
+    if (existingIdx >= 0) registeredManagers.splice(existingIdx, 1);
+    registeredManagers.push(this);
+    if (registeredManagers.length > 8) registeredManagers.shift();
+  }
+
+  ownsProject(projectId: string): boolean {
+    try { return Boolean(this.options.db.get<{ id: string }>('SELECT id FROM projects WHERE id=?', projectId)); }
+    catch { return false; }
   }
 
   private scheduleIdleEviction(conn: PooledConnection): void {
@@ -215,7 +267,7 @@ export class McpClientManager {
   }
 
   /** Computes effective external MCP servers, filtered tools (with read-only guardrails), and deterministic signature. */
-  effectiveToolsForSession(context: AgentContext): EffectiveMcpSessionTools {
+  effectiveToolsForSession(context: Pick<AgentContext, 'user' | 'project' | 'session'>): EffectiveMcpSessionTools {
     const resolvedServers = this.options.store.resolveSessionServers(context);
     if (!resolvedServers.length) return { servers: [], signature: '', totalTools: 0, truncated: false };
     const readOnlyOnly = isReadOnlyContext(context);

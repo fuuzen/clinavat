@@ -312,7 +312,9 @@ export async function startCodex(services: RunServices, prompt: AgentPrompt, sig
     if (typeof result.reasoningEffort === 'string' && result.reasoningEffort) resolvedEffort = result.reasoningEffort;
     if (!selection.service_tier && typeof result.serviceTier === 'string' && result.serviceTier) resolvedServiceTier = result.serviceTier;
     if (signal.aborted) throw new Error('会话已停止');
-    const mcpSig = selection.mcp_signature ?? services.config.mcp?.effectiveToolsForSession(services.context).signature ?? null;
+    const mcpSig = services.config.mcp
+      ? (selection.mcp_signature ?? services.config.mcp.effectiveToolsForSession(services.context).signature)
+      : (selection.mcp_signature ?? null);
     await services.update({ native_session_id: threadId,
       ...(!nativeId && !forkFrom ? { native_inspect_tools: codexNativeToolsState(selection, services.context.project, services.context.host, mcpSig) } : {}) });
     await goals.get();
