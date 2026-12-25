@@ -39,13 +39,20 @@ const optInt = (v: unknown, fallback: number, min: number, max: number) =>
   (typeof v === 'number' && Number.isFinite(v) ? Math.max(min, Math.min(max, Math.trunc(v))) : fallback);
 
 function normalizeRelPath(raw: string, allowEmpty = false): string {
-  const cleaned = raw.trim().replace(/^(?:\.\/)+/, '').replace(/\/+$/, '');
-  if (!cleaned) { if (allowEmpty) return ''; throw new HttpError(400, '路径不能为空'); }
-  if (cleaned.startsWith('/') || /[\\\0]/.test(cleaned)) throw new HttpError(400, '必须提供项目内相对路径');
+  if (raw.length > 4096) throw new HttpError(400, '路径超出长度限制');
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('/') || /[\\\0]/.test(trimmed)) throw new HttpError(400, '必须提供项目内相对路径');
+  const cleaned = trimmed.replace(/^(?:\.\/)+/, '').replace(/\/+$/, '');
+  if (!cleaned || cleaned === '.') { if (allowEmpty) return ''; throw new HttpError(400, '路径不能为空'); }
   const segs = cleaned.split('/');
   if (segs.some(s => !s || s === '.' || s === '..' || isProtectedInternalSegment(s))) throw new HttpError(400, '路径包含越界或受保护目录（如 ..、.git、.bin）');
   return segs.join('/');
 }
+const optRelPath = (v: unknown): string => {
+  if (v === undefined || v === null) return '';
+  if (typeof v !== 'string') throw new HttpError(400, '路径参数必须为字符串');
+  return normalizeRelPath(v, true);
+};
 
 function truncateUtf8(text: string, maxBytes: number): { text: string; truncated: boolean } {
   const buf = Buffer.from(text, 'utf8');
@@ -167,13 +174,17 @@ export class McpInboundTools {
 
   private async readProjectText(project: Project, path: string): Promise<string> {
     if (this.context.workspaces.isClientDirect(project)) {
-      const slice = await this.context.clientWorkspaceAdapter.readSlice(project.dev_host_id, project.remote_path, path, 0, MAX_WRITE_BYTES);
-      if (slice.isBinary) throw new HttpError(400, '目标文件为二进制文件，不支持文本读取');
-      return slice.buffer.toString('utf8');
+      const file = await this.context.clientWorkspaceAdapter.readFile(project.dev_host_id, project.remote_path, path);
+      if (file.binary || file.content === undefined) throw new HttpError(400, '目标文件为二进制或超过 1 MiB 文本读取限制');
+      return file.content;
     }
-    const file = await this.context.workspaces.file(project, path);
-    if (file.binary || file.content === undefined) throw new HttpError(400, '目标文件为二进制或超过 1 MiB 文本读取限制');
-    return file.content;
+    const raw = await this.context.workspaces.rawFile(project, path, { followLinks: false });
+    try {
+      if (raw.size > MAX_WRITE_BYTES) throw new HttpError(400, '目标文件超过 1 MiB 文本读取限制');
+      const buf = await ('readFile' in raw.handle ? raw.handle.readFile() : Promise.reject(new Error('无法读取文件句柄')));
+      if (buf.includes(0)) throw new HttpError(400, '目标文件为二进制文件，不支持文本读取');
+      return buf.toString('utf8');
+    } finally { await raw.handle.close(); }
   }
 
   private async writeLocalAndFlush(project: Project, rel: string, buf: Buffer) {
@@ -209,19 +220,10 @@ export class McpInboundTools {
   }
 
   private buildSpecs(): InboundToolSpec[] {
-    const ctx = this.context;
-    const ro: McpToolAnnotations = { readOnlyHint: true };
-    const rw: McpToolAnnotations = { readOnlyHint: false, destructiveHint: true };
+    const ctx = this.context, ro: McpToolAnnotations = { readOnlyHint: true }, rw: McpToolAnnotations = { readOnlyHint: false, destructiveHint: true };
     const proj = (pat: AuthenticatedMcpPat, args: Record<string, unknown>) => assertPatProjectAccess(ctx, pat, str(args.projectId, 'projectId'));
-    const jobName = (args: Record<string, unknown>) => {
-      const name = str(args.name, 'name', 64);
-      if (!JOB_NAME_RE.test(name)) throw new HttpError(400, '无效的作业名称');
-      return name;
-    };
-    const readGit = (pat: AuthenticatedMcpPat, args: Record<string, unknown>) => {
-      const project = proj(pat, args);
-      return ctx.workspaces.git(pat.userId, hostFor(ctx, project.dev_host_id, pat.userId), project);
-    };
+    const jobName = (args: Record<string, unknown>) => { const n = str(args.name, 'name', 64); if (!JOB_NAME_RE.test(n)) throw new HttpError(400, '无效的作业名称'); return n; };
+    const readGit = (pat: AuthenticatedMcpPat, args: Record<string, unknown>) => { const p = proj(pat, args); return ctx.workspaces.git(pat.userId, hostFor(ctx, p.dev_host_id, pat.userId), p); };
     const tool = (
       name: string, scope: McpPatScope, description: string, inputSchema: Record<string, unknown>,
       run: InboundToolSpec['run'], annotations?: McpToolAnnotations,
@@ -236,8 +238,8 @@ export class McpInboundTools {
         })),
       }), ro),
       tool('list_files', 'read', '列出项目目录下的文件和子目录', sObj({ ...pId, path: S }, ['projectId']), async (pat, args) => {
-        const project = proj(pat, args), rel = optStr(args.path) ?? '';
-        return ctx.workspaces.isClientDirect(project) ? ctx.clientWorkspaceAdapter.listFiles(project.dev_host_id, project.remote_path, rel) : ctx.workspaces.files(project, rel);
+        const project = proj(pat, args), rel = optRelPath(args.path);
+        return ctx.workspaces.isClientDirect(project) ? ctx.clientWorkspaceAdapter.listFiles(project.dev_host_id, project.remote_path, rel) : ctx.workspaces.files(project, rel, { followLinks: false });
       }, ro),
       tool('read_file', 'read', '按行范围读取项目内文本文件（单次上限 256 KiB）', sObj({ ...pId, path: S, offset: I(1, 1_000_000), limit: I(1, 5000) }, ['projectId', 'path']), async (pat, args) => {
         const rel = normalizeRelPath(str(args.path, 'path'));
@@ -248,8 +250,7 @@ export class McpInboundTools {
         return { path: rel, content: capped.text, totalLines: lines.length, startLine: start, endLine, truncated: capped.truncated || endLine < lines.length };
       }, ro),
       tool('glob_files', 'read', '按 glob 通配符在项目内查找文件', sObj({ ...pId, pattern: S, cwd: S, maxResults: I(1, 1000) }, ['projectId', 'pattern']), async (pat, args) => {
-        const project = proj(pat, args), pattern = str(args.pattern, 'pattern', 512), maxResults = optInt(args.maxResults, 200, 1, 1000);
-        const cwd = optStr(args.cwd) ? normalizeRelPath(optStr(args.cwd)!, true) : '';
+        const project = proj(pat, args), pattern = str(args.pattern, 'pattern', 512), maxResults = optInt(args.maxResults, 200, 1, 1000), cwd = optRelPath(args.cwd);
         if (ctx.workspaces.isClientDirect(project)) return ctx.clientWorkspaceAdapter.glob(project.dev_host_id, { root: project.remote_path, pattern, ...(cwd ? { cwd } : {}), maxResults });
         const matcher = globToRegExp(pattern.includes('/') ? pattern : `**/${pattern}`), matches: string[] = [];
         const truncated = await walkLocalFiles(project.local_path, cwd, rel => {
@@ -261,7 +262,7 @@ export class McpInboundTools {
       }, ro),
       tool('grep_files', 'read', '在项目内按正则表达式搜索文件内容', sObj({ ...pId, pattern: S, path: S, glob: S, caseInsensitive: B, maxResults: I(1, 500) }, ['projectId', 'pattern']), async (pat, args) => {
         const project = proj(pat, args), pattern = str(args.pattern, 'pattern', 512), fileGlob = optStr(args.glob, 256);
-        const relBase = optStr(args.path) ? normalizeRelPath(optStr(args.path)!, true) : '', caseInsensitive = Boolean(args.caseInsensitive), maxResults = optInt(args.maxResults, 100, 1, 500);
+        const relBase = optRelPath(args.path), caseInsensitive = Boolean(args.caseInsensitive), maxResults = optInt(args.maxResults, 100, 1, 500);
         if (ctx.workspaces.isClientDirect(project)) return ctx.clientWorkspaceAdapter.grep(project.dev_host_id, { root: project.remote_path, pattern, ...(relBase ? { path: relBase } : {}), ...(fileGlob ? { glob: fileGlob } : {}), caseInsensitive, maxResults });
         let regex: RegExp;
         try { regex = new RegExp(pattern, caseInsensitive ? 'i' : ''); } catch { throw new HttpError(400, '无效的正则表达式'); }
@@ -269,9 +270,9 @@ export class McpInboundTools {
         const matches: Array<{ path: string; line: number; text: string }> = [];
         const truncated = await walkLocalFiles(project.local_path, relBase, async rel => {
           if (globRe && !globRe.test(rel)) return true;
-          const file = await ctx.workspaces.file(project, rel).catch(() => null);
-          if (!file || file.binary || file.content === undefined) return true;
-          const lines = file.content.split('\n');
+          const content = await this.readProjectText(project, rel).catch(() => null);
+          if (content === null) return true;
+          const lines = content.split('\n');
           for (let i = 0; i < lines.length; i++) {
             if (regex.test(lines[i]!)) { matches.push({ path: rel, line: i + 1, text: lines[i]!.slice(0, 500) }); if (matches.length >= maxResults) return false; }
           }
@@ -332,7 +333,7 @@ export class McpInboundTools {
       tool('delete_memory', 'write', '删除项目的指定持久记忆条目', sObj({ ...pId, key: S }, ['projectId', 'key']),
         async (pat, args) => { const key = str(args.key, 'key', 64); return { key, deleted: this.memories.remove(proj(pat, args).id, key) }; }, rw),
       tool('exec_command', 'exec', '在项目工作目录执行单条前景命令（超时上限 120s，输出截断 128 KiB）', sObj({ ...pId, command: S, cwd: S, timeoutSec: I(1, 120) }, ['projectId', 'command']), async (pat, args, signal) =>
-        this.runExecCommand(pat, proj(pat, args), str(args.command, 'command', 16 * 1024), optStr(args.cwd) ? normalizeRelPath(optStr(args.cwd)!, true) : '', optInt(args.timeoutSec, 60, 1, 120) * 1000, signal), rw),
+        this.runExecCommand(pat, proj(pat, args), str(args.command, 'command', 16 * 1024), optRelPath(args.cwd), optInt(args.timeoutSec, 60, 1, 120) * 1000, signal), rw),
       tool('stop_project_job', 'exec', '停止项目指定的后台作业', sObj({ ...pId, name: S }, ['projectId', 'name']), async (pat, args) => {
         const name = jobName(args); await this.jobs().stop(pat.userId, proj(pat, args).id, name); return { ok: true, name };
       }, rw),
