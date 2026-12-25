@@ -27,6 +27,13 @@ export interface ClientGlobResult { matches: string[]; truncated?: boolean }
 export interface ClientGrepResult { matches: Array<{ path: string; line: number; text: string }>; truncated?: boolean }
 export interface ClientExecResult { exitCode: number; stdout: string; stderr: string; timedOut?: boolean; backgroundTaskId?: string }
 export interface ClientPtyHandle { ptyId: string; stream: MuxStream }
+export interface ClientMcpSpawnParams {
+  command: string;
+  args: string[];
+  cwd?: string;
+  root?: string;
+  env?: Record<string, string>;
+}
 export interface ClientRawFileHandle {
   handle: { createReadStream(range?: { start: number; end: number }): Readable; close(): Promise<void> };
   actualPath: string; size: number; mtime: number;
@@ -390,5 +397,22 @@ export class ClientWorkspaceAdapter {
 
   async closePty(hostId: string, params: { ptyId: string; streamId: number }): Promise<void> {
     await this.registry.callRpc(hostId, 'pty.close', params).catch(() => undefined);
+  }
+
+  async openMcpStream(hostId: string, params: ClientMcpSpawnParams, signal?: AbortSignal): Promise<MuxStream> {
+    try {
+      return await this.registry.openStream(hostId, 'mcp.spawn', {
+        command: params.command,
+        args: params.args,
+        ...(params.cwd !== undefined ? { cwd: params.cwd } : {}),
+        ...(params.root !== undefined ? { root: params.root } : {}),
+        ...(params.env !== undefined ? { env: params.env } : {}),
+      }, signal);
+    } catch (error) {
+      if (error instanceof RpcError && error.code === 'METHOD_NOT_FOUND') {
+        throw new HttpError(501, '当前桌面客户端版本较旧，不支持本地 stdio MCP，请升级客户端守护进程');
+      }
+      throw error;
+    }
   }
 }

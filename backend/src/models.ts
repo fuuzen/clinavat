@@ -117,10 +117,14 @@ export interface Session {
   review_peer?: 0 | 1;
   /** Set on a member of a Clinavat /swarm session so it receives swarm_post / swarm_read tools. */
   swarm_id?: string | null;
+  /** Optional explicit MCP server IDs for this session (JSON string[]); NULL follows project defaults. */
+  mcp_servers_json?: string | null;
 }
 export interface AgentProfile {
   id: string; user_id: string; name: string; engine: AgentEngine | null; slot_id: string | null; model: string | null;
-  reasoning_effort: string | null; service_tier: string | null; access: 'read' | 'write'; instructions: string | null; created_at: string;
+  reasoning_effort: string | null; service_tier: string | null; access: 'read' | 'write'; instructions: string | null;
+  mcp_servers_json?: string | null;
+  created_at: string;
 }
 export interface AgentProfileView extends AgentProfile {
   builtIn: boolean;
