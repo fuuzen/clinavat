@@ -2,6 +2,7 @@ import type { RefObject } from "react";
 import { api, errorText, post } from "../../api";
 import { engineProfiles } from "../../engines";
 import type { AccountSelection, AgentBehavior, AgentSelection, InputMode, PermissionMode, Project, Session } from "../../types";
+import { flushDraftSessionMcp } from "../mcp/api";
 import { clearComposerDraft, getComposerDraftKey, moveComposerDraft, readComposerDraft } from "./composer/draftStorage";
 import type { ComposerImage } from "./composer/imageAttachments";
 import type { usePendingSends } from "./usePendingSends";
@@ -48,6 +49,7 @@ export function createMessageSender(options: MessageSenderOptions) {
           ...(systemPromptId !== undefined ? { systemPromptId } : {}),
           ...agentSelection, permissionMode, ...behavior, title: content.trim().slice(0, 40) || "图片",
         });
+        await flushDraftSessionMcp(originProjectId, target.id).catch(() => undefined);
         moveComposerDraft(originDraftKey, getComposerDraftKey(userId, originProjectId, target.id),
           request === options.request.current ? undefined : submittedDraft);
         pending.useSession(target.id);

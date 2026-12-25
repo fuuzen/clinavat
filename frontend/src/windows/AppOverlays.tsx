@@ -5,6 +5,7 @@ import { ConfirmDialog, RenameDialog } from "../components/Dialogs";
 import HostDialog from "../components/hosts/HostDialog";
 import ProjectDialog from "../components/projects/ProjectDialog";
 import ProjectMemoryDialog from "../components/projects/ProjectMemoryDialog";
+import ProjectMcpDialog from "../components/mcp/ProjectMcpDialog";
 import ProjectJobsDialog from "../components/projects/ProjectJobsDialog";
 import SyncRulesDialog from "../components/projects/SyncRulesDialog";
 import WorktreeSetupDialog from "../components/projects/WorktreeSetupDialog";
@@ -25,6 +26,7 @@ export type AppDialog =
   | { type: "rename"; session: Session }
   | { type: "discussion"; project: Project }
   | { type: "memory"; project: Project }
+  | { type: "project-mcp"; project: Project }
   | { type: "jobs"; project: Project }
   | { type: "worktree"; project: Project }
   | { type: "sync"; project: Project; host?: DevHost }
@@ -46,6 +48,7 @@ interface Props {
   onOpenSession: (session: ArchivedSessionItem) => void;
   onRestoreSession: (session: Session) => Promise<boolean>;
   onSessionDeleted: (sessionId: string) => void;
+  onOpenSettings?: (tab?: SettingsTab) => void;
 }
 
 export default function AppOverlays({
@@ -63,6 +66,7 @@ export default function AppOverlays({
   onOpenSession,
   onRestoreSession,
   onSessionDeleted,
+  onOpenSettings,
 }: Props) {
   return (
     <>
@@ -166,6 +170,14 @@ export default function AppOverlays({
           onClose={onCloseDialog}
           onNotice={onNotice}
           onChanged={() => broadcastWindowEvent({ type: "memory-changed", projectId: dialog.project.id })}
+        />
+      )}
+      {dialog?.type === "project-mcp" && (
+        <ProjectMcpDialog
+          project={dialog.project}
+          onClose={onCloseDialog}
+          onNotice={onNotice}
+          onManageMcp={onOpenSettings ? () => onOpenSettings("mcp") : undefined}
         />
       )}
       {dialog?.type === "jobs" && (

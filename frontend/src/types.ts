@@ -85,6 +85,8 @@ export interface Session {
   orchestration_mode?: OrchestrationMode | null;
   /** How far a Super Agent may read the project on its own. */
   super_read_mode?: SuperReadMode;
+  /** Explicit per-session MCP server IDs override as JSON array; null inherits project defaults. */
+  mcp_servers_json?: string | null;
   /** Latest prompt context tokens and context window reported by the CLI. */
   last_context_tokens?: number;
   last_context_window?: number;

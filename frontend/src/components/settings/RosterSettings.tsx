@@ -5,6 +5,7 @@ import { agentEngines, engineLabel, engineProfiles, type AgentEngine } from "../
 import type { AgentModel, AgentProfile, Overview } from "../../types";
 import { effortName } from "../chat/ReasoningEffortControl";
 import { serviceTierName, serviceTierSupported, standardServiceTier } from "../chat/ServiceTierControl";
+import { RosterMcpField } from "../mcp/ProjectMcpDialog";
 
 interface AgentSettingsCatalogs {
   catalogs: Record<AgentEngine, { models: AgentModel[] }>;
@@ -22,10 +23,11 @@ type Draft = {
   serviceTier: string;
   access: "read" | "write";
   instructions: string;
+  mcpServers: string[] | null;
 };
 
 const blank = (engine: AgentEngine | ""): Draft => ({
-  name: "", engine, slotId: "", model: "", reasoningEffort: "", serviceTier: "", access: "read", instructions: "",
+  name: "", engine, slotId: "", model: "", reasoningEffort: "", serviceTier: "", access: "read", instructions: "", mcpServers: null,
 });
 
 function autoEngineLabel(profile: Pick<AgentProfile, "preferCrossEngine">): string {
@@ -62,6 +64,7 @@ export default function RosterSettings({ overview, onChanged }: { overview: Over
       serviceTier: engine && engineProfiles[engine].serviceTier ? draft.serviceTier.trim() || null : null,
       access: draft.access,
       instructions: draft.instructions.trim() || null,
+      mcpServers: draft.mcpServers,
     };
     try {
       await api(draft.id ? `/agent-profiles/${draft.id}` : "/agent-profiles", {
@@ -133,6 +136,7 @@ export default function RosterSettings({ overview, onChanged }: { overview: Over
           profile.service_tier ? `速度 ${serviceTierName(profile.service_tier)}` : null,
           profile.access === "read" ? "只读" : "可写",
           profile.slot_id ? overview.slots.find((slot) => slot.id === profile.slot_id)?.label : null,
+          profile.mcpServers != null ? `MCP ×${profile.mcpServers.length}` : null,
         ].filter(Boolean).join(" · ");
         const rolePreview = profile.builtIn && !profile.customized && profile.summary
           ? profile.summary
@@ -169,6 +173,7 @@ export default function RosterSettings({ overview, onChanged }: { overview: Over
                 serviceTier: profile.service_tier ?? "",
                 access: profile.access,
                 instructions: profile.instructions ?? "",
+                mcpServers: profile.mcpServers ?? null,
               })}
             >
               <Pencil size={13} />
@@ -346,6 +351,11 @@ export default function RosterSettings({ overview, onChanged }: { overview: Over
               )}
             </>
           )}
+          <RosterMcpField
+            value={draft.mcpServers}
+            disabled={saving}
+            onChange={(mcpServers) => setDraft({ ...draft, mcpServers })}
+          />
           <label>
             角色说明
             <textarea

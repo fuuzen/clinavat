@@ -297,6 +297,7 @@ export default function SessionWindow({ target, overview, setOverview, onRefresh
         onSlotChange={changeSlot}
         onSystemPromptChange={changeSystemPrompt}
         onManageSystemPrompts={() => openDetachedWindow({ kind: "settings", tab: "custom-api" })}
+        onManageMcp={() => openDetachedWindow({ kind: "settings", tab: "mcp" })}
         onPause={runControl.pause}
         onResume={runControl.resume}
         onRestore={restoreSession}

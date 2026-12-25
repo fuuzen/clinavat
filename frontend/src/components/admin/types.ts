@@ -7,6 +7,7 @@ export type AdminTab =
   | "users"
   | "slots"
   | "gateway"
+  | "mcp"
   | "questions"
   | "usage";
 

@@ -10,6 +10,7 @@ import type {
   Session,
 } from "../../../types";
 import ChatComposer, { type ComposerHandle } from "../ChatComposer";
+import McpSessionPicker from "../../mcp/McpSessionPicker";
 import { parseBtwInput } from "../native/btwTypes";
 import type { ComposerCommand } from "./commands";
 import { clearComposerDraft } from "./draftStorage";
@@ -66,6 +67,7 @@ interface Props {
   onPause: () => void;
   onResume: () => void;
   onScrollToBottom: () => void;
+  onManageMcp?: () => void;
   onNotice: (message: string, kind?: "error" | "success") => void;
   children: ReactNode;
 }
@@ -232,6 +234,13 @@ export default function ConversationComposer(props: Props) {
       onClearArmedWorkflow={props.onClearArmedWorkflow}
     >
       {props.children}
+      <McpSessionPicker
+        projectId={props.project.id}
+        sessionId={props.session?.id}
+        disabled={props.maintenance || props.active || props.controlsBlocked}
+        onNotice={props.onNotice}
+        onManage={props.onManageMcp}
+      />
     </ChatComposer>
   );
 }
