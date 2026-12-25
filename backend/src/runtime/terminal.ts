@@ -1,34 +1,21 @@
-import { randomUUID, timingSafeEqual } from 'node:crypto';
-import type { Socket } from 'node:net';
+import { randomUUID } from 'node:crypto';
 import { StringDecoder } from 'node:string_decoder';
-import { Client, type ClientChannel } from 'ssh2';
+import type { ClientChannel } from 'ssh2';
 import type { WebSocket } from 'ws';
 import type { ClientPtyHandle } from '../client-host/workspace-adapter.js';
-import type { DevHostApprovalStore } from './dev-host-approvals.js';
 import { attachLocalTerminal } from './local-terminal.js';
 import { remoteCommand } from './remote-paths.js';
 import { SshManager } from './ssh.js';
-import { endpointAddress } from './ssh-probe.js';
-import { dialAuthorizedTcp, type SshTargetPolicy } from './target-policy.js';
+import {
+  dialSsh2Client, revokeSsh2Sockets,
+  type DialedSsh2Connection, type Ssh2RevokeFilter, type Ssh2SecurityOptions,
+} from './ssh2-dialer.js';
 import { assertHostOwner, assertSshHost, type DevHost, type WorkspaceProject } from './types.js';
 import { WorkspaceManager } from './workspace.js';
 
-export interface TerminalRevokeFilter {
-  userId?: string;
-  devHostId?: string;
-  pinnedIp?: string;
-  port?: number;
-}
+export type TerminalRevokeFilter = Ssh2RevokeFilter;
+export type TerminalSecurityOptions = Ssh2SecurityOptions;
 
-export interface TerminalSecurityOptions {
-  policy: SshTargetPolicy;
-  approvals: DevHostApprovalStore;
-  requirePrivateApproval: boolean;
-  isUserActive?: (userId: string) => boolean;
-}
-
-const privateApprovalRequiredMessage =
-  '该内网开发机尚未获得管理员审批，请联系管理员在「网关 / 内网开发机审批」面板批准后再打开终端';
 const userUnavailableMessage = '用户账号已停用或不存在，无法打开终端';
 
 interface ActiveTerminalSocket {
@@ -37,14 +24,14 @@ interface ActiveTerminalSocket {
   devHostId: string;
   pinnedIp?: string;
   port?: number;
-  rawSocket?: Socket;
   revoke: (reason?: string) => void;
 }
 
 const activeTerminals = new Map<string, ActiveTerminalSocket>();
 
-/** Disconnects matching active Web terminal TCP sockets immediately. */
+/** Disconnects matching active Web terminal and SSH2 sockets immediately. */
 export function revokeSockets(filter: TerminalRevokeFilter, reason = '开发机连接授权已变更，终端已断开'): number {
+  let count = revokeSsh2Sockets(filter, reason);
   const matched: ActiveTerminalSocket[] = [];
   for (const entry of activeTerminals.values()) {
     if (filter.userId !== undefined && entry.userId !== filter.userId) continue;
@@ -56,8 +43,9 @@ export function revokeSockets(filter: TerminalRevokeFilter, reason = '开发机�
   for (const entry of matched) {
     activeTerminals.delete(entry.id);
     entry.revoke(reason);
+    count++;
   }
-  return matched.length;
+  return count;
 }
 
 async function attachClientTerminal(
@@ -206,12 +194,8 @@ export async function attachTerminal(
   }
   assertSshHost(host);
 
-  const client = new Client();
-  const jumpHosts = ssh.jumpHosts(host);
-  const jumpClients: Client[] = [];
-  const tunnels: ClientChannel[] = [];
-  const terminalId = randomUUID();
-  let rawSocket: Socket | undefined;
+  const abort = new AbortController();
+  let connection: DialedSsh2Connection | undefined;
   let channel: ClientChannel | undefined;
   let closed = false;
   let bytes = 0;
@@ -228,12 +212,9 @@ export async function attachTerminal(
   const shutdown = () => {
     if (closed) return;
     closed = true;
-    activeTerminals.delete(terminalId);
+    abort.abort();
     channel?.close();
-    client.end();
-    for (let i = tunnels.length - 1; i >= 0; i--) tunnels[i]!.destroy();
-    for (let i = jumpClients.length - 1; i >= 0; i--) jumpClients[i]!.end();
-    if (rawSocket && !rawSocket.destroyed) rawSocket.destroy();
+    connection?.close();
   };
   socket.once('close', shutdown);
   socket.once('error', shutdown);
@@ -256,163 +237,67 @@ export async function attachTerminal(
   });
 
   try {
-    const firstHop = jumpHosts[0] ?? host;
-    const classified = await security.policy.classifyTarget(firstHop.host, firstHop.port);
-    const assertStillAuthorized = () => {
-      if (security.isUserActive && !security.isUserActive(userId)) {
-        throw new Error(userUnavailableMessage);
-      }
-      if (security.requirePrivateApproval && classified.kind === 'private'
-        && !security.approvals.findApproved(userId, classified.pinnedIp, classified.port)) {
-        throw new Error(privateApprovalRequiredMessage);
-      }
-    };
-    assertStillAuthorized();
-
-    await workspaces.flush(project);
-    const [privateKey, hostKeys, jumpCredentials] = await Promise.all([
-      ssh.terminalIdentity(userId, host), ssh.knownHostKeys(userId, host),
-      Promise.all(jumpHosts.map(async jump => ({
-        jump,
-        privateKey: await ssh.terminalIdentity(userId, jump),
-        hostKeys: await ssh.knownHostKeys(userId, jump),
-      }))),
-    ]);
-    if (!hostKeys.length) throw new Error('请先验证开发机 SSH 连接和主机密钥');
-    for (let i = 0; i < jumpCredentials.length; i++) {
-      if (!jumpCredentials[i]!.hostKeys.length) {
-        const label = jumpCredentials.length > 1 ? `第 ${i + 1} 级跳板机` : '跳板机';
-        throw new Error(`请先验证${label} SSH 连接和主机密钥`);
-      }
-    }
-    if (closed) return;
-
-    await security.policy.assertNotDenied(classified.pinnedIp);
-    assertStillAuthorized();
-
-    const dialed = await dialAuthorizedTcp(classified.pinnedIp, classified.port, 15_000);
-    rawSocket = dialed;
-    if (closed) { dialed.destroy(); return; }
-    // Re-check approval and user status synchronously after dial to close the TOCTOU window before registration.
-    try {
-      assertStillAuthorized();
-    } catch (error) {
-      dialed.destroy();
-      throw error;
-    }
-    activeTerminals.set(terminalId, {
-      id: terminalId,
+    connection = await dialSsh2Client({
       userId,
-      devHostId: host.id,
-      pinnedIp: classified.pinnedIp,
-      port: classified.port,
-      rawSocket: dialed,
-      revoke: reason => {
+      host,
+      ssh,
+      security,
+      signal: abort.signal,
+      beforeDial: () => workspaces.flush(project),
+      onRevoke: reason => {
         if (reason) send({ type: 'error', message: reason });
         if (socket.readyState === 1) socket.close(1008, '连接授权已撤销');
         shutdown();
       },
-    });
-    dialed.once('close', () => { activeTerminals.delete(terminalId); });
-
-    client.on('error', error => {
-      send({ type: 'error', message: error.message });
-      socket.close(1011, 'SSH 连接错误');
-      shutdown();
-    });
-    client.on('close', () => {
-      if (!closed) socket.close(1000, 'SSH 已断开');
-      shutdown();
-    });
-    client.on('ready', () => {
-      if (closed) { client.end(); return; }
-      client.exec(remoteCommand(project), {
-        pty: { term: 'xterm-256color', cols: 100, rows: 30 },
-      }, (error, stream) => {
-        if (error) {
-          send({ type: 'error', message: error.message });
-          socket.close(1011, '无法启动远端终端');
-          shutdown();
-          return;
+      onError: (error, label) => {
+        send({ type: 'error', message: error.message });
+        if (socket.readyState === 1) socket.close(1011, label);
+        shutdown();
+      },
+      onClose: fromJump => {
+        if (!closed && socket.readyState === 1) {
+          socket.close(fromJump ? 1011 : 1000, fromJump ? '跳板机已断开' : 'SSH 已断开');
         }
-        if (closed) { stream.close(); return; }
-        channel = stream;
-        send({ type: 'ready' });
-        stream.setEncoding('utf8');
-        stream.stderr.setEncoding('utf8');
-        stream.on('data', (data: string) => send({ type: 'output', data }));
-        stream.stderr.on('data', (data: string) => send({ type: 'output', data }));
-        stream.on('error', (error: Error) => {
-          send({ type: 'error', message: error.message });
-          socket.close(1011, '终端通道错误');
-          shutdown();
-        });
-        stream.on('close', (code: number | undefined) => {
-          if (closed) return;
-          void workspaces.flush(project).catch(error => send({ type: 'error', message: (error as Error).message })).finally(() => {
-            send({ type: 'exit', code: code ?? 0 });
-            socket.close(1000, '终端已结束');
-            shutdown();
-          });
-        });
-      });
+        shutdown();
+      },
     });
+    if (closed) { connection.close(); return; }
 
-    const connectTarget = (sock: ClientChannel | Socket) => client.connect({
-      sock, username: host.username, privateKey,
-      readyTimeout: 15_000, keepaliveInterval: 30_000, keepaliveCountMax: 3,
-      hostVerifier: (key: Buffer) => hostKeys.some(known => key.length === known.length && timingSafeEqual(key, known)),
-    });
-    const connectJumpHop = (index: number, sock: ClientChannel | Socket) => {
-      if (closed) return;
-      if (index >= jumpCredentials.length) {
-        connectTarget(sock);
+    connection.client.exec(remoteCommand(project), {
+      pty: { term: 'xterm-256color', cols: 100, rows: 30 },
+    }, (error, stream) => {
+      if (error) {
+        send({ type: 'error', message: error.message });
+        if (socket.readyState === 1) socket.close(1011, '无法启动远端终端');
+        shutdown();
         return;
       }
-      const { jump, privateKey: jumpPrivateKey, hostKeys: jumpHostKeys } = jumpCredentials[index]!;
-      const label = jumpCredentials.length > 1 ? `第 ${index + 1} 级跳板机（${endpointAddress(jump)}）` : '跳板机';
-      const nextEndpoint = jumpCredentials[index + 1]?.jump ?? host;
-      const nextLabel = jumpCredentials[index + 1] ? `第 ${index + 2} 级跳板机（${endpointAddress(nextEndpoint)}）` : '开发机';
-      const hopClient = new Client();
-      jumpClients.push(hopClient);
-      hopClient.on('error', error => {
-        send({ type: 'error', message: `${label}连接失败：${error.message}` });
-        socket.close(1011, '跳板机连接错误');
+      if (closed) { stream.close(); return; }
+      channel = stream;
+      send({ type: 'ready' });
+      stream.setEncoding('utf8');
+      stream.stderr.setEncoding('utf8');
+      stream.on('data', (data: string) => send({ type: 'output', data }));
+      stream.stderr.on('data', (data: string) => send({ type: 'output', data }));
+      stream.on('error', (streamError: Error) => {
+        send({ type: 'error', message: streamError.message });
+        if (socket.readyState === 1) socket.close(1011, '终端通道错误');
         shutdown();
       });
-      hopClient.on('close', () => {
-        if (!closed) socket.close(1011, '跳板机已断开');
-        shutdown();
-      });
-      hopClient.on('ready', () => {
-        if (closed) { hopClient.end(); return; }
-        hopClient.forwardOut('127.0.0.1', 0, nextEndpoint.host, nextEndpoint.port, (error, stream) => {
-          if (error) {
-            send({ type: 'error', message: `${label}无法转发到${nextLabel}：${error.message}` });
-            socket.close(1011, '跳板机转发失败');
-            shutdown();
-            return;
-          }
-          if (closed) { stream.destroy(); return; }
-          tunnels.push(stream);
-          stream.on('error', (streamError: Error) => {
-            send({ type: 'error', message: `${label}转发中断：${streamError.message}` });
-            socket.close(1011, '跳板机转发中断');
-            shutdown();
-          });
-          connectJumpHop(index + 1, stream);
+      stream.on('close', (code: number | undefined) => {
+        if (closed) return;
+        void workspaces.flush(project).catch(flushError => send({ type: 'error', message: (flushError as Error).message })).finally(() => {
+          send({ type: 'exit', code: code ?? 0 });
+          if (socket.readyState === 1) socket.close(1000, '终端已结束');
+          shutdown();
         });
       });
-      hopClient.connect({
-        sock, username: jump.username, privateKey: jumpPrivateKey,
-        readyTimeout: 15_000, keepaliveInterval: 30_000, keepaliveCountMax: 3,
-        hostVerifier: (key: Buffer) => jumpHostKeys.some(known => key.length === known.length && timingSafeEqual(key, known)),
-      });
-    };
-    connectJumpHop(0, dialed);
+    });
   } catch (error) {
-    send({ type: 'error', message: (error as Error).message });
-    socket.close(1011, '无法连接开发机');
+    if (!closed) {
+      send({ type: 'error', message: (error as Error).message });
+      if (socket.readyState === 1) socket.close(1011, '无法连接开发机');
+    }
     shutdown();
   }
 }

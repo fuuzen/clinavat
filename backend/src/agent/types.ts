@@ -13,6 +13,7 @@ import type { TokenUsageUpdate, UsageOwner } from '../token-usage/ledger.js';
 import type { SlotModelCatalogs } from './model-catalog.js';
 import type { AgentEngine } from './engines.js';
 import type { OrchestrationMode, SuperReadMode } from './orchestration-tools.js';
+import type { McpClientManager } from '../mcp/client-manager.js';
 
 export type DevHostKind = 'ssh' | 'local' | 'client';
 
@@ -89,6 +90,8 @@ export interface AgentConfig {
   jobs?: { observe(context: AgentContext, payload: unknown): void };
   /** Client workspace RPC bridge for Mode 1 (direct) tools and remote instruction file loading. */
   workspaces?: AgentWorkspaceBridge;
+  /** Outbound MCP server connection pool and tool dispatcher. */
+  mcp?: McpClientManager;
 }
 
 /** A tool the Hub serves to a conversation's CLI; `inputSchema` is a JSON Schema object. */
@@ -160,6 +163,10 @@ export interface AgentContext {
     agent_isolation?: 'shared' | 'worktree' | null;
     review_peer?: number | null;
     swarm_id?: string | null;
+    /** Explicit MCP server IDs for this session (JSON string[]); NULL follows project defaults. */
+    mcp_servers_json?: string | null;
+    /** Deterministic signature of effective external MCP tools so changes invalidate resident CLIs. */
+    mcp_signature?: string | null;
   };
 }
 

@@ -3,6 +3,64 @@ import { engineCheck, engineNullableCheck } from '../agent/engines.js';
 
 export const superReadModeColumn = "TEXT NOT NULL DEFAULT 'overview' CHECK(super_read_mode IN ('off','overview','full'))";
 
+export const mcpSchemaSql = `
+    CREATE TABLE IF NOT EXISTS mcp_settings (
+      id INTEGER PRIMARY KEY CHECK(id=1),
+      enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+      allow_user_remote INTEGER NOT NULL DEFAULT 1 CHECK(allow_user_remote IN (0,1)),
+      allow_user_device_stdio INTEGER NOT NULL DEFAULT 1 CHECK(allow_user_device_stdio IN (0,1)),
+      allow_user_workspace_stdio INTEGER NOT NULL DEFAULT 0 CHECK(allow_user_workspace_stdio IN (0,1)),
+      allow_inbound_server INTEGER NOT NULL DEFAULT 1 CHECK(allow_inbound_server IN (0,1)),
+      max_servers_per_user INTEGER NOT NULL DEFAULT 20,
+      max_tools_per_session INTEGER NOT NULL DEFAULT 60
+    );
+    CREATE TABLE IF NOT EXISTS mcp_servers (
+      id TEXT PRIMARY KEY,
+      owner_user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+      slug TEXT NOT NULL,
+      label TEXT NOT NULL,
+      transport TEXT NOT NULL CHECK(transport IN ('streamable-http','sse','stdio')),
+      target_kind TEXT NOT NULL CHECK(target_kind IN ('remote','client','ssh','workspace')),
+      dev_host_id TEXT REFERENCES dev_hosts(id) ON DELETE SET NULL,
+      url TEXT,
+      command TEXT,
+      args_json TEXT NOT NULL DEFAULT '[]',
+      cwd TEXT,
+      headers_encrypted TEXT,
+      env_encrypted TEXT,
+      approval_policy TEXT NOT NULL DEFAULT 'follow-session' CHECK(approval_policy IN ('follow-session','always-ask','trust-readonly')),
+      enabled_tools_json TEXT,
+      discovered_tools_json TEXT NOT NULL DEFAULT '[]',
+      tools_fingerprint TEXT,
+      discovered_at TEXT,
+      status TEXT NOT NULL DEFAULT 'IDLE' CHECK(status IN ('IDLE','DISABLED')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS mcp_servers_owner ON mcp_servers(owner_user_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS mcp_servers_owner_slug ON mcp_servers(COALESCE(owner_user_id, ''), slug);
+    CREATE TABLE IF NOT EXISTS project_mcp_defaults (
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      server_id TEXT NOT NULL REFERENCES mcp_servers(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY(project_id, server_id)
+    );
+    CREATE TABLE IF NOT EXISTS user_mcp_tokens (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      token_prefix TEXT NOT NULL,
+      token_hash TEXT NOT NULL UNIQUE,
+      scope_projects_json TEXT,
+      scopes_json TEXT NOT NULL DEFAULT '["read"]',
+      expires_at TEXT,
+      revoked_at TEXT,
+      last_used_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS user_mcp_tokens_user ON user_mcp_tokens(user_id);
+`;
+
 export function initializeSchema(db: DatabaseSync): void {
   db.exec(`
     PRAGMA foreign_keys = ON;
@@ -95,7 +153,8 @@ export function initializeSchema(db: DatabaseSync): void {
       model TEXT, reasoning_effort TEXT, service_tier TEXT, permission_mode TEXT NOT NULL DEFAULT 'manual', slot_id TEXT,
       agent_mode TEXT NOT NULL DEFAULT 'normal', role_preset TEXT NOT NULL DEFAULT 'default',
       system_prompt_id TEXT,
-      super_read_mode ${superReadModeColumn}
+      super_read_mode ${superReadModeColumn},
+      mcp_servers_json TEXT
     );
     CREATE TABLE IF NOT EXISTS messages (
       id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -182,6 +241,7 @@ export function initializeSchema(db: DatabaseSync): void {
       id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL,
       engine TEXT ${engineNullableCheck}, slot_id TEXT, model TEXT, reasoning_effort TEXT, service_tier TEXT,
       access TEXT NOT NULL DEFAULT 'read' CHECK(access IN ('read','write')), instructions TEXT,
+      mcp_servers_json TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(user_id,name)
     );
     CREATE TABLE IF NOT EXISTS agent_monitors (
@@ -411,5 +471,6 @@ export function initializeSchema(db: DatabaseSync): void {
       allow_custom_base_url INTEGER NOT NULL DEFAULT 1 CHECK(allow_custom_base_url IN (0,1)),
       default_workspace_egress_node TEXT
     );
+    ${mcpSchemaSql}
   `);
 }

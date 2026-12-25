@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { agentEngines, engineCheck, engineNullableCheck } from '../agent/engines.js';
 import { builtInProfiles } from '../orchestration/profiles/templates.js';
-import { superReadModeColumn } from './schema.js';
+import { mcpSchemaSql, superReadModeColumn } from './schema.js';
 
 export interface MigrationStore {
   get<T>(sql: string, ...params: SQLInputValue[]): T | undefined;
@@ -496,6 +496,9 @@ export function runMigrations(db: DatabaseSync, store: MigrationStore): void {
   addColumn(db, store, 'user_api_providers', 'codex_features_json', 'TEXT');
   addColumn(db, store, 'user_api_providers', 'system_prompt_id', 'TEXT');
   addColumn(db, store, 'sessions', 'system_prompt_id', 'TEXT');
+  db.exec(mcpSchemaSql);
+  addColumn(db, store, 'sessions', 'mcp_servers_json', 'TEXT');
+  addColumn(db, store, 'agent_profiles', 'mcp_servers_json', 'TEXT');
   migrateSlotQuotaLimits(db, store);
   widenEngineChecks(db, store);
   allowNullableAgentProfileEngine(db, store);
