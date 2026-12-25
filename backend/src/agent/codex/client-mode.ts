@@ -39,6 +39,7 @@ export function buildCodexThreadParams(options: {
     config: {
       'features.shell_tool': shell,
       'features.unified_exec': shell,
+      'features.view_image': !isClientDirect(options.context),
       'features.multi_agent': !isSuperAgent(options.context),
       'features.goals': true,
       model_reasoning_summary: 'detailed',

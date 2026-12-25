@@ -3,6 +3,7 @@ import { getPermissionMode } from './permissions.js';
 import { workspacePath } from './environment.js';
 import { clientDirectToolsFor, isClientDirectToolName } from '../client-host/agent-tools.js';
 import { callClientDirectTool } from '../client-host/agent-tool-handlers.js';
+import type { AgentEngine } from './engines.js';
 import type { AgentConfig, AgentContext, HubTool, HubToolResult, RunServices } from './types.js';
 
 /** The namespace of the Hub's tools: Claude Code shows them as mcp__clinavat__<tool>, Codex as clinavat.<tool>. */
@@ -167,6 +168,23 @@ export async function callHubTool(services: RunServices, tool: string, args: unk
   }
 }
 
+function mcpToolContent(result: HubToolResult, engine: AgentEngine) {
+  if (!result.content?.length) return [{ type: 'text', text: result.text }];
+  const items: Array<
+    | { type: 'text'; text: string }
+    | { type: 'image'; data: string; mimeType: string }
+    | { type: 'audio'; data: string; mimeType: string }
+  > = [];
+  for (const item of result.content) {
+    if (item.type === 'text') items.push({ type: 'text', text: item.text });
+    else if (item.type === 'image') items.push({ type: 'image', data: item.data, mimeType: item.mimeType });
+    else if (item.type === 'audio' && engine !== 'claude') {
+      items.push({ type: 'audio', data: item.data, mimeType: item.mimeType });
+    }
+  }
+  return items.length ? items : [{ type: 'text', text: result.text }];
+}
+
 /**
  * Answers one JSON-RPC message for the Hub's MCP server, as Claude Code's in-process server and Antigravity's stdio shim
  * both receive them. Notifications get no reply (undefined).
@@ -184,7 +202,7 @@ export async function answerHubMcp(services: RunServices, message: { id?: unknow
   if (message.method === 'tools/list') return { result: { tools: hubToolsFor(services.config, services.context) } };
   if (message.method === 'tools/call') {
     const result = await callHubTool(services, String(params.name ?? ''), params.arguments ?? {}, signal);
-    return { result: { content: [{ type: 'text', text: result.text }], ...(result.isError ? { isError: true } : {}) } };
+    return { result: { content: mcpToolContent(result, services.context.session.engine), ...(result.isError ? { isError: true } : {}) } };
   }
   return { error: { code: -32601, message: `不支持的 MCP 方法：${String(message.method ?? '')}` } };
 }

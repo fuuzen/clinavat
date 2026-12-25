@@ -14,8 +14,26 @@ import { prepareCodexCustomApi } from './custom-api.js';
 import { CodexSubagents } from './subagents.js';
 import { CodexTurnStream } from './stream.js';
 import { CodexBtwRouter } from '../btw/codex.js';
-import type { AgentPrompt, AgentRun, RunServices } from '../types.js';
+import { CODEX_AUDIO_MIME_TYPES } from '../../client-host/media.js';
+import type { AgentPrompt, AgentRun, HubToolResult, RunServices } from '../types.js';
 import { parseCodexRead } from '../../accounts/usage-parsers.js';
+
+function codexDynamicToolContent(result: HubToolResult) {
+  if (!result.content?.length) return [{ type: 'inputText', text: result.text }];
+  const items: Array<
+    | { type: 'inputText'; text: string }
+    | { type: 'inputImage'; imageUrl: string }
+    | { type: 'inputAudio'; audioUrl: string }
+  > = [];
+  for (const item of result.content) {
+    if (item.type === 'text') items.push({ type: 'inputText', text: item.text });
+    else if (item.type === 'image') items.push({ type: 'inputImage', imageUrl: `data:${item.mimeType};base64,${item.data}` });
+    else if (item.type === 'audio' && CODEX_AUDIO_MIME_TYPES.has(item.mimeType)) {
+      items.push({ type: 'inputAudio', audioUrl: `data:${item.mimeType};base64,${item.data}` });
+    }
+  }
+  return items.length ? items : [{ type: 'inputText', text: result.text }];
+}
 
 export async function startCodex(services: RunServices, prompt: AgentPrompt, signal: AbortSignal): Promise<AgentRun> {
   if (services.context.session.goal && services.context.session.agent_mode === 'plan') {
@@ -129,7 +147,7 @@ export async function startCodex(services: RunServices, prompt: AgentPrompt, sig
       const result = params.namespace === hubToolNamespace
         ? await callHubTool(services, String(params.tool ?? ''), params.arguments ?? {}, AbortSignal.any([signal, turnAbort.signal]))
         : { text: `未知的工具：${String(params.namespace ?? '')}.${String(params.tool ?? '')}`, isError: true };
-      if (!finished) rpc.send({ id: message.id, result: { contentItems: [{ type: 'inputText', text: result.text }], success: !result.isError } });
+      if (!finished) rpc.send({ id: message.id, result: { contentItems: codexDynamicToolContent(result), success: !result.isError } });
       return;
     }
     if (message.id !== undefined && message.method) { await answer(requests); return; }

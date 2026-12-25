@@ -1,7 +1,8 @@
 import type { Readable } from 'node:stream';
 
 export function readJsonLines(stream: Readable, onValue: (value: Record<string, any>) => void, onError: (error: Error) => void) {
-  const maximumLength = 8 * 1024 * 1024;
+  // Accommodates echoed multimodal tool results (up to 15 MiB raw audio/image -> ~20 MiB base64 JSON line).
+  const maximumLength = 32 * 1024 * 1024;
   let buffer = '';
   let closed = false;
   const fail = (error: Error) => {
@@ -24,12 +25,12 @@ export function readJsonLines(stream: Readable, onValue: (value: Record<string, 
     buffer += chunk;
     let separator: number;
     while (!closed && (separator = buffer.indexOf('\n')) !== -1) {
-      if (separator > maximumLength) { fail(new Error('CLI 单条事件超过 8 MiB，已停止会话')); return; }
+      if (separator > maximumLength) { fail(new Error('CLI 单条事件超过 32 MiB，已停止会话')); return; }
       const line = buffer.slice(0, separator);
       buffer = buffer.slice(separator + 1);
       parse(line);
     }
-    if (buffer.length > maximumLength) fail(new Error('CLI 单条事件超过 8 MiB，已停止会话'));
+    if (buffer.length > maximumLength) fail(new Error('CLI 单条事件超过 32 MiB，已停止会话'));
   };
   const onEnd = () => { if (!closed) { parse(buffer); close(); } };
   const close = () => {

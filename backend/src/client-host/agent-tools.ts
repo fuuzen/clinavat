@@ -72,7 +72,7 @@ export const clientToolInputs = {
 };
 
 const descriptions: Record<ClientDirectToolName, string> = {
-  client_read_file: 'Reads a UTF-8 text file directly from the user\'s client machine, with optional line (offset/limit) or byte (byteOffset/maxBytes) slicing.',
+  client_read_file: 'Reads a file directly from the user\'s client machine. Supports UTF-8 text (with optional line offset/limit or byteOffset/maxBytes slicing) as well as images (PNG, JPEG, GIF, WebP) and audio (WAV, MP3, M4A, WebM, OGG, FLAC) returned directly as multimodal content.',
   client_list_dir: 'Lists files and subdirectories in a directory on the user\'s client machine with entry types and file sizes.',
   client_glob: 'Finds files matching a glob pattern inside the client workspace.',
   client_grep: 'Searches file contents inside the client workspace using a regex or text pattern.',

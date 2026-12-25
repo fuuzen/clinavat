@@ -136,12 +136,18 @@ function clientDirectInstructions(context: AgentContext, engine: AgentEngine): s
   const scopeNote = context.session.agent_directory
     ? `Your workspace root is locked to the subdirectory ${JSON.stringify(context.session.agent_directory)}; you cannot access paths outside it.`
     : 'You may pass paths relative to the project root or native absolute paths inside the real client workspace path.';
+  const mediaNote = engine === 'codex'
+    ? `\`${prefix}client_read_file\` directly reads images (PNG, JPEG, GIF, WebP) and audio files (WAV, MP3, M4A, WebM, OGG) from the client machine as multimodal content.`
+    : engine === 'antigravity'
+      ? `\`${prefix}client_read_file\` directly reads images (PNG, JPEG, GIF, WebP) and audio files (WAV, MP3, M4A, WebM, OGG, FLAC) from the client machine as multimodal content.`
+      : `\`${prefix}client_read_file\` directly reads images (PNG, JPEG, GIF, WebP) from the client machine as multimodal content.`;
   return [
     clientOsOverride(context),
     '',
     '## Client Direct Mode',
-    'Built-in local filesystem and shell tools are DISABLED because this sandbox contains no copy of the repository.',
+    'Built-in local filesystem, media viewer, and shell tools are DISABLED because this sandbox contains no copy of the repository.',
     `- Read & search tools: ${readTools}.`,
+    `- Multimodal files: ${mediaNote} Never try built-in local viewers (such as view_image or local Read) for client workspace media.`,
     readOnly
       ? '- You have read-only access: file editing and command execution tools are disabled.'
       : `- Edit & execution tools: ${writeTools}.`,

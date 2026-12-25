@@ -32,6 +32,9 @@ export interface AgentWorkspaceBridge {
   readSlice(hostId: string, root: string, relPath: string, offset?: number, maxBytes?: number): Promise<{
     buffer: Buffer; size: number; mtimeMs: number; isBinary: boolean;
   }>;
+  readBytes(hostId: string, root: string, relPath: string, maxBytes: number, signal?: AbortSignal): Promise<{
+    buffer: Buffer; size: number; mtimeMs: number;
+  }>;
   stat(hostId: string, root: string, relPath: string): Promise<{
     exists: boolean; kind?: 'file' | 'directory' | 'symlink'; size?: number; mtimeMs?: number; isSymlink?: boolean;
   }>;
@@ -93,7 +96,11 @@ export interface AgentConfig {
 
 /** A tool the Hub serves to a conversation's CLI; `inputSchema` is a JSON Schema object. */
 export interface HubTool { name: string; description: string; inputSchema: Record<string, unknown> }
-export interface HubToolResult { text: string; isError?: boolean }
+export type HubToolContentItem =
+  | { type: 'text'; text: string }
+  | { type: 'image'; mimeType: string; data: string; bytes?: number; path?: string }
+  | { type: 'audio'; mimeType: string; data: string; bytes?: number; path?: string };
+export interface HubToolResult { text: string; content?: HubToolContentItem[]; isError?: boolean }
 
 export interface OrchestrationHost {
   toolsFor(context: AgentContext): HubTool[];

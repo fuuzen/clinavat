@@ -8,6 +8,24 @@ const toolItems = ['webSearch', 'commandExecution', 'fileChange', 'mcpToolCall',
 // Mixed actions take the first matching name in this order.
 const readOnlyTools = new Map([['search', 'Search'], ['read', 'Read'], ['listFiles', 'List']]);
 
+/** Formats Codex dynamicToolCall contentItems for UI/history without persisting raw base64 media payloads. */
+function formatDynamicToolContent(items: unknown[]): string {
+  const parts: string[] = [];
+  for (const raw of items) {
+    if (!raw || typeof raw !== 'object') continue;
+    const item = raw as Record<string, unknown>;
+    if (typeof item.text === 'string' && item.text) parts.push(item.text);
+    else if (item.type === 'inputImage' && typeof item.imageUrl === 'string') {
+      const mime = /^data:([^;,]+)/.exec(item.imageUrl)?.[1] ?? 'image';
+      parts.push(`[image: ${mime}]`);
+    } else if (item.type === 'inputAudio' && typeof item.audioUrl === 'string') {
+      const mime = /^data:([^;,]+)/.exec(item.audioUrl)?.[1] ?? 'audio';
+      parts.push(`[audio: ${mime}]`);
+    }
+  }
+  return parts.join('\n').slice(0, 128 * 1024);
+}
+
 /** Read, List, or Search for a command whose every action is read-only, with the parsed actions as its input. */
 function readOnlyCommand(item: Record<string, any>): { tool: string; input: unknown } | undefined {
   const actions: unknown[] = Array.isArray(item.commandActions) ? item.commandActions : [];
@@ -106,7 +124,7 @@ export class CodexSubagents {
       output: collab ? states.map(([id, state]) => `${this.names.get(id) ?? id}：${state.status ?? ''}${state.message ? `\n${state.message}` : ''}`)
         .join('\n\n').slice(0, 128 * 1024) || undefined
         : typeof item.aggregatedOutput === 'string' ? item.aggregatedOutput.slice(0, 128 * 1024)
-          : Array.isArray(item.contentItems) ? item.contentItems.map((content: { text?: unknown }) => String(content.text ?? '')).join('\n').slice(0, 128 * 1024)
+          : Array.isArray(item.contentItems) ? formatDynamicToolContent(item.contentItems)
             : undefined,
       status: item.status === 'declined' ? 'declined'
         : ['cancelled', 'canceled', 'interrupted'].includes(item.status) ? 'interrupted'

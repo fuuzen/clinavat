@@ -465,7 +465,21 @@ export default function clinavatPiExtension(pi) {
         if (!raw) throw new Error("平台工具调用被取消");
         const reply = JSON.parse(raw);
         if (reply.isError) throw new Error(reply.text || "平台工具调用失败");
-        return { content: [{ type: "text", text: String(reply.text ?? "") }] };
+        const blocks = Array.isArray(reply.content) && reply.content.length
+          ? reply.content
+            .map((item) => {
+              if (!item || typeof item !== "object") return null;
+              if (item.type === "image" && typeof item.data === "string" && typeof item.mimeType === "string") {
+                return { type: "image", data: item.data, mimeType: item.mimeType };
+              }
+              if (item.type === "text" && typeof item.text === "string") {
+                return { type: "text", text: item.text };
+              }
+              return null;
+            })
+            .filter(Boolean)
+          : [{ type: "text", text: String(reply.text ?? "") }];
+        return { content: blocks.length ? blocks : [{ type: "text", text: String(reply.text ?? "") }] };
       },
     });
   }

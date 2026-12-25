@@ -1,7 +1,7 @@
 import { agentEnvironment, agentScope, observeProcessClose, terminateProcess, vmProjectRoot, vmWorkingDirectory } from '../environment.js';
 import { RpcClient, type RpcMessage } from '../rpc.js';
 import { getPermissionMode } from '../permissions.js';
-import { isSuperAgent, nativeReadsEnabled } from '../orchestration-tools.js';
+import { isClientDirect, isSuperAgent, nativeReadsEnabled } from '../orchestration-tools.js';
 import type { AgentConfig, AgentContext } from '../types.js';
 import { prepareCodexCustomApi, type CodexCustomApiRuntime } from './custom-api.js';
 export { codexInspectToolsChanged, codexNativeToolsState } from './client-mode.js';
@@ -33,6 +33,7 @@ export function codexServerArguments(context: AgentContext, workspaceDir?: strin
     // Codex models default `default_reasoning_summary` to "none"; opt in explicitly so summaries stream into the turn process.
     '-c', 'model_reasoning_summary="detailed"',
     '-c', `features.shell_tool=${shell}`, '-c', `features.unified_exec=${shell}`, '-c', `features.goals=${goals}`,
+    ...(isClientDirect(context) ? ['-c', 'features.view_image=false'] : []),
     '-c', 'features.shell_snapshot=false', '-c', `features.multi_agent=${isSuperAgent(context) ? 'false' : 'true'}`,
     // Codex's own defaults: OpenAI's cached index, which exposes less to prompt injection, and live pages with full access.
     '-c', `web_search="${webSearch}"`,

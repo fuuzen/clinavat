@@ -60,6 +60,7 @@ export class WorkspaceManager {
     if (!adapter) return undefined;
     return {
       readSlice: (h, r, p, o, m) => adapter.readSlice(h, r, p, o, m),
+      readBytes: (h, r, p, m, s) => adapter.readBytes(h, r, p, m, s),
       stat: (h, r, p) => adapter.stat(h, r, p),
       listFiles: (h, r, p) => adapter.listFiles(h, r, p),
       writeFile: (h, p) => adapter.writeFile(h, p),

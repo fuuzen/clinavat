@@ -141,6 +141,55 @@ export class ClientWorkspaceAdapter {
     };
   }
 
+  /** Reads an entire bounded binary file from the client host using streaming transfer for payloads above 1 MiB. */
+  async readBytes(hostId: string, root: string, relPath: string, maxBytes: number, signal?: AbortSignal): Promise<{
+    buffer: Buffer; size: number; mtimeMs: number;
+  }> {
+    const cleanRel = this.relPathFor(hostId, relPath);
+    const meta = await this.stat(hostId, root, cleanRel);
+    if (!meta.exists || meta.kind !== 'file' || meta.isSymlink) {
+      throw new HttpError(404, '文件不存在或无法访问');
+    }
+    const size = meta.size ?? 0;
+    const mtimeMs = Math.floor(meta.mtimeMs ?? 0);
+    if (size > maxBytes) {
+      throw new HttpError(413, `文件大小（${size} 字节）超过允许上限（${maxBytes} 字节）`);
+    }
+    if (size === 0) return { buffer: Buffer.alloc(0), size: 0, mtimeMs };
+    if (size <= MAX_INLINE_TEXT_BYTES) {
+      const slice = await this.readSlice(hostId, root, cleanRel, 0, size);
+      if (slice.size > maxBytes || slice.buffer.length > maxBytes) {
+        throw new HttpError(413, `文件大小超过允许上限（${maxBytes} 字节）`);
+      }
+      return { buffer: slice.buffer, size: slice.size, mtimeMs: Math.floor(slice.mtimeMs || mtimeMs) };
+    }
+    const raw = await this.openRawFile(hostId, root, cleanRel);
+    const chunks: Buffer[] = [];
+    let total = 0;
+    try {
+      const stream = raw.handle.createReadStream({ start: 0, end: size - 1 });
+      const onAbort = () => stream.destroy(new Error('文件读取已取消'));
+      if (signal?.aborted) onAbort();
+      signal?.addEventListener('abort', onAbort, { once: true });
+      try {
+        for await (const chunk of stream) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          total += buf.length;
+          if (total > maxBytes) {
+            stream.destroy();
+            throw new HttpError(413, `文件大小超过允许上限（${maxBytes} 字节）`);
+          }
+          chunks.push(buf);
+        }
+      } finally {
+        signal?.removeEventListener('abort', onAbort);
+      }
+      return { buffer: Buffer.concat(chunks, total), size: raw.size, mtimeMs: raw.mtime };
+    } finally {
+      await raw.handle.close().catch(() => undefined);
+    }
+  }
+
   async readFile(hostId: string, root: string, relPath: string): Promise<{
     path: string; size: number; mtime: number; binary: boolean; content?: string;
   }> {

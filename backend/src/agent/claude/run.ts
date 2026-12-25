@@ -18,6 +18,34 @@ import type { AgentPrompt, AgentRun, RunServices, RunTask } from '../types.js';
 // How long a CLI told to finish may take, including stopping its background tasks.
 const EXIT_GRACE_MS = 10_000;
 
+/** Formats Claude tool_result content blocks for UI/history without storing raw base64 media data. */
+function formatClaudeToolResult(content: unknown): string {
+  if (typeof content === 'string') return content.slice(0, 128 * 1024);
+  if (!Array.isArray(content)) return JSON.stringify(content ?? '').slice(0, 128 * 1024);
+  const parts: string[] = [];
+  for (const raw of content) {
+    if (!raw || typeof raw !== 'object') {
+      if (raw !== undefined && raw !== null) parts.push(String(raw));
+      continue;
+    }
+    const block = raw as Record<string, unknown>;
+    if (block.type === 'text' && typeof block.text === 'string') {
+      parts.push(block.text);
+    } else if (block.type === 'image') {
+      const source = block.source && typeof block.source === 'object' ? block.source as Record<string, unknown> : undefined;
+      const mime = typeof source?.media_type === 'string' ? source.media_type
+        : typeof block.mimeType === 'string' ? block.mimeType : 'image';
+      parts.push(`[image: ${mime}]`);
+    } else if (block.type === 'audio') {
+      const mime = typeof block.mimeType === 'string' ? block.mimeType : 'audio';
+      parts.push(`[audio: ${mime}]`);
+    } else {
+      parts.push(JSON.stringify(block));
+    }
+  }
+  return parts.join('\n').slice(0, 128 * 1024);
+}
+
 async function transcriptPath(home: string, nativeId: string): Promise<string | undefined> {
   const projects = path.join(home, '.claude', 'projects');
   for (const directory of await readdir(projects, { withFileTypes: true }).catch(() => [])) {
@@ -302,7 +330,7 @@ export async function startClaude(services: RunServices, prompt: AgentPrompt, si
         }
         if (entry.type === 'tool_result') services.event('tool', {
           id: entry.tool_use_id, status: entry.is_error ? 'failed' : 'completed',
-          output: (typeof entry.content === 'string' ? entry.content : JSON.stringify(entry.content ?? '')).slice(0, 128 * 1024),
+          output: formatClaudeToolResult(entry.content),
         });
       }
     }

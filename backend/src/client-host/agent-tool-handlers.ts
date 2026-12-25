@@ -4,6 +4,10 @@ import {
   assertSafeGlobPattern, buildUnifiedDiff, clientToolInputs, effectiveClientRoot, extractPatchPaths,
   formatApprovalCommand, isClientDirectReadTool, resolveClientToolPath, validateCommandEnv, type ClientDirectToolName,
 } from './agent-tools.js';
+import {
+  detectClientMedia, formatMediaBytes, maxBytesForMediaKind, mediaKindHintFromPath,
+  unsupportedMediaReason, type ClientMediaKind, type DetectedClientMedia,
+} from './media.js';
 import { isProtectedInternalSegment } from './path-utils.js';
 
 const DEFAULT_READ_LINES = 400;
@@ -60,12 +64,85 @@ async function approveClientAction(
   if (decision.decision !== 'allow') throw new Error(decision.reason || '用户拒绝了此客户端操作');
 }
 
-async function handleReadFile(services: RunServices, rawArgs: unknown): Promise<HubToolResult> {
+function buildMediaResult(
+  services: RunServices,
+  relPath: string,
+  buffer: Buffer,
+  media: DetectedClientMedia,
+): HubToolResult {
+  const unsupported = unsupportedMediaReason(services.context.session.engine, media, relPath, buffer.length);
+  if (unsupported) return { text: unsupported, isError: true };
+  const label = media.kind === 'image' ? 'image' : 'audio';
+  const summary = `Loaded ${label} ${relPath} (${media.mimeType}, ${formatMediaBytes(buffer.length)}).`;
+  return {
+    text: summary,
+    content: [
+      { type: 'text', text: summary },
+      { type: media.kind, mimeType: media.mimeType, data: buffer.toString('base64'), bytes: buffer.length, path: relPath },
+    ],
+  };
+}
+
+async function tryReadClientMedia(
+  services: RunServices,
+  hostId: string,
+  bridge: AgentWorkspaceBridge,
+  root: string,
+  relPath: string,
+  signal: AbortSignal,
+  hintKind: ClientMediaKind,
+  initialSlice?: { buffer: Buffer; size: number },
+): Promise<HubToolResult | null> {
+  const maxBytes = maxBytesForMediaKind(hintKind);
+  let totalSize = initialSlice?.size;
+  if (totalSize === undefined) {
+    const meta = await bridge.stat(hostId, root, relPath);
+    if (!meta.exists || meta.kind !== 'file' || meta.isSymlink) {
+      throw new Error(`文件不存在或无法访问：${relPath}`);
+    }
+    totalSize = meta.size ?? 0;
+  }
+  if (totalSize === 0) return null;
+  if (totalSize > maxBytes) {
+    const label = hintKind === 'audio' ? '音频' : '图片';
+    const advice = hintKind === 'audio'
+      ? '可先通过 client_exec_command（例如使用 ffmpeg 转码为较小码率的 mp3/ogg 或截取片段）后再读取。'
+      : '可先通过 client_exec_command 缩放或压缩图片后再读取。';
+    return {
+      text: `文件 ${relPath} 为${label}文件（${formatMediaBytes(totalSize)}），超过单次多模态读取上限（${formatMediaBytes(maxBytes)}）。${advice}`,
+      isError: true,
+    };
+  }
+  const fullBuffer = initialSlice && initialSlice.buffer.length >= totalSize
+    ? initialSlice.buffer.subarray(0, totalSize)
+    : (await bridge.readBytes(hostId, root, relPath, maxBytes, signal)).buffer;
+  const detected = detectClientMedia(fullBuffer, relPath);
+  if (!detected) return null;
+  const actualLimit = maxBytesForMediaKind(detected.kind);
+  if (fullBuffer.length > actualLimit) {
+    const label = detected.kind === 'audio' ? '音频' : '图片';
+    return {
+      text: `文件 ${relPath} 为${label}文件（${detected.mimeType}，${formatMediaBytes(fullBuffer.length)}），超过单次多模态读取上限（${formatMediaBytes(actualLimit)}）。`,
+      isError: true,
+    };
+  }
+  return buildMediaResult(services, relPath, fullBuffer, detected);
+}
+
+async function handleReadFile(services: RunServices, rawArgs: unknown, signal: AbortSignal): Promise<HubToolResult> {
   const input = clientToolInputs.client_read_file.parse(rawArgs);
   const { hostId, bridge } = requireBridge(services);
   const target = resolveClientToolPath(services.context, input.path);
   const maxBytes = input.maxBytes ?? DEFAULT_READ_BYTES;
   const baseOffset = input.byteOffset ?? 0;
+
+  if (input.byteOffset === undefined) {
+    const mediaHint = mediaKindHintFromPath(target.relPath);
+    if (mediaHint) {
+      const mediaResult = await tryReadClientMedia(services, hostId, bridge, target.root, target.relPath, signal, mediaHint);
+      if (mediaResult) return mediaResult;
+    }
+  }
 
   if (input.byteOffset !== undefined && input.offset === undefined && input.limit === undefined) {
     const slice = await bridge.readSlice(hostId, target.root, target.relPath, baseOffset, Math.min(MAX_FETCH_BYTES, maxBytes));
@@ -100,7 +177,19 @@ async function handleReadFile(services: RunServices, rawArgs: unknown): Promise<
 
   while (scannedBytes < MAX_LINE_SCAN_BYTES) {
     const slice = await bridge.readSlice(hostId, target.root, target.relPath, cursor, Math.min(MAX_FETCH_BYTES, MAX_LINE_SCAN_BYTES - scannedBytes));
-    if (slice.isBinary) return { text: `文件 ${target.relPath} 为二进制文件（${slice.size} 字节），无法按文本读取。`, isError: true };
+    if (slice.isBinary) {
+      if (cursor === 0 && input.byteOffset === undefined) {
+        const sniffed = detectClientMedia(slice.buffer, target.relPath);
+        if (sniffed) {
+          const mediaResult = await tryReadClientMedia(
+            services, hostId, bridge, target.root, target.relPath, signal, sniffed.kind,
+            { buffer: slice.buffer, size: slice.size },
+          );
+          if (mediaResult) return mediaResult;
+        }
+      }
+      return { text: `文件 ${target.relPath} 为二进制文件（${slice.size} 字节），无法按文本读取。`, isError: true };
+    }
     fileSize = slice.size;
     cursor += slice.buffer.length;
     scannedBytes += slice.buffer.length;
@@ -318,7 +407,7 @@ export async function callClientDirectTool(
   }
   try {
     switch (tool) {
-      case 'client_read_file': return await handleReadFile(services, args);
+      case 'client_read_file': return await handleReadFile(services, args, signal);
       case 'client_list_dir': return await handleListDir(services, args);
       case 'client_glob': return await handleGlob(services, args);
       case 'client_grep': return await handleGrep(services, args);
