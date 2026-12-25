@@ -18,6 +18,7 @@
 - **模型与思考强度**：列表用当前账号从 CLI 读取，只显示该模型支持的强度；选「跟随默认」时，先使用自己在「工作台设置 → 对话默认值」中设定的默认模型和思考强度，再使用 CLI 的默认配置。个人默认值按 Claude Code 和 Codex 分别设置，从自己可用槽位已保存的模型列表中选择，对自己所有未单独选择的对话生效（包括已有对话，下次发送消息时生效）；当前槽位的模型列表中没有该模型或模型不支持该强度时，改用 CLI 默认。列表按槽位保存，首次使用槽位时读取一次，之后开对话、切换项目都直接使用保存的列表，不再启动 CLI。CLI 升级或账号套餐变化后，可在模型菜单中点「刷新模型列表」，或由管理员在槽位卡片上刷新；能使用该槽位的用户和管理员都可以刷新，刷新结果对该槽位的所有用户生效。
 - **权限模式**：见下文[权限模式](#权限模式)。新对话默认为「自动审批」（CLI 原生审核器），可在「工作台设置 → 对话默认值」中为 Claude Code 和 Codex 分别设定自己的默认模式；已有对话保持各自的设置。
 - **工作模式与角色**：Normal / Plan；Codex 还可以选择默认、代码审阅、架构设计三种角色预设。
+- **MCP**：查看当前对话生效的外部 MCP 服务器，或脱离项目默认列表按对话单独开关，见[MCP 服务器与外部接入](#mcp-服务器与外部接入)。
 - **提问**：智能体提问后等待回答的时间，以及无人回答时的处理方式，见[无人回答的提问](#无人回答的提问)。
 
 这些设置按对话保存，从下一轮开始生效，运行中不能修改；提问设置例外，运行中也能修改，从下一个问题开始生效。手机上槽位、权限、工作模式和提问按钮只显示图标。
@@ -230,6 +231,113 @@ Goal 让 Codex 围绕一个目标自动连续执行多轮，使用 CLI 0.164.0 �
 | YOLO（本系统提供） | 所有进入审批流程的请求直接批准，不经过原生审核器 | 同左，对原生工具的审批都直接批准 |
 
 CLI 自带的自动审核器仍可能拒绝操作。YOLO 不会生成审批卡片。权限模式不影响项目归属、文件同步和命令在哪里执行。
+
+## MCP 服务器与外部接入
+
+Clinavat 支持双向 MCP（Model Context Protocol）：一方面让网页工作台中的四个智能体引擎统一调用外部 MCP 服务器（Outbound），另一方面将工作台内的项目与对话能力通过 `/api/mcp` 暴露给外部 IDE 和 CLI（Inbound）。
+
+### 调用外部 MCP（Outbound）
+
+#### 四级配置与继承顺序
+
+1. **管理面板全局策略与全站共享预设**：管理员在管理面板控制 MCP 总开关（`enabled`）、普通成员能否添加远程 HTTP/SSE 服务器（`allowUserRemote`，默认开启）、能否添加桌面客户端或 SSH 开发机本地 stdio 服务器（`allowUserDeviceStdio`，默认开启）、宿主机进程模式下能否配置工作区本地 stdio 服务器（`allowUserWorkspaceStdio`，默认关闭；`LXD` 隔离模式下普通成员在各自的工作区容器内运行，不受此项限制）、外部 `/api/mcp` 接入开关（`allowInboundServer`，默认开启），以及每位成员的个人服务器上限（`maxServersPerUser`，默认 `20`，上限 `200`）和单对话可注入的外部工具总数上限（`maxToolsPerSession`，默认 `60`，上限 `500`）。管理员配置的**全站共享预设**对全体成员可见且可直接使用（成员不可修改或删除）；全站共享的 `client` / `ssh` stdio 预设不绑定特定开发机，运行时自动跟随项目关联的开发机。
+2. **工作台设置个人服务器**：成员在「工作台设置」中管理个人服务器。每台服务器有唯一标识 `slug`（1–32 位小写字母、数字、`-` 或 `_`，须以字母或数字开头，不含连续双下划线 `__`，保留名 `clinavat` 不可用；个人服务器与全站共享预设同名时优先使用个人配置）。自定义请求头（`headers`）与环境变量（`env`）使用平台主密钥加密保存，接口只返回键名，不回显明文。
+   - **JSON 批量导入**：支持直接粘贴主流客户端的 `{"mcpServers": { ... }}`（或键值对象）配置，自动识别 `url` / `serverUrl`（`type` 或 `transport` 为 `sse` 时设为 `sse`，否则默认 `streamable-http`）和 `command` / `args` / `cwd` / `env`（`stdio`）；重名标识可自动编号重命名或报错。
+   - **工具探测与按工具勾选**：创建或修改服务器后，须先执行**探测工具**。Hub 会短暂连接该服务器完成握手与 `tools/list`，保存工具列表并计算定义指纹；只有状态为启用且已探测出可用工具的服务器才会注入对话。服务器暴露的工具较多或超出单对话上限时，可按工具勾选启用子集，减少上下文占用。
+3. **项目默认服务器**：在项目中勾选默认启用的全局或个人 MCP 服务器（见[项目默认 MCP 服务器](projects.md#项目默认-mcp-服务器)），该项目下未单独覆盖的对话自动继承。
+4. **对话底部快捷开关与子智能体继承**：对话默认继承项目默认列表（`inherit`），也可在输入框底部切换为该对话的自定义列表（`custom`）。主智能体派生的子对话若未显式自定义列表，优先采用所选**智能体名册角色**绑定的 MCP 服务器；若名册角色也未指定，则仅从主对话（或主项目默认）中继承审批策略设为「只读工具自动放行」（`trust-readonly`）的服务器。
+
+#### 三种传输与四种运行位置
+
+| 传输协议 | 运行位置（`targetKind`） | 说明 |
+| --- | --- | --- |
+| `streamable-http` | 远程服务（`remote`） | 标准 MCP Streamable HTTP（协议版本 `2025-06-18`）；若远端在 `initialize` 时返回 HTTP `404` 或 `405`，自动回退为 Legacy SSE；连接关闭时自动发送 `DELETE` 释放 `Mcp-Session-Id`。仅支持 `http://` 或 `https://`，URL 中不能内嵌账号密码，认证凭据请放入加密请求头 |
+| `sse` | 远程服务（`remote`） | Legacy HTTP + SSE（先建立 `GET` 事件流等待 `endpoint` 事件，再向返回的地址 `POST` JSON-RPC 消息） |
+| `stdio` | 桌面客户端本地（`client`） | 经桌面客户端反向通道的 `mcp.spawn` 双工流直接在在线的 Windows / macOS 客户端本机启动子进程（单客户端同时最多 16 个活跃 MCP 进程），默认工作目录为项目在客户端的路径（未关联时为客户端用户主目录），关闭时先发送标准输入 EOF 等待优雅退出再清理进程树 |
+| `stdio` | SSH 开发机本地（`ssh`） | 经独立 `ssh2` 无 PTY 通道（支持跳板机与主机指纹校验）在目标开发机启动，默认工作目录为项目在开发机上的路径；命令、参数与加密环境变量经标准输入首行 JSON 传给远端启动器（依次尝试 `python3`、`node` 或 `bash + jq`）直接 `exec`，不经过远端 Shell 拼接，也不占用 `remote-shell` 与 Mutagen 同步命令锁，断开时整组回收进程 |
+| `stdio` | 工作区本地（`workspace`） | 在 Hub 工作区执行环境中启动：`LXD` 模式下运行在用户专属工作区容器内并按需挂载项目镜像目录（只读会话与 Plan 模式下为只读挂载）；`process` 宿主机模式下直接在宿主机运行、无只读挂载隔离，默认仅管理员可用 |
+
+外部连接由 Hub 按「对话 + 服务器」复用，空闲回收时间跟随 `CLINAVAT_RUNTIME_IDLE_MS`（默认 5 分钟），对话停止、切换设置或更新服务器配置时立即关闭。单次工具调用的文本输出上限为 128 KiB（超出截断），图片与音频 Base64 超过 2 MiB 时转为文本摘要而不内联。
+
+#### 统一网页审批、Rug Pull 告警与只读护栏
+
+所有引擎对外部 MCP 工具的调用均由 Hub 统一拦截审批，网页审批卡片显示工具名为 `mcp.<slug>.<tool>`：
+
+- **审批策略**：
+  - **跟随会话（`follow-session`，默认）**：在「按需审批」「自动接受编辑」「自动审批」权限模式下均弹出网页审批；`Full access` 与 `YOLO` 模式下直接执行。
+  - **总是询问（`always-ask`）**：除 `YOLO` 模式外，即使对话处于 `Full access` 也每次弹出网页审批。
+  - **只读工具自动放行（`trust-readonly`）**：在 Normal 模式下，若该工具在探测快照与实时连接中均显式声明 `annotations.readOnlyHint: true`，则免审批自动放行；未声明只读的工具或在 Plan 模式下仍需网页审批。
+- **Rug Pull 工具定义变更告警**：Hub 在探测工具时对每个工具的名称、描述、参数 Schema 和注解计算确定性 SHA-256 指纹；运行时建立连接（以及收到远端 `notifications/tools/list_changed` 通知）后会再次核对实时指纹。一旦发现工具定义较上次探测发生变化，**无论对话处于何种权限模式（包括 `Full access` 与 `YOLO`）或服务器审批策略如何**，都会强制弹出网页审批，并在参数中附带 `_securityWarning` 提醒核对参数；确认变更合理后可在设置中重新探测以更新指纹。
+- **只读护栏**：在 **Plan 模式**、**只读子智能体**（`access: 'read'`，含审查员、定时巡检员、讨论参与者及名册中的只读角色）与 **Super Agent** 对话中，Hub 在工具注入阶段与执行阶段双重过滤，仅暴露并允许调用显式声明 `annotations.readOnlyHint: true` 的工具；其他工具不会出现在工具列表中，运行时调用也会被直接拦截。对于 `workspace` 本地 stdio，仅在 **LXD 隔离模式**下会将项目镜像目录以只读方式挂载进工作区容器；`process` 宿主机模式下子进程直接访问宿主机文件系统，不具备只读挂载隔离（这也是 `process` 模式下工作区本机 stdio 默认仅对管理员开放的原因之一）。
+
+#### 四引擎行为差异
+
+- **Claude Code**：通过 `--strict-mcp-config` 与控制协议 `sdkMcpServers` 注册为进程内 SDK 服务器，工具名为 `mcp__<slug>__<tool>`。受限于控制协议，外部工具返回的音频（`audio`）内容块会转为文本摘要，文本与图片原样传递。修改对话的 MCP 集合后，空闲常驻进程会在下一轮发送前自动退出重启。
+- **Codex**：通过 `app-server` `thread/start` 的 `dynamicTools` 按服务器 `slug` 注册独立命名空间，工具名为 `<slug>.<tool>`，支持文本、图片及受支持格式的音频返回。由于 Codex 原生线程的动态工具集在创建时固定、`thread/resume` 无法增删工具，当对话生效的外部 MCP 工具集签名发生变化时，下次发送消息会**自动续新原生线程**（清除原 `native_session_id` 并携带近期对话历史在新线程继续，网页中的完整历史记录保留）。
+- **Antigravity**：与内置 `clinavat` 编排工具共用本机私有 Unix Socket 工具桥（单次运行随机令牌校验），把外部 MCP `slug` 作为 stdio 垫片挂入 `agy acp`；ACP 自身的权限询问由 Hub 识别接管，统一归并到网页审批流。
+- **Pi（自定义 API）**：启动 CLI 时传入 `--no-mcp` 禁用本地配置，由平台生成的运行时扩展将外部工具清洗为兼容的对象 JSON Schema 后扁平化注册为 `<slug>__<tool>`，回调 Hub 完成审批与调用。
+
+### 作为 MCP 服务器对外暴露（Inbound `/api/mcp`）
+
+Hub 在精确路径 `/api/mcp` 提供标准 MCP Streamable HTTP 服务（协议版本 `2025-06-18`，兼容 `2025-03-26`，支持 `POST`、`GET` SSE 事件流与 `DELETE` 会话释放），方便外部 IDE 和 CLI 安全操作 Clinavat 中的项目与对话。
+
+#### 个人访问令牌（PAT）与四档权限
+
+- **严格 Bearer 认证**：`/api/mcp` 仅接受 `Authorization: Bearer cv_pat_...` 请求头认证，完全忽略浏览器 Cookie 且不依赖网页 Origin 名单，无跨站请求伪造（CSRF）风险。会话空闲 30 分钟自动回收，每位用户最多同时保持 20 个活跃外部 MCP 会话（全站上限 200 个）。
+- **创建、限定与吊销**：在「工作台设置」中创建个人访问令牌，完整令牌明文（形如 `cv_pat_<前缀>_<随机串>`）仅在创建时显示一次，服务端只保存前缀与 SHA-256 哈希。创建时可设置过期时间，并可将可访问范围限定为**指定项目列表**（不限定时可访问本人名下全部可用项目；普通成员仅限 SSH 与桌面客户端项目，本机开发机项目仅管理员可用）。随时吊销令牌、账号被停用或管理员关闭外部接入时，已建立的会话和 SSE 流会立即断开。
+- **四档权限范围（`scopes`）**：`tools/list` 仅返回令牌所含权限对应的工具；站点处于维护模式时，除 `read` 外的写、执行与对话控制工具均会被拒绝。
+
+| 权限档位 | 暴露的工具与资源 |
+| --- | --- |
+| `read`（默认） | `list_projects`、`list_files`、`read_file`（单次上限 256 KiB）、`glob_files`、`grep_files`、`git_status`、`git_diff`、`list_memories`、`read_memory`、`list_project_jobs`、`read_project_job_logs`、`list_sessions`、`get_session_messages`，以及 `clinavat://project/<projectId>/info` 与 `clinavat://project/<projectId>/memory/<key>` 资源读取 |
+| `write` | 文件修改与同步：`write_file`（单次上限 1 MiB）、`edit_file`（均仅接受项目内相对路径，拒绝 `..`、`.git`、`.bin` 等受保护目录，修改后同步到开发机；客户端直连模式直接写入客户端目录）、`sync_project`；项目持久记忆：`write_memory`、`delete_memory`（直接操作 Hub 数据库中的项目记忆键值，不涉及项目文件读写或开发机同步） |
+| `exec` | `exec_command`（在项目对应开发机执行单条前景命令，超时上限 120 秒，输出上限 128 KiB，自动适配 SSH、桌面客户端与管理员本机目录）、`stop_project_job` |
+| `agent` | `list_slots`、`create_session`、`stop_session` |
+
+#### 外部客户端接入示例
+
+将下方示例中的 `https://clinavat.example.com` 替换为你的 Hub 访问地址，`cv_pat_...` 替换为实际创建的个人访问令牌：
+
+**Claude Code**：
+
+```bash
+claude mcp add --transport http clinavat https://clinavat.example.com/api/mcp \
+  --header "Authorization: Bearer cv_pat_..."
+```
+
+**Cursor**（写入 `~/.cursor/mcp.json` 或项目内的 `.cursor/mcp.json`）：
+
+```json
+{
+  "mcpServers": {
+    "clinavat": {
+      "url": "https://clinavat.example.com/api/mcp",
+      "headers": {
+        "Authorization": "Bearer cv_pat_..."
+      }
+    }
+  }
+}
+```
+
+**Claude Desktop**：在支持自定义请求头的 Streamable HTTP 配置中填入上述 `url` 与 `Authorization: Bearer cv_pat_...` 请求头；若本地 `claude_desktop_config.json` 仅支持 `stdio` 启动项，可通过 `mcp-remote` 转发 Streamable HTTP 与认证头：
+
+```json
+{
+  "mcpServers": {
+    "clinavat": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "mcp-remote",
+        "https://clinavat.example.com/api/mcp",
+        "--header",
+        "Authorization: Bearer cv_pat_..."
+      ]
+    }
+  }
+}
+```
 
 ## 执行过程的显示
 

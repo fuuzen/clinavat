@@ -20,7 +20,7 @@ Docker 镜像已内置以上依赖，版本可以通过 `.env` 中的 `CLAUDE_CO
 
 | 变量 | 说明 |
 | --- | --- |
-| `CLINAVAT_MASTER_KEY` | **必填**。64 位十六进制主密钥，用 `openssl rand -hex 32` 生成。用于加密保存 SSH 私钥和 Claude 长期令牌，丢失后已保存的私钥和令牌无法解密，必须长期保留 |
+| `CLINAVAT_MASTER_KEY` | **必填**。64 位十六进制主密钥，用 `openssl rand -hex 32` 生成。用于加密保存 SSH 私钥、Claude 长期令牌以及 MCP 服务器的请求头与环境变量密钥，丢失后已保存的私钥和密钥无法解密，必须长期保留 |
 | `CLINAVAT_DATA_DIR` | 数据目录（数据库、密钥、槽位授权等），默认 `~/.local/share/clinavat`；相对路径相对于 `backend/` |
 | `CLINAVAT_WORKSPACE_DIR` | 项目镜像目录，默认 `/var/tmp/clinavat-workspace` |
 | `CLINAVAT_HOST` / `CLINAVAT_PORT` | Hub 监听地址，默认 `127.0.0.1:3001` |
@@ -150,9 +150,9 @@ CLINAVAT_COOKIE_SECURE=true
 
 每一层代理都需要：
 
-- 保留原始的 `Host` 和 `Origin` 请求头；
+- 保留原始的 `Host` 和 `Origin` 请求头，并透传 `/api/mcp` 所需的 `Authorization`、`Mcp-Session-Id` 与 `MCP-Protocol-Version` 头；
 - 转发 WebSocket 的 `Upgrade` / `Connection` 头；
-- 对 SSE 关闭响应缓冲和缓存，并设置足够长的连接超时。
+- 对 SSE（`/api/events` 与 `/api/mcp`）禁用响应压缩、缓冲和缓存，并设置足够长的连接超时：内置 [`deploy/clinavat.Caddyfile`](../deploy/clinavat.Caddyfile) 已通过 `@compressible not path /api/events /api/mcp` 排除压缩并配置 `flush_interval -1`；上层 Nginx 需开启 `proxy_buffering off;` 与 `proxy_cache off;`，并确保不对 `/api/mcp` 的 `text/event-stream` 响应做 gzip/zstd 压缩缓冲，否则外部 MCP 客户端的 Streamable HTTP 事件流与保活心跳会被代理层攒批阻塞。
 
 可参考 [上层 Nginx 示例](../deploy/nginx-upstream.conf.example)，按注释替换域名和网关地址后合并到现有 HTTPS 站点，其中的 `map` 需放在 `http` 块。
 
@@ -173,6 +173,18 @@ sudo bash deploy/lxd/host-commands.sh check-client-ssh --zone <zone> [--client-s
 ```
 
 > **安全红线**：`cv-users`（firewalld 隔离区）与 `clinavat-egress`（LXD 出站 ACL）是隔离用户虚拟机访问宿主机的边界，**严禁将 `2222`（`CLINAVAT_CLIENT_SSH_PORT`）放行给 `cv-users` 或加入 `clinavat-egress`**。上述 `apply-client-ssh` / `check-client-ssh` 命令仅操作外部/内网 zone，不会修改 `clinavat-egress`，并会自动拒绝 `cv-users`；若宿主机启用 `ufw`，脚本会输出对应的 `sudo ufw allow` 建议命令。
+
+### MCP 运行模式与安全边界
+
+双向 MCP 在不同执行模式（`CLINAVAT_EXECUTION_HOST`）下的隔离与网络边界不同，详见[MCP 服务器与外部接入](agents.md#mcp-服务器与外部接入)：
+
+- **`LXD` 隔离模式（`CLINAVAT_EXECUTION_HOST=lxd`）**：
+  - **远程 HTTP/SSE MCP 经用户工作区容器出站**：Hub 宿主机不会直接连接用户配置的远程 MCP URL，而是在该用户的**专属工作区容器**内启动常驻薄代理进程（URL 与解密后的请求头仅通过标准输入首行传入，不出现在命令行参数中），由工作区容器对外发起 Streamable HTTP / SSE 请求。远程 MCP 流量因此受该工作区容器的网络隔离和上游网关规则约束，无法探测 Hub 宿主机环回地址或管理内网；若上游网关启用了按来源绑定出口策略，使用前需已为该工作区容器绑定出口节点（或配置了默认工作区出口）。
+  - **工作区本地 stdio MCP（`workspace`）**：同样运行在该用户专属的工作区容器内，按需挂载当前项目镜像目录（Plan 模式、只读子智能体与 Super Agent 下以只读方式挂载），普通成员可直接使用。
+- **`process` 宿主机模式（`CLINAVAT_EXECUTION_HOST=process`，默认）**：
+  - **远程 HTTP/SSE MCP 固定 IP 防 SSRF**：请求由 Hub 进程直连发起，连接前通过目标网络策略（`targetPolicy`）解析并分类地址，并在底层 HTTP/HTTPS Socket `lookup` 阶段**固定已校验的 IPv4 地址**，防止 DNS 重绑定攻击。普通成员添加的个人远程 MCP 服务器**禁止访问私有/内网地址**；仅管理员创建的全局共享远程 MCP 服务器允许连接内网地址。
+  - **工作区本机 stdio MCP（`workspace`）默认仅管理员可用**：由于宿主机模式下 `workspace` 进程会以 Hub 同一系统用户在宿主机直接执行（可触及宿主机文件与环境），管理面板中的 `allowUserWorkspaceStdio` 默认关闭，仅管理员可配置和运行；普通成员仍可在自己的 SSH 开发机或桌面客户端上运行 `ssh` / `client` 本地 stdio MCP。
+- **入站 `/api/mcp` 边界**：仅接受 `Authorization: Bearer cv_pat_...` 个人访问令牌（服务端仅存 SHA-256 哈希），完全忽略浏览器 Cookie，消除环境凭据 CSRF 面；吊销令牌、停用账号或关闭管理面板中的 `allowInboundServer` / `enabled` 开关会立即切断对应活跃连接。
 
 ## 数据与备份
 
