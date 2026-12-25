@@ -50,6 +50,8 @@ async function reclaim(context: Context, user: User, remove: boolean): Promise<v
   await sshRelay.revoke({ userId: user.id }, revokeReason);
   revokeTerminalSockets({ userId: user.id }, revokeNote);
   devHostApprovals.revokeByUser(user.id, revokeNote);
+  context.mcp?.inbound.revokeByUser(user.id);
+  await context.mcp?.clients.closeUser(user.id);
   const sessions = store.all<{ id: string }>('SELECT id FROM sessions WHERE user_id=?', user.id).map(session => session.id);
   await Promise.all(sessions.filter(id => agents.isBusy(id)).map(id => agents.stop(id).catch(() => undefined)));
   await agents.reclaimWhere({ userId: user.id });

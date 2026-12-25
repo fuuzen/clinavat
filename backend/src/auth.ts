@@ -44,10 +44,12 @@ export function registerAuth(app: FastifyInstance, store: Store, config: Config,
   app.decorateRequest('authSessionHash', '');
   app.addHook('onRequest', async (request: FastifyRequest, reply: FastifyReply) => {
     if (!request.url.startsWith('/api/')) return;
+    const path = request.url.split('?')[0];
+    // Exact `/api/mcp` is the PAT-only Inbound MCP endpoint; cookies are ignored so there is no CSRF surface.
+    if (path === '/api/mcp') return;
     const origin = request.headers.origin;
     if (origin && !siteAccess.allows(origin)) throw new HttpError(403, '请求来源不受信任');
     if (request.headers['sec-fetch-site'] === 'cross-site') throw new HttpError(403, '禁止跨站请求');
-    const path = request.url.split('?')[0];
     if ([
       '/api/health', '/api/site/settings', '/api/auth/status', '/api/auth/setup', '/api/auth/login', '/api/auth/register',
       '/api/client-devices/bootstrap', '/api/client-devices/tunnel',
