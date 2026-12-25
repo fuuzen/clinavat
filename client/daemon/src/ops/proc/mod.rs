@@ -1,4 +1,5 @@
 pub mod exec;
+pub mod mcp;
 pub mod process_tree;
 pub mod pty;
 pub mod task_store;
@@ -13,6 +14,7 @@ use crate::path_guard::{
 };
 
 pub use exec::{handle_exec_command, handle_manage_task};
+pub use mcp::{handle_mcp_close, handle_mcp_spawn, McpStore};
 pub use process_tree::{ProcessTree, RunningProcessGuard};
 pub use pty::{handle_pty_close, handle_pty_open, handle_pty_resize, PtyStore};
 pub use task_store::BackgroundTaskStore;

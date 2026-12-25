@@ -2,6 +2,8 @@ use tauri::Url;
 
 const SETTINGS_TABS: &[&str] = &[
   "account",
+  "custom-api",
+  "mcp",
   "usage",
   "conversation",
   "roster",
@@ -23,6 +25,7 @@ const ADMIN_TABS: &[&str] = &[
   "slots",
   "usage",
   "questions",
+  "mcp",
 ];
 
 #[derive(Debug, Clone)]

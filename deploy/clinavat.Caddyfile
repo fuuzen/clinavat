@@ -15,7 +15,7 @@ http://:{$CLINAVAT_WEB_PORT:8080} {
 	request_body @otherRequests {
 		max_size 1MiB
 	}
-	@compressible not path /api/events
+	@compressible not path /api/events /api/mcp
 	encode @compressible zstd gzip
 	header {
 		-Server

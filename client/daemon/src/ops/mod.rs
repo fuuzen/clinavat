@@ -21,10 +21,10 @@ use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::ops::fs_staging::WriteStagingStore;
-use crate::ops::proc::{BackgroundTaskStore, PtyStore};
+use crate::ops::proc::{BackgroundTaskStore, McpStore, PtyStore};
 use crate::path_guard::{ClientPlatform, PathGuardError};
 
-/// Inbound frame delivered from Hub to a bidirectional daemon stream (`pty.open`, `sync.push_batch`).
+/// Inbound frame delivered from Hub to a bidirectional daemon stream (`pty.open`, `mcp.spawn`, `sync.push_batch`).
 #[derive(Debug)]
 pub enum StreamInbound {
     Data(Bytes),
@@ -138,7 +138,7 @@ impl From<std::io::Error> for RpcCallError {
     }
 }
 
-/// All 22 Hub -> Client RPC methods defined across `workspace-adapter.ts` and `mirror-sync.ts`.
+/// All 24 Hub -> Client RPC methods defined across `workspace-adapter.ts` and `mirror-sync.ts`.
 pub const ALL_CLIENT_RPC_METHODS: &[&str] = &[
     "fs.list_directories",
     "fs.list",
@@ -159,6 +159,8 @@ pub const ALL_CLIENT_RPC_METHODS: &[&str] = &[
     "pty.open",
     "pty.resize",
     "pty.close",
+    "mcp.spawn",
+    "mcp.close",
     "sync.scan",
     "sync.pull_batch",
     "sync.push_batch",
@@ -169,6 +171,7 @@ pub struct SessionOpsState {
     pub staging: WriteStagingStore,
     pub tasks: BackgroundTaskStore,
     pub ptys: PtyStore,
+    pub mcps: McpStore,
 }
 
 impl SessionOpsState {
@@ -177,10 +180,12 @@ impl SessionOpsState {
             staging: WriteStagingStore::new(state_dir),
             tasks: BackgroundTaskStore::new(),
             ptys: PtyStore::new(),
+            mcps: McpStore::new(),
         }
     }
 
     pub fn cleanup_all(&self) {
+        self.mcps.shutdown_all();
         self.ptys.cleanup_all();
         self.tasks.cleanup_all();
         self.staging.cleanup_all();
@@ -271,6 +276,8 @@ pub async fn dispatch_method(method: &str, params: Option<Value>, ctx: OpContext
         "pty.open" => proc::handle_pty_open(params, &ctx).await,
         "pty.resize" => proc::handle_pty_resize(params, &ctx).await,
         "pty.close" => proc::handle_pty_close(params, &ctx).await,
+        "mcp.spawn" => proc::handle_mcp_spawn(params, &ctx).await,
+        "mcp.close" => proc::handle_mcp_close(params, &ctx).await,
         "sync.scan" => sync::handle_sync_scan(params, &ctx).await,
         "sync.pull_batch" => sync::handle_sync_pull_batch(params, &ctx).await,
         "sync.push_batch" => sync::handle_sync_push_batch(params, &ctx).await,
