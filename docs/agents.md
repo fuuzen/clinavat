@@ -255,9 +255,9 @@ Clinavat 支持双向 MCP（Model Context Protocol）：一方面让网页工作
 | `sse` | 远程服务（`remote`） | Legacy HTTP + SSE（先建立 `GET` 事件流等待 `endpoint` 事件，再向返回的地址 `POST` JSON-RPC 消息） |
 | `stdio` | 桌面客户端本地（`client`） | 经桌面客户端反向通道的 `mcp.spawn` 双工流直接在在线的 Windows / macOS 客户端本机启动子进程（单客户端同时最多 16 个活跃 MCP 进程），默认工作目录为项目在客户端的路径（未关联时为客户端用户主目录），关闭时先发送标准输入 EOF 等待优雅退出再清理进程树 |
 | `stdio` | SSH 开发机本地（`ssh`） | 经独立 `ssh2` 无 PTY 通道（支持跳板机与主机指纹校验）在目标开发机启动，默认工作目录为项目在开发机上的路径；命令、参数与加密环境变量经标准输入首行 JSON 传给远端启动器（依次尝试 `python3`、`node` 或 `bash + jq`）直接 `exec`，不经过远端 Shell 拼接，也不占用 `remote-shell` 与 Mutagen 同步命令锁，断开时整组回收进程 |
-| `stdio` | 工作区本地（`workspace`） | 在 Hub 工作区执行环境中启动：`LXD` 模式下运行在用户专属工作区容器内并按需挂载项目镜像目录；`process` 宿主机模式下直接在宿主机运行，默认仅管理员可用 |
+| `stdio` | 工作区本地（`workspace`） | 在 Hub 工作区执行环境中启动：`LXD` 模式下运行在用户专属工作区容器内并按需挂载项目镜像目录（只读会话与 Plan 模式下为只读挂载）；`process` 宿主机模式下直接在宿主机运行、无只读挂载隔离，默认仅管理员可用 |
 
-外部连接由 Hub 按「对话 + 服务器」复用，空闲回收时间跟随 `CLINAVAT_RUNTIME_IDLE_MS`（未设置时默认 10 分钟），对话停止、切换设置或更新服务器配置时立即关闭。单次工具调用的文本输出上限为 128 KiB（超出截断），图片与音频 Base64 超过 2 MiB 时转为文本摘要而不内联。
+外部连接由 Hub 按「对话 + 服务器」复用，空闲回收时间跟随 `CLINAVAT_RUNTIME_IDLE_MS`（默认 5 分钟），对话停止、切换设置或更新服务器配置时立即关闭。单次工具调用的文本输出上限为 128 KiB（超出截断），图片与音频 Base64 超过 2 MiB 时转为文本摘要而不内联。
 
 #### 统一网页审批、Rug Pull 告警与只读护栏
 
@@ -268,7 +268,7 @@ Clinavat 支持双向 MCP（Model Context Protocol）：一方面让网页工作
   - **总是询问（`always-ask`）**：除 `YOLO` 模式外，即使对话处于 `Full access` 也每次弹出网页审批。
   - **只读工具自动放行（`trust-readonly`）**：在 Normal 模式下，若该工具在探测快照与实时连接中均显式声明 `annotations.readOnlyHint: true`，则免审批自动放行；未声明只读的工具或在 Plan 模式下仍需网页审批。
 - **Rug Pull 工具定义变更告警**：Hub 在探测工具时对每个工具的名称、描述、参数 Schema 和注解计算确定性 SHA-256 指纹；运行时建立连接（以及收到远端 `notifications/tools/list_changed` 通知）后会再次核对实时指纹。一旦发现工具定义较上次探测发生变化，**无论对话处于何种权限模式（包括 `Full access` 与 `YOLO`）或服务器审批策略如何**，都会强制弹出网页审批，并在参数中附带 `_securityWarning` 提醒核对参数；确认变更合理后可在设置中重新探测以更新指纹。
-- **只读护栏**：在 **Plan 模式**、**只读子智能体**（`access: 'read'`，含审查员、定时巡检员、讨论参与者及名册中的只读角色）与 **Super Agent** 对话中，Hub 在工具注入阶段与执行阶段双重过滤，仅暴露并允许调用显式声明 `annotations.readOnlyHint: true` 的工具；其他工具不会出现在工具列表中，运行时调用也会被直接拦截，且 `workspace` stdio 仅以只读方式挂载项目目录。
+- **只读护栏**：在 **Plan 模式**、**只读子智能体**（`access: 'read'`，含审查员、定时巡检员、讨论参与者及名册中的只读角色）与 **Super Agent** 对话中，Hub 在工具注入阶段与执行阶段双重过滤，仅暴露并允许调用显式声明 `annotations.readOnlyHint: true` 的工具；其他工具不会出现在工具列表中，运行时调用也会被直接拦截。对于 `workspace` 本地 stdio，仅在 **LXD 隔离模式**下会将项目镜像目录以只读方式挂载进工作区容器；`process` 宿主机模式下子进程直接访问宿主机文件系统，不具备只读挂载隔离（这也是 `process` 模式下工作区本机 stdio 默认仅对管理员开放的原因之一）。
 
 #### 四引擎行为差异
 
@@ -290,7 +290,7 @@ Hub 在精确路径 `/api/mcp` 提供标准 MCP Streamable HTTP 服务（协议�
 | 权限档位 | 暴露的工具与资源 |
 | --- | --- |
 | `read`（默认） | `list_projects`、`list_files`、`read_file`（单次上限 256 KiB）、`glob_files`、`grep_files`、`git_status`、`git_diff`、`list_memories`、`read_memory`、`list_project_jobs`、`read_project_job_logs`、`list_sessions`、`get_session_messages`，以及 `clinavat://project/<projectId>/info` 与 `clinavat://project/<projectId>/memory/<key>` 资源读取 |
-| `write` | `write_file`（单次上限 1 MiB）、`edit_file`、`sync_project`、`write_memory`、`delete_memory`（仅接受项目内相对路径，拒绝 `..`、`.git`、`.bin` 等受保护目录，修改后自动同步到开发机） |
+| `write` | 文件修改与同步：`write_file`（单次上限 1 MiB）、`edit_file`（均仅接受项目内相对路径，拒绝 `..`、`.git`、`.bin` 等受保护目录，修改后同步到开发机；客户端直连模式直接写入客户端目录）、`sync_project`；项目持久记忆：`write_memory`、`delete_memory`（直接操作 Hub 数据库中的项目记忆键值，不涉及项目文件读写或开发机同步） |
 | `exec` | `exec_command`（在项目对应开发机执行单条前景命令，超时上限 120 秒，输出上限 128 KiB，自动适配 SSH、桌面客户端与管理员本机目录）、`stop_project_job` |
 | `agent` | `list_slots`、`create_session`、`stop_session` |
 
