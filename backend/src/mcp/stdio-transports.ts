@@ -4,7 +4,7 @@ import { readJsonLines } from '../agent/ndjson.js';
 import type { ClientWorkspaceAdapter } from '../client-host/workspace-adapter.js';
 import type { ExecutionHost, ExecutionScope } from '../execution/types.js';
 import type { SshManager } from '../runtime/ssh.js';
-import { dialSsh2Client, type Ssh2SecurityOptions } from '../runtime/ssh2-dialer.js';
+import { dialSsh2Client, type DialedSsh2Connection, type Ssh2SecurityOptions } from '../runtime/ssh2-dialer.js';
 import { assertHostOwner, assertSshHost, type DevHost } from '../runtime/types.js';
 import type { McpJsonRpcMessage, McpTransportChannel } from './protocol.js';
 
@@ -189,7 +189,13 @@ const SSH_BASH_JQ_FALLBACK = [
   'cwd="$(printf "%s" "$cfg_line" | jq -r ".cwd // empty")"; [ -n "$cwd" ] && { cd -- "$cwd" || exit 1; }',
   'while IFS= read -r -d "" k && IFS= read -r -d "" v; do export "$k=$v"; done < <(printf "%s" "$cfg_line" | jq -j "(.env // {}) | to_entries[] | (.key, \\"\\\\u0000\\", (.value|tostring), \\"\\\\u0000\\")")',
   'mapfile -d "" -t argv < <(printf "%s" "$cfg_line" | jq -j "([.command] + (.args // []))[] | (tostring, \\"\\\\u0000\\")")',
-  'exec "${argv[@]}"',
+  'tmp="$(mktemp -d)" || exit 1; mkfifo "$tmp/in" || { rm -rf -- "$tmp"; exit 1; }',
+  'kill_pg() { local p="$1"; [ -n "$p" ] || return 0; kill -TERM -- "-$p" 2>/dev/null || kill -TERM "$p" 2>/dev/null || true; for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do kill -0 "$p" 2>/dev/null || return 0; sleep 0.1; done; kill -KILL -- "-$p" 2>/dev/null || kill -KILL "$p" 2>/dev/null || true; }',
+  'exec 3<&0',
+  'if command -v setsid >/dev/null 2>&1; then setsid "${argv[@]}" < "$tmp/in" 3<&- & else set -m; "${argv[@]}" < "$tmp/in" 3<&- & fi; cpid=$!',
+  '( trap \'kill "$c" 2>/dev/null || true; exit 0\' TERM INT; cat <&3 > "$tmp/in" & c=$!; wait "$c" 2>/dev/null || true; kill_pg "$cpid" ) & pump=$!; exec 3<&-',
+  'trap \'kill "$pump" 2>/dev/null || true; kill_pg "$cpid"; rm -rf -- "$tmp"\' EXIT HUP INT TERM',
+  'wait "$cpid"; rc=$?; kill "$pump" 2>/dev/null || true; trap - EXIT HUP INT TERM; rm -rf -- "$tmp"; exit "$rc"',
 ].join('\n');
 
 const SSH_PYTHON_B64 = Buffer.from(SSH_PYTHON_LAUNCHER, 'utf8').toString('base64');
@@ -206,31 +212,33 @@ export async function createSshStdioMcpTransport(options: SshStdioMcpOptions): P
 
   const hub = createChannelHub();
   let channel: ClientChannel | undefined;
+  let connection: DialedSsh2Connection | undefined;
+  let lineDecoder: ReturnType<typeof createLineDecoder> | undefined;
   let stderrTail = '';
 
-  const teardown = () => { lineDecoder.close(); try { channel?.close(); } catch { /* ignore */ } connection.close(); };
-  const connection = await dialSsh2Client({
+  const teardown = () => { lineDecoder?.close(); try { channel?.close(); } catch { /* ignore */ } connection?.close(); };
+  lineDecoder = createLineDecoder(msg => hub.emitMessage(msg), err => hub.emitClose(err, teardown));
+  connection = await dialSsh2Client({
     userId: options.userId, host: options.host, ssh: options.ssh, security: options.security, signal: options.signal,
     onRevoke: reason => hub.emitClose(new Error(reason || '开发机连接授权已撤销'), teardown),
     onError: err => hub.emitClose(err, teardown),
     onClose: fromJump => hub.emitClose(new Error(fromJump ? '跳板机连接已断开' : 'SSH 连接已断开'), teardown),
   });
-  const lineDecoder = createLineDecoder(msg => hub.emitMessage(msg), err => hub.emitClose(err, teardown));
 
   try {
     channel = await new Promise<ClientChannel>((resolve, reject) => {
-      connection.client.exec(SSH_REMOTE_LAUNCHER_COMMAND, { pty: false }, (err, stream) => (err ? reject(err) : resolve(stream)));
+      connection!.client.exec(SSH_REMOTE_LAUNCHER_COMMAND, { pty: false }, (err, stream) => (err ? reject(err) : resolve(stream)));
     });
   } catch (err) {
     connection.close();
     throw err;
   }
 
-  channel.on('data', (chunk: Buffer) => lineDecoder.push(chunk));
+  channel.on('data', (chunk: Buffer) => lineDecoder!.push(chunk));
   channel.stderr.on('data', (chunk: Buffer) => { stderrTail = (stderrTail + chunk.toString('utf8')).slice(-STDERR_TAIL_LIMIT); });
   channel.on('error', (err: Error) => hub.emitClose(err, teardown));
   channel.on('close', (code: number | undefined, sig: string | undefined) => {
-    lineDecoder.flush();
+    lineDecoder!.flush();
     const detail = sig ? `信号 ${sig}` : `退出码 ${code ?? 'unknown'}`;
     hub.emitClose(new Error(`SSH MCP 进程已退出（${detail}）${stderrTail.trim() ? `：${stderrTail.trim()}` : ''}`), teardown);
   });

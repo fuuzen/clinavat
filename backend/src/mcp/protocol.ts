@@ -249,7 +249,7 @@ export class McpJsonRpcSession {
         const annotations = parseToolAnnotations(item.annotations);
         tools.push({
           name, ...(description ? { description } : {}), inputSchema, ...(annotations ? { annotations } : {}),
-          fingerprint: computeToolFingerprint({ name, description, inputSchema }),
+          fingerprint: computeToolFingerprint({ name, description, inputSchema, annotations }),
         });
       }
       const nextCursor = typeof raw?.nextCursor === 'string' && raw.nextCursor ? raw.nextCursor : undefined;

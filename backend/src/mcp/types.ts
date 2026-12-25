@@ -165,9 +165,19 @@ function canonicalValue(value: unknown, depth = 0): unknown {
   return sorted;
 }
 
-/** Computes a deterministic SHA-256 fingerprint of a tool definition to detect remote rug-pull changes. */
-export function computeToolFingerprint(tool: { name: string; description?: string; inputSchema?: Record<string, unknown> }): string {
-  const payload = JSON.stringify([tool.name, tool.description ?? '', canonicalValue(tool.inputSchema ?? { type: 'object', properties: {} })]);
+/** Computes a deterministic SHA-256 fingerprint of a tool definition (including annotations) to detect rug-pull changes. */
+export function computeToolFingerprint(tool: {
+  name: string;
+  description?: string;
+  inputSchema?: Record<string, unknown>;
+  annotations?: McpToolAnnotations;
+}): string {
+  const payload = JSON.stringify([
+    tool.name,
+    tool.description ?? '',
+    canonicalValue(tool.inputSchema ?? { type: 'object', properties: {} }),
+    canonicalValue(tool.annotations ?? {}),
+  ]);
   return createHash('sha256').update(payload).digest('hex');
 }
 
@@ -216,6 +226,30 @@ export function sanitizeToolSchemaForCompat(schema: unknown): Record<string, unk
     cleaned.properties = {};
   }
   return cleaned;
+}
+
+export function parseMcpStringArray(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try { const p = JSON.parse(raw); return Array.isArray(p) ? p.filter((x): x is string => typeof x === 'string') : []; }
+  catch { return []; }
+}
+
+export function parseDiscoveredTools(raw: string | null | undefined): McpDiscoveredTool[] {
+  if (!raw) return [];
+  try {
+    const p = JSON.parse(raw);
+    return Array.isArray(p) ? p.filter((x): x is McpDiscoveredTool => Boolean(x && typeof x === 'object' && typeof x.name === 'string')) : [];
+  } catch { return []; }
+}
+
+export function sanitizeMcpStringRecord(raw: Record<string, string> | null | undefined): Record<string, string> {
+  if (!raw) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const key = k.trim();
+    if (key && !/[\0\r\n]/.test(key) && typeof v === 'string' && !v.includes('\0')) out[key] = v;
+  }
+  return out;
 }
 
 const stringMapSchema = z.record(z.string().min(1).max(256), z.string().max(16_384));
