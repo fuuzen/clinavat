@@ -4,7 +4,7 @@ import { getPermissionMode } from '../permissions.js';
 import type { AgentContext, RunServices } from '../types.js';
 import { answerClaudeQuestions } from './questions.js';
 import {
-  assertWritable, hasHubMcp, hubToolNamespace, hubToolsFor, isClientDirect, isClientMirrored,
+  assertWritable, hasExternalMcpTool, hasHubMcp, hubToolNamespace, hubToolsFor, isClientDirect, isClientMirrored,
   isSuperAgent, nativeReadDenied, nativeReadsEnabled, superNativeReadLimit, toHubMirrorPath,
 } from '../orchestration-tools.js';
 import { assertClientPath, clientToVmPath, isProtectedInternalSegment, normalizePlatform } from '../../client-host/path-utils.js';
@@ -117,12 +117,21 @@ export async function preToolUseDecision(services: RunServices, input: Record<st
       const answer = await answerClaudeQuestions(services, args);
       return 'updatedInput' in answer ? decision(true, '用户已回答问题', answer.updatedInput) : decision(false, answer.reason);
     }
-    const mcpPrefix = `mcp__${hubToolNamespace}__`;
-    if (tool.startsWith(mcpPrefix)) {
-      const toolName = tool.slice(mcpPrefix.length);
-      if (!hasHubMcp(context)) return decision(false, '当前对话未启用平台工具');
-      const allowed = hubToolsFor(services.config, context).some(item => item.name === toolName);
-      return allowed ? decision(true, '平台工具由本系统在执行时按授权模式审批') : decision(false, `当前对话未启用工具 ${tool}`);
+    if (tool.startsWith('mcp__')) {
+      const rest = tool.slice('mcp__'.length);
+      const sep = rest.indexOf('__');
+      if (sep <= 0 || sep + 2 >= rest.length) return decision(false, `当前对话未启用工具 ${tool}`);
+      const serverName = rest.slice(0, sep);
+      const toolName = rest.slice(sep + 2);
+      if (serverName === hubToolNamespace) {
+        if (!hasHubMcp(context)) return decision(false, '当前对话未启用平台工具');
+        const allowed = hubToolsFor(services.config, context).some(item => item.name === toolName);
+        return allowed ? decision(true, '平台工具由本系统在执行时按授权模式审批') : decision(false, `当前对话未启用工具 ${tool}`);
+      }
+      const allowed = hasExternalMcpTool(services.config, context, serverName, toolName);
+      return allowed
+        ? decision(true, '外部 MCP 工具由平台网关在执行时按策略审批')
+        : decision(false, `当前对话未启用外部 MCP 工具 ${tool}`);
     }
     if (isClientDirect(context) && directBlockedTools.has(tool)) {
       return decision(false, directDeniedMessage(context));

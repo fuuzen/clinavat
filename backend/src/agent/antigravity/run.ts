@@ -4,7 +4,7 @@ import { AntigravityPromptRounds, antigravityUsage } from '../../token-usage/met
 import { agentEnvironment, agentScope, observeProcessClose, terminateProcess, vmWorkingDirectory } from '../environment.js';
 import { getPermissionMode } from '../permissions.js';
 import { conversationInstructions } from '../project-instructions.js';
-import { assertWritable, hasHubMcp, isClientDirect, isSuperAgent } from '../orchestration-tools.js';
+import { assertWritable, externalMcpServerNamesFor, hasHubMcp, isClientDirect, isSuperAgent, sessionMcpServerNames } from '../orchestration-tools.js';
 import { isHookRoutedCommand, isStrictlyInBrain } from './guards.js';
 import {
   configureAntigravitySession, createStartupCommandMonitor, DEGRADED_STARTUP_MAX_ATTEMPTS,
@@ -52,17 +52,17 @@ async function startAntigravityAttempt(services: RunServices, prompt: AgentPromp
   const scope = agentScope(context, workspaceDir);
   const vmCwd = vmWorkingDirectory(context, workspaceDir);
   const binary = await execution.binary(scope, 'agy');
-  const home = await prepareAntigravityHome(context, workspaceDir);
+  const home = await prepareAntigravityHome(context, workspaceDir, externalMcpServerNamesFor(services.config, context));
   if (signal.aborted) { await home.close().catch(() => undefined); throw new Error('会话已停止'); }
-  // Hub tools (orchestration and/or client-direct) reach agy as a stdio MCP server, through a bridge back to the Hub.
-  const tools = hasHubMcp(context) ? await startToolBridge(services, home.toolShim, signal) : undefined;
+  const mcpServerNames = sessionMcpServerNames(services.config, context);
+  const tools = mcpServerNames.length ? await startToolBridge(services, home.toolShim, mcpServerNames, signal) : undefined;
   const child = await home.resetReadBudget().then(() => execution.spawn(binary, ['acp', '--disable-telemetry'], {
     scope, cwd: vmCwd, env: { ...agentEnvironment(execution, context, scope), ...home.hookEnvironment },
   })).catch(async (error: unknown) => { tools?.close(); await home.close().catch(() => undefined); throw error; });
   services.control.track(child);
   let childExited = false;
   const closed = observeProcessClose(child);
-  const cleanup = closed.then(() => { childExited = true; tools?.close(); return home.close(); }).catch(() => undefined);
+  const cleanup = closed.then(() => { childExited = true; tools?.close(); void services.config.mcp?.closeSession(context.session.id); return home.close(); }).catch(() => undefined);
   const startupCommands = createStartupCommandMonitor();
   let diagnostics = '';
   child.stderr.setEncoding('utf8');
@@ -161,7 +161,7 @@ async function startAntigravityAttempt(services: RunServices, prompt: AgentPromp
     if (call.name === 'run_command') syncTasks();
     services.event('tool', { id: call.toolCallId, tool, input, status, ...(output !== undefined ? { output } : {}) });
     // If agy fell back to a degraded config that skipped CustomizationDiscovery, recycle the broken process immediately.
-    if (tools && status === 'failed' && call.name !== 'run_command' && isUnknownHubToolError(output)) {
+    if (tools && hasHubMcp(context) && status === 'failed' && call.name !== 'run_command' && isUnknownHubToolError(output)) {
       turnFailureHint = 'Antigravity 未加载平台工具（MCP），可能是启动时上游配置拉取失败触发了降级，已重启该会话进程，请重试';
       fail(new Error(turnFailureHint));
     }
@@ -417,9 +417,9 @@ async function startAntigravityAttempt(services: RunServices, prompt: AgentPromp
     const planning = context.session.agent_mode === 'plan';
     const instructions = await conversationInstructions(context, 'antigravity', services.config.orchestration?.briefing?.(context), services.config.workspaces) + (planning
       ? '\nThe user selected Plan mode in the web UI. When the plan is complete, present the whole plan in your final response: the user cannot open files outside the project.' : '');
-    // agy >= 1.5.26 loads client MCP servers lazily by default; keep the Hub's orchestration/client tools eager.
-    const opening = { cwd: vmCwd, mcpServers: tools ? [tools.server] : [],
-      _meta: { antigravity: { systemPrompt: { append: instructions }, ...(tools ? { eagerMcpServers: [tools.server.name] } : {}) } } };
+    // agy >= 1.5.26 loads client MCP servers lazily by default; keep active Hub/external MCP servers eager.
+    const opening = { cwd: vmCwd, mcpServers: tools ? tools.servers : [],
+      _meta: { antigravity: { systemPrompt: { append: instructions }, ...(tools ? { eagerMcpServers: tools.serverNames } : {}) } } };
     const nativeId = context.session.native_session_id;
     const session = nativeId ? await rpc.request('session/resume', { ...opening, sessionId: nativeId }, 120_000)
       : await rpc.request('session/new', opening, 120_000);

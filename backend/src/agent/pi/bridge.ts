@@ -1,4 +1,4 @@
-import { callHubTool } from '../orchestration-tools.js';
+import { callHubTool, externalMcpServersFor } from '../orchestration-tools.js';
 import type { RunServices } from '../types.js';
 import { unansweredNotice, type UserInputQuestion } from '../user-input.js';
 
@@ -95,7 +95,19 @@ export async function handlePiUiRequest(
   if (method === 'input' && title.startsWith('CLINAVAT_HUB_TOOL:')) {
     try {
       const payload = JSON.parse(title.slice('CLINAVAT_HUB_TOOL:'.length)) as { name?: string; args?: unknown };
-      const result = await callHubTool(services, String(payload.name ?? ''), payload.args ?? {}, signal);
+      const rawName = String(payload.name ?? '');
+      const sep = rawName.indexOf('__');
+      let result;
+      if (sep > 0 && sep + 2 < rawName.length && services.config.mcp) {
+        const slug = rawName.slice(0, sep);
+        const toolName = rawName.slice(sep + 2);
+        const isExternal = externalMcpServersFor(services.config, services.context).some(entry => entry.server.slug === slug);
+        result = isExternal
+          ? await services.config.mcp.callTool(services, slug, toolName, payload.args ?? {}, signal)
+          : await callHubTool(services, rawName, payload.args ?? {}, signal);
+      } else {
+        result = await callHubTool(services, rawName, payload.args ?? {}, signal);
+      }
       reply({ type: 'extension_ui_response', id, value: JSON.stringify(result) });
     } catch (error) {
       reply({

@@ -135,7 +135,12 @@ export async function childDirectory(project: Project, requested?: string, works
 export interface Placement { project: Project; directory: string | null; isolation: 'shared' | 'worktree' }
 
 /** A start_agent request whose roster profile has been applied. */
-export type ChildRequest = z.infer<typeof toolInputs.start_agent> & { engine: AgentEngine; access: 'read' | 'write'; instructions: string | null };
+export type ChildRequest = z.infer<typeof toolInputs.start_agent> & {
+  engine: AgentEngine;
+  access: 'read' | 'write';
+  instructions: string | null;
+  mcpServersJson?: string | null;
+};
 
 /** Writers sharing a checkout must keep their directories from overlapping. */
 export function assertChildRoom(context: Context, tasks: AgentTasks, user: User, master: Session,
@@ -209,7 +214,14 @@ export async function createChild(context: Context, user: User, master: Session,
     parentSessionId: master.id, name: input.name, access: input.access, directory: placement.directory,
     isolation: placement.isolation, ephemeral: input.ephemeral, instructions: input.instructions, profile: input.profile,
   };
-  return createSessionWithSlotFallback(context, user, base, input.slot, childMeta);
+  const created = await createSessionWithSlotFallback(context, user, base, input.slot, childMeta);
+  if (typeof input.mcpServersJson === 'string' && input.mcpServersJson.trim().length > 0) {
+    context.store.run('UPDATE sessions SET mcp_servers_json=? WHERE id=?', input.mcpServersJson, created.id);
+    const updated = sessionFor(context, created.id, user.id);
+    context.events.emit(user.id, { type: 'session', sessionId: created.id, payload: updated });
+    return updated;
+  }
+  return created;
 }
 
 export interface ChildReconfigureInput {

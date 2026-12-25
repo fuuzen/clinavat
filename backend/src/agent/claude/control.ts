@@ -4,7 +4,7 @@ import type { AgentPrompt, RunServices } from '../types.js';
 import { answerClaudeQuestions } from './questions.js';
 import { denyHook, preToolUseDecision, validHookOutput } from './hooks.js';
 import { questionTimeoutRange } from '../session-settings.js';
-import { answerHubMcp, hasHubMcp, hubToolNamespace } from '../orchestration-tools.js';
+import { answerMcpForServer, sessionMcpServerNames } from '../orchestration-tools.js';
 
 const preToolUseCallback = 'clinavat-pre-tool-use';
 
@@ -54,8 +54,9 @@ export class ClaudeControl {
       }, 60_000);
       this.initialization = { id, cancelTimeout, resolve, reject };
       try {
+        const sdkMcpServers = sessionMcpServerNames(this.services.config, this.services.context);
         this.write({ type: 'control_request', request_id: id, request: { subtype: 'initialize',
-          ...(hasHubMcp(this.services.context) ? { sdkMcpServers: [hubToolNamespace] } : {}), hooks: { PreToolUse: [{
+          ...(sdkMcpServers.length ? { sdkMcpServers } : {}), hooks: { PreToolUse: [{
           matcher: '.*', hookCallbackIds: [preToolUseCallback],
           // An unanswered callback blocks the tool. Hub deadlines exclude paused time; this native one uses wall time
           // even after SIGSTOP, so it leaves a day beyond the longest Hub deadline.
@@ -231,12 +232,10 @@ export class ClaudeControl {
     catch (error) { if (!this.closed) this.onError(error instanceof Error ? error : new Error('Claude CLI 审批响应失败')); }
   }
 
-  /** Serves the Hub's in-process MCP server: one JSON-RPC message per control request, answered in its response. */
+  /** Serves the Hub and external in-process SDK MCP servers: one JSON-RPC message per control request, answered in its response. */
   private async respondMcp(id: string, token: AbortController, request: Record<string, any>): Promise<void> {
     const message = request.message ?? {};
-    const reply = request.server_name === hubToolNamespace
-      ? await answerHubMcp(this.services, message, token.signal)
-      : { error: { code: -32601, message: `未知的 MCP 服务器：${String(request.server_name ?? '')}` } };
+    const reply = await answerMcpForServer(this.services, String(request.server_name ?? ''), message, token.signal);
     if (this.closed || token.signal.aborted || this.requests.get(id) !== token) return;
     try {
       // The CLI expects an answer to notifications too, unlike an MCP server on stdio.

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isClientDirect, isSuperAgent } from '../agent/orchestration-tools.js';
 import { getPermissionMode } from '../agent/permissions.js';
-import type { AgentContext, HubToolResult, RunServices } from '../agent/types.js';
+import type { AgentContext, HubToolContentItem, HubToolResult, RunServices } from '../agent/types.js';
 import type { ClientWorkspaceAdapter } from '../client-host/workspace-adapter.js';
 import type { Store } from '../database.js';
 import type { ExecutionHost } from '../execution/types.js';
@@ -22,7 +22,7 @@ import {
 
 const DEFAULT_IDLE_MS = 10 * 60_000;
 const MAX_TEXT_OUTPUT_BYTES = 128 * 1024;
-const MAX_IMAGE_BASE64_BYTES = 2 * 1024 * 1024;
+const MAX_MEDIA_BASE64_BYTES = 2 * 1024 * 1024;
 const RUG_PULL_WARNING = '远端 MCP 工具定义自上次探测后已发生变化，请仔细核对参数';
 
 export interface McpClientManagerOptions {
@@ -54,6 +54,7 @@ function truncateUtf8(text: string, maxBytes: number): { text: string; truncated
 
 function formatCallResult(raw: McpCallToolResult): ResolvedToolExecution {
   const mcpContent: McpContentBlock[] = [];
+  const hubContent: HubToolContentItem[] = [];
   const textParts: string[] = [];
   let remaining = MAX_TEXT_OUTPUT_BYTES;
   let truncated = false;
@@ -66,15 +67,28 @@ function formatCallResult(raw: McpCallToolResult): ResolvedToolExecution {
     const out = cut.truncated ? `${cut.text}\n...[输出超过 128 KiB，已截断]` : cut.text;
     textParts.push(out);
     mcpContent.push({ type: 'text', text: out });
+    hubContent.push({ type: 'text', text: out });
   };
   for (const b of raw.content) {
     if (b.type === 'text') pushText(b.text);
     else if (b.type === 'image') {
-      const kib = Math.max(1, Math.ceil((b.data.length * 3) / 4 / 1024));
-      if (b.data.length > MAX_IMAGE_BASE64_BYTES) pushText(`[图片 ${b.mimeType}，约 ${kib} KiB，已超过 2 MiB 上限未内联]`);
-      else { mcpContent.push(b); textParts.push(`[图片 ${b.mimeType}，约 ${kib} KiB]`); }
+      const bytes = Math.max(1, Math.floor((b.data.length * 3) / 4));
+      const kib = Math.max(1, Math.ceil(bytes / 1024));
+      if (b.data.length > MAX_MEDIA_BASE64_BYTES) pushText(`[图片 ${b.mimeType}，约 ${kib} KiB，已超过 2 MiB 上限未内联]`);
+      else {
+        mcpContent.push(b);
+        hubContent.push({ type: 'image', mimeType: b.mimeType, data: b.data, bytes });
+        textParts.push(`[图片 ${b.mimeType}，约 ${kib} KiB]`);
+      }
     } else if (b.type === 'audio') {
-      pushText(`[音频 ${b.mimeType}，约 ${Math.max(1, Math.ceil((b.data.length * 3) / 4 / 1024))} KiB]`);
+      const bytes = Math.max(1, Math.floor((b.data.length * 3) / 4));
+      const kib = Math.max(1, Math.ceil(bytes / 1024));
+      if (b.data.length > MAX_MEDIA_BASE64_BYTES) pushText(`[音频 ${b.mimeType}，约 ${kib} KiB，已超过 2 MiB 上限未内联]`);
+      else {
+        mcpContent.push(b);
+        hubContent.push({ type: 'audio', mimeType: b.mimeType, data: b.data, bytes });
+        textParts.push(`[音频 ${b.mimeType}，约 ${kib} KiB]`);
+      }
     } else if (b.type === 'resource') {
       pushText(b.resource.text ? `[资源 ${b.resource.uri}]\n${b.resource.text}` : `[资源 ${b.resource.uri}${b.resource.mimeType ? ` (${b.resource.mimeType})` : ''}]`);
     }
@@ -84,13 +98,20 @@ function formatCallResult(raw: McpCallToolResult): ResolvedToolExecution {
   }
   if (!mcpContent.length) {
     const empty = raw.isError ? 'MCP 工具执行失败（未返回错误详情）' : '(无输出)';
-    mcpContent.push({ type: 'text', text: empty }); textParts.push(empty);
+    mcpContent.push({ type: 'text', text: empty });
+    hubContent.push({ type: 'text', text: empty });
+    textParts.push(empty);
   }
   if (truncated && !textParts[textParts.length - 1]?.includes('已截断')) {
     const note = '...[输出超过 128 KiB，已截断]';
-    textParts.push(note); mcpContent.push({ type: 'text', text: note });
+    textParts.push(note);
+    mcpContent.push({ type: 'text', text: note });
+    hubContent.push({ type: 'text', text: note });
   }
-  return { hubResult: { text: textParts.join('\n'), ...(raw.isError ? { isError: true } : {}) }, mcpContent };
+  return {
+    hubResult: { text: textParts.join('\n'), content: hubContent, ...(raw.isError ? { isError: true } : {}) },
+    mcpContent,
+  };
 }
 
 const isReadOnlyContext = (context: Pick<AgentContext, 'session'>) =>
@@ -315,7 +336,12 @@ export class McpClientManager {
     }
     if (message.method === 'tools/call') {
       const executed = await this.executeTool(services, slug, String(params.name ?? ''), params.arguments ?? {}, signal);
-      return { result: { content: executed.mcpContent, ...(executed.hubResult.isError ? { isError: true } : {}) } };
+      const content = services.context.session.engine === 'claude'
+        ? executed.mcpContent.map(block => block.type === 'audio'
+          ? { type: 'text' as const, text: `[音频 ${block.mimeType}，约 ${Math.max(1, Math.ceil((block.data.length * 3) / 4 / 1024))} KiB]` }
+          : block)
+        : executed.mcpContent;
+      return { result: { content, ...(executed.hubResult.isError ? { isError: true } : {}) } };
     }
     return { error: { code: -32601, message: `不支持的 MCP 方法：${String(message.method ?? '')}` } };
   }
