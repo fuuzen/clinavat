@@ -1,11 +1,13 @@
 import path from 'node:path';
-import type { AgentConfig, AgentContext, AgentHostInfo, AgentPrompt } from '../types.js';
+import type { AgentConfig, AgentContext, AgentHostInfo, AgentPrompt, HubToolResult, RunServices } from '../types.js';
 import type { Project } from '../../models.js';
 import { vmProjectRoot, workspacePath } from '../environment.js';
 import {
-  assertWritable, canInspectProject, hubToolNamespace, hubToolsFor, isClientDirect,
-  isClientMirrored, isSuperAgent, nativeReadsEnabled, orchestrationModeOf, toHubMirrorPath,
+  assertWritable, callHubTool, canInspectProject, externalMcpServersFor, hubToolNamespace, hubToolsFor,
+  isClientDirect, isClientMirrored, isSuperAgent, nativeReadsEnabled, orchestrationModeOf, toHubMirrorPath,
 } from '../orchestration-tools.js';
+import { sanitizeToolSchemaForCompat } from '../../mcp/types.js';
+import { resolveSessionMcpSignature } from '../../mcp/client-manager.js';
 import { isProtectedInternalSegment, normalizePlatform } from '../../client-host/path-utils.js';
 
 export type CodexInput = { type: 'text'; text: string } | { type: 'image'; url: string };
@@ -78,23 +80,44 @@ export function buildCodexTurnSettings(options: {
 
 const extraProtected = new Set(['.claude', '.codex']);
 
-type SessionLike = Pick<AgentContext['session'], 'engine' | 'native_session_id' | 'orchestration' | 'orchestration_mode' | 'super_read_mode' | 'parent_session_id' | 'agent_access' | 'swarm_id'> & {
+type SessionLike = Pick<AgentContext['session'],
+  'engine' | 'native_session_id' | 'orchestration' | 'orchestration_mode' | 'super_read_mode'
+  | 'parent_session_id' | 'agent_access' | 'swarm_id' | 'agent_mode' | 'mcp_servers_json' | 'mcp_signature'
+> & {
+  id?: string | null;
+  user_id?: string | null;
+  project_id?: string | null;
+  agent_profile?: string | null;
   native_inspect_tools?: number | null;
 };
-type ProjectLike = Pick<Project, 'client_mode'>;
+type ProjectLike = Pick<Project, 'client_mode'> & { id?: string | null; user_id?: string | null };
 type HostLike = Pick<AgentHostInfo, 'kind'>;
 
+/** Deterministic 24-bit FNV-1a hash folded into 1..0xffffff (0 reserved for empty signature). */
+function hashMcpSignature24(signature: string | null | undefined): number {
+  if (!signature) return 0;
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < signature.length; i++) {
+    hash ^= signature.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  const folded = ((hash >>> 24) ^ (hash & 0xffffff)) & 0xffffff;
+  return folded === 0 ? 1 : folded;
+}
+
 /**
- * Encodes Codex's thread-bound dynamic toolset as an integer bitmask stored in `native_inspect_tools`:
+ * Encodes Codex's thread-bound dynamic toolset as an integer stored in `native_inspect_tools`:
  * - bit 0 (1): Super Agent `inspect` tool enabled
  * - bit 1 (2): Mode 1 (client direct) read tools enabled
  * - bit 2 (4): Mode 1 (client direct) write/exec tools enabled
  * - bit 3 (8): Swarm member board tools (`swarm_post` / `swarm_read`) enabled
+ * - bits 8..31: deterministic 24-bit hash of effective external MCP signature (0 when no external MCP tools)
  */
 export function codexNativeToolsState(
   session: Omit<SessionLike, 'native_session_id' | 'native_inspect_tools'>,
   project?: ProjectLike | null,
   host?: HostLike | null,
+  mcpSignature?: string | null,
 ): number {
   let state = canInspectProject(session) ? 1 : 0;
   const direct = host?.kind === 'client' && project?.client_mode !== 'mirrored';
@@ -103,27 +126,75 @@ export function codexNativeToolsState(
     if (session.agent_access !== 'read') state |= 4;
   }
   if (session.parent_session_id && session.swarm_id) state |= 8;
-  return state;
+  const resolvedSignature = mcpSignature !== undefined
+    ? mcpSignature
+    : resolveSessionMcpSignature({ project, session });
+  const mcpHash = hashMcpSignature24(resolvedSignature);
+  return state + mcpHash * 256;
 }
 
 /** True when Codex's persisted native thread was started with a different dynamic toolset and must be renewed. */
-export function codexInspectToolsChanged(session: SessionLike, project?: ProjectLike | null, host?: HostLike | null): boolean {
+export function codexInspectToolsChanged(
+  session: SessionLike,
+  project?: ProjectLike | null,
+  host?: HostLike | null,
+  mcpSignature?: string | null,
+): boolean {
   if (session.engine !== 'codex' || !session.native_session_id) return false;
-  return (session.native_inspect_tools ?? 0) !== codexNativeToolsState(session, project, host);
+  return (session.native_inspect_tools ?? 0) !== codexNativeToolsState(session, project, host, mcpSignature);
 }
 
-/** Builds the `dynamicTools` namespace payload for `thread/start`, or undefined when no Hub tools are exposed. */
-export function codexDynamicToolsPayload(config: Pick<AgentConfig, 'orchestration'>, context: AgentContext) {
+/** Builds the `dynamicTools` namespaces payload for `thread/start`, or undefined when no Hub/MCP tools are exposed. */
+export function codexDynamicToolsPayload(config: Pick<AgentConfig, 'orchestration' | 'mcp'>, context: AgentContext) {
+  const namespaces: Array<{
+    type: 'namespace';
+    name: string;
+    description: string;
+    tools: Array<{ type: 'function'; name: string; description: string; inputSchema: Record<string, unknown> }>;
+  }> = [];
   const tools = hubToolsFor(config, context);
-  if (!tools.length) return undefined;
-  return [{
-    type: 'namespace',
-    name: hubToolNamespace,
-    description: isClientDirect(context)
-      ? 'Clinavat tools for client workspace file/shell operations and child agent orchestration.'
-      : 'Clinavat tools for starting and directing child agents.',
-    tools: tools.map(tool => ({ type: 'function', ...tool })),
-  }];
+  if (tools.length) {
+    namespaces.push({
+      type: 'namespace',
+      name: hubToolNamespace,
+      description: isClientDirect(context)
+        ? 'Clinavat tools for client workspace file/shell operations and child agent orchestration.'
+        : 'Clinavat tools for starting and directing child agents.',
+      tools: tools.map(tool => ({ type: 'function', ...tool })),
+    });
+  }
+  for (const entry of externalMcpServersFor(config, context)) {
+    if (!entry.tools.length) continue;
+    namespaces.push({
+      type: 'namespace',
+      name: entry.server.slug,
+      description: entry.server.label
+        ? `External MCP server "${entry.server.label}" (${entry.server.slug}) tools.`
+        : `External MCP server "${entry.server.slug}" tools.`,
+      tools: entry.tools.map(tool => ({
+        type: 'function',
+        name: tool.name,
+        description: tool.description ?? tool.name,
+        inputSchema: sanitizeToolSchemaForCompat(tool.inputSchema),
+      })),
+    });
+  }
+  return namespaces.length ? namespaces : undefined;
+}
+
+/** Dispatches a Codex `item/tool/call` to either built-in `clinavat` Hub tools or an enabled external MCP server. */
+export async function callCodexDynamicTool(
+  services: RunServices,
+  namespace: string,
+  tool: string,
+  args: unknown,
+  signal: AbortSignal,
+): Promise<HubToolResult> {
+  if (namespace === hubToolNamespace) return callHubTool(services, tool, args, signal);
+  if (services.config.mcp && externalMcpServersFor(services.config, services.context).some(entry => entry.server.slug === namespace)) {
+    return services.config.mcp.callTool(services, namespace, tool, args, signal);
+  }
+  return { text: `未知的工具：${namespace}.${tool}`, isError: true };
 }
 
 export function directDeclineHint(fileChange: boolean): string {

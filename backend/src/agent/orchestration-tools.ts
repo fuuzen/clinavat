@@ -4,6 +4,7 @@ import { workspacePath } from './environment.js';
 import { clientDirectToolsFor, isClientDirectToolName } from '../client-host/agent-tools.js';
 import { callClientDirectTool } from '../client-host/agent-tool-handlers.js';
 import type { AgentEngine } from './engines.js';
+import type { EffectiveMcpServer } from '../mcp/types.js';
 import type { AgentConfig, AgentContext, HubTool, HubToolResult, RunServices } from './types.js';
 
 /** The namespace of the Hub's tools: Claude Code shows them as mcp__clinavat__<tool>, Codex as clinavat.<tool>. */
@@ -92,6 +93,37 @@ export function isSwarmMember(context: Pick<AgentContext, 'session'>): boolean {
 
 export function hasHubMcp(context: Pick<AgentContext, 'host' | 'project' | 'session'>): boolean {
   return orchestrates(context) || hasClientDirectTools(context) || isReviewPeer(context) || isSwarmMember(context);
+}
+
+/** Returns the effective external MCP servers and their filtered tools for this session. */
+export function externalMcpServersFor(config: Pick<AgentConfig, 'mcp'>, context: AgentContext): EffectiveMcpServer[] {
+  return config.mcp?.effectiveToolsForSession(context).servers ?? [];
+}
+
+/** Returns the enabled external MCP server slugs for this session. */
+export function externalMcpServerNamesFor(config: Pick<AgentConfig, 'mcp'>, context: AgentContext): string[] {
+  return externalMcpServersFor(config, context).map(entry => entry.server.slug);
+}
+
+/** Returns all MCP server names active for this session: built-in `clinavat` (when enabled) plus external MCP slugs. */
+export function sessionMcpServerNames(config: Pick<AgentConfig, 'mcp'>, context: AgentContext): string[] {
+  const names: string[] = [];
+  if (hasHubMcp(context)) names.push(hubToolNamespace);
+  for (const slug of externalMcpServerNamesFor(config, context)) {
+    if (slug !== hubToolNamespace && !names.includes(slug)) names.push(slug);
+  }
+  return names;
+}
+
+/** True when `serverName` is an enabled external MCP server for this session and exposes `toolName`. */
+export function hasExternalMcpTool(
+  config: Pick<AgentConfig, 'mcp'>,
+  context: AgentContext,
+  serverName: string,
+  toolName: string,
+): boolean {
+  const matched = externalMcpServersFor(config, context).find(entry => entry.server.slug === serverName);
+  return !!matched && matched.tools.some(tool => tool.name === toolName);
 }
 
 /** Returns the merged Hub toolset for this session (orchestration + client-direct tools, deduplicated). */
@@ -205,4 +237,16 @@ export async function answerHubMcp(services: RunServices, message: { id?: unknow
     return { result: { content: mcpToolContent(result, services.context.session.engine), ...(result.isError ? { isError: true } : {}) } };
   }
   return { error: { code: -32601, message: `不支持的 MCP 方法：${String(message.method ?? '')}` } };
+}
+
+/** Routes one JSON-RPC message to either the built-in `clinavat` MCP server or an enabled external MCP server. */
+export async function answerMcpForServer(
+  services: RunServices,
+  serverName: string,
+  message: { id?: unknown; method?: unknown; params?: any },
+  signal: AbortSignal,
+): Promise<{ result: unknown } | { error: { code: number; message: string } } | undefined> {
+  if (serverName === hubToolNamespace) return answerHubMcp(services, message, signal);
+  if (services.config.mcp) return services.config.mcp.answerServerJsonRpc(services, serverName, message, signal);
+  return { error: { code: -32601, message: `未知的 MCP 服务器：${serverName}` } };
 }

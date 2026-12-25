@@ -3,10 +3,9 @@ import { RpcClient, type RpcMessage } from '../rpc.js';
 import { loadAgentModels } from '../model-catalog.js';
 import { codexPermissions, createCodexRequests } from './requests.js';
 import { conversationInstructions } from '../project-instructions.js';
-import { callHubTool, hubToolNamespace } from '../orchestration-tools.js';
 import { roleInstructions } from '../session-settings.js';
 import {
-  buildCodexThreadParams, buildCodexTurnSettings, codexDynamicToolsPayload, codexInput,
+  buildCodexThreadParams, buildCodexTurnSettings, callCodexDynamicTool, codexDynamicToolsPayload, codexInput,
   codexNativeToolsState, type CodexInput,
 } from './client-mode.js';
 import { codexServerArguments, createCodexGoalController, initializeCodexServer, type CodexGoalChange } from './goal.js';
@@ -119,6 +118,7 @@ export async function startCodex(services: RunServices, prompt: AgentPrompt, sig
     rpc.close();
     child.stdin.end();
     terminateProcess(child);
+    void services.config.mcp?.closeSession(services.context.session.id);
     if (error && !stopped && turnActive) rejectCompletion(error);
     else resolveCompletion();
   };
@@ -144,9 +144,9 @@ export async function startCodex(services: RunServices, prompt: AgentPrompt, sig
     if (message.method === 'thread/tokenUsage/updated') services.recordTokenUsage({ codex: { model: usageModel, tokenUsage: params.tokenUsage } });
     if (params.turnId && turnId && params.turnId !== turnId && message.method !== 'turn/started') return;
     if (message.method === 'item/tool/call' && message.id !== undefined) {
-      const result = params.namespace === hubToolNamespace
-        ? await callHubTool(services, String(params.tool ?? ''), params.arguments ?? {}, AbortSignal.any([signal, turnAbort.signal]))
-        : { text: `未知的工具：${String(params.namespace ?? '')}.${String(params.tool ?? '')}`, isError: true };
+      const result = await callCodexDynamicTool(
+        services, String(params.namespace ?? ''), String(params.tool ?? ''), params.arguments ?? {}, AbortSignal.any([signal, turnAbort.signal]),
+      );
       if (!finished) rpc.send({ id: message.id, result: { contentItems: codexDynamicToolContent(result), success: !result.isError } });
       return;
     }
@@ -312,8 +312,11 @@ export async function startCodex(services: RunServices, prompt: AgentPrompt, sig
     if (typeof result.reasoningEffort === 'string' && result.reasoningEffort) resolvedEffort = result.reasoningEffort;
     if (!selection.service_tier && typeof result.serviceTier === 'string' && result.serviceTier) resolvedServiceTier = result.serviceTier;
     if (signal.aborted) throw new Error('会话已停止');
+    const mcpSig = services.config.mcp
+      ? (selection.mcp_signature ?? services.config.mcp.effectiveToolsForSession(services.context).signature)
+      : (selection.mcp_signature ?? null);
     await services.update({ native_session_id: threadId,
-      ...(!nativeId && !forkFrom ? { native_inspect_tools: codexNativeToolsState(selection, services.context.project, services.context.host) } : {}) });
+      ...(!nativeId && !forkFrom ? { native_inspect_tools: codexNativeToolsState(selection, services.context.project, services.context.host, mcpSig) } : {}) });
     await goals.get();
     const turnSettings = buildCodexTurnSettings({ threadId, root, permissions, agentMode: selection.agent_mode, model, effort, serviceTier: selection.service_tier });
     requestTurn = (input: CodexInput[]) => rpc.request('turn/start', {

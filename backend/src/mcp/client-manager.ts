@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isClientDirect, isSuperAgent } from '../agent/orchestration-tools.js';
 import { getPermissionMode } from '../agent/permissions.js';
-import type { AgentContext, HubToolResult, RunServices } from '../agent/types.js';
+import type { AgentContext, HubToolContentItem, HubToolResult, RunServices } from '../agent/types.js';
 import type { ClientWorkspaceAdapter } from '../client-host/workspace-adapter.js';
 import type { Store } from '../database.js';
 import type { ExecutionHost } from '../execution/types.js';
@@ -22,7 +22,7 @@ import {
 
 const DEFAULT_IDLE_MS = 10 * 60_000;
 const MAX_TEXT_OUTPUT_BYTES = 128 * 1024;
-const MAX_IMAGE_BASE64_BYTES = 2 * 1024 * 1024;
+const MAX_MEDIA_BASE64_BYTES = 2 * 1024 * 1024;
 const RUG_PULL_WARNING = '远端 MCP 工具定义自上次探测后已发生变化，请仔细核对参数';
 
 export interface McpClientManagerOptions {
@@ -33,6 +33,18 @@ export interface McpClientManagerOptions {
   runtimeIdleMs?: number;
 }
 export interface ProbeMcpServerOptions { projectId?: string; devHostId?: string; isAdmin?: boolean; signal?: AbortSignal }
+export interface McpSignatureInput {
+  user?: { id?: string | null } | null;
+  project?: { id?: string | null; user_id?: string | null } | null;
+  session: Pick<AgentContext['session'],
+    'agent_mode' | 'agent_access' | 'orchestration' | 'orchestration_mode' | 'parent_session_id' | 'mcp_servers_json' | 'mcp_signature'
+  > & {
+    id?: string | null;
+    user_id?: string | null;
+    project_id?: string | null;
+    agent_profile?: string | null;
+  };
+}
 interface ConnectionScope { key: string; userId: string; sessionId: string; serverId: string }
 interface PooledConnection extends ConnectionScope {
   slug: string; session: McpJsonRpcSession; liveTools: Map<string, McpDiscoveredTool>;
@@ -54,6 +66,7 @@ function truncateUtf8(text: string, maxBytes: number): { text: string; truncated
 
 function formatCallResult(raw: McpCallToolResult): ResolvedToolExecution {
   const mcpContent: McpContentBlock[] = [];
+  const hubContent: HubToolContentItem[] = [];
   const textParts: string[] = [];
   let remaining = MAX_TEXT_OUTPUT_BYTES;
   let truncated = false;
@@ -66,15 +79,28 @@ function formatCallResult(raw: McpCallToolResult): ResolvedToolExecution {
     const out = cut.truncated ? `${cut.text}\n...[输出超过 128 KiB，已截断]` : cut.text;
     textParts.push(out);
     mcpContent.push({ type: 'text', text: out });
+    hubContent.push({ type: 'text', text: out });
   };
   for (const b of raw.content) {
     if (b.type === 'text') pushText(b.text);
     else if (b.type === 'image') {
-      const kib = Math.max(1, Math.ceil((b.data.length * 3) / 4 / 1024));
-      if (b.data.length > MAX_IMAGE_BASE64_BYTES) pushText(`[图片 ${b.mimeType}，约 ${kib} KiB，已超过 2 MiB 上限未内联]`);
-      else { mcpContent.push(b); textParts.push(`[图片 ${b.mimeType}，约 ${kib} KiB]`); }
+      const bytes = Math.max(1, Math.floor((b.data.length * 3) / 4));
+      const kib = Math.max(1, Math.ceil(bytes / 1024));
+      if (b.data.length > MAX_MEDIA_BASE64_BYTES) pushText(`[图片 ${b.mimeType}，约 ${kib} KiB，已超过 2 MiB 上限未内联]`);
+      else {
+        mcpContent.push(b);
+        hubContent.push({ type: 'image', mimeType: b.mimeType, data: b.data, bytes });
+        textParts.push(`[图片 ${b.mimeType}，约 ${kib} KiB]`);
+      }
     } else if (b.type === 'audio') {
-      pushText(`[音频 ${b.mimeType}，约 ${Math.max(1, Math.ceil((b.data.length * 3) / 4 / 1024))} KiB]`);
+      const bytes = Math.max(1, Math.floor((b.data.length * 3) / 4));
+      const kib = Math.max(1, Math.ceil(bytes / 1024));
+      if (b.data.length > MAX_MEDIA_BASE64_BYTES) pushText(`[音频 ${b.mimeType}，约 ${kib} KiB，已超过 2 MiB 上限未内联]`);
+      else {
+        mcpContent.push(b);
+        hubContent.push({ type: 'audio', mimeType: b.mimeType, data: b.data, bytes });
+        textParts.push(`[音频 ${b.mimeType}，约 ${kib} KiB]`);
+      }
     } else if (b.type === 'resource') {
       pushText(b.resource.text ? `[资源 ${b.resource.uri}]\n${b.resource.text}` : `[资源 ${b.resource.uri}${b.resource.mimeType ? ` (${b.resource.mimeType})` : ''}]`);
     }
@@ -84,13 +110,20 @@ function formatCallResult(raw: McpCallToolResult): ResolvedToolExecution {
   }
   if (!mcpContent.length) {
     const empty = raw.isError ? 'MCP 工具执行失败（未返回错误详情）' : '(无输出)';
-    mcpContent.push({ type: 'text', text: empty }); textParts.push(empty);
+    mcpContent.push({ type: 'text', text: empty });
+    hubContent.push({ type: 'text', text: empty });
+    textParts.push(empty);
   }
   if (truncated && !textParts[textParts.length - 1]?.includes('已截断')) {
     const note = '...[输出超过 128 KiB，已截断]';
-    textParts.push(note); mcpContent.push({ type: 'text', text: note });
+    textParts.push(note);
+    mcpContent.push({ type: 'text', text: note });
+    hubContent.push({ type: 'text', text: note });
   }
-  return { hubResult: { text: textParts.join('\n'), ...(raw.isError ? { isError: true } : {}) }, mcpContent };
+  return {
+    hubResult: { text: textParts.join('\n'), content: hubContent, ...(raw.isError ? { isError: true } : {}) },
+    mcpContent,
+  };
 }
 
 const isReadOnlyContext = (context: Pick<AgentContext, 'session'>) =>
@@ -104,6 +137,37 @@ function parseAllowlist(raw: string | null): Set<string> | null {
   catch { return null; }
 }
 
+const registeredManagers: McpClientManager[] = [];
+
+/**
+ * Resolves the deterministic external MCP toolset signature for a session or partial context.
+ * Prefers an explicitly populated `session.mcp_signature`, otherwise computes it live via the active `McpClientManager`
+ * so callers like `settingsKey` and `codexInspectToolsChanged` always observe live MCP changes without stale/empty mismatches.
+ */
+export function resolveSessionMcpSignature(input: McpSignatureInput): string {
+  if (input.session.mcp_signature !== undefined) return input.session.mcp_signature ?? '';
+  if (!registeredManagers.length) return '';
+  const userId = input.user?.id || input.session.user_id || input.project?.user_id || '';
+  const projectId = input.project?.id || input.session.project_id || '';
+  if (!userId || !projectId) return '';
+  let manager = registeredManagers[registeredManagers.length - 1]!;
+  if (registeredManagers.length > 1) {
+    for (let i = registeredManagers.length - 1; i >= 0; i--) {
+      const candidate = registeredManagers[i]!;
+      if (candidate.ownsProject(projectId)) { manager = candidate; break; }
+    }
+  }
+  try {
+    return manager.effectiveToolsForSession({
+      user: { id: userId },
+      project: { id: projectId } as AgentContext['project'],
+      session: input.session as AgentContext['session'],
+    }).signature;
+  } catch {
+    return '';
+  }
+}
+
 export class McpClientManager {
   private readonly pool = new Map<string, PooledConnection>();
   private readonly connecting = new Map<string, InFlightConnect>();
@@ -111,6 +175,15 @@ export class McpClientManager {
 
   constructor(private readonly options: McpClientManagerOptions) {
     this.idleMs = options.runtimeIdleMs ?? DEFAULT_IDLE_MS;
+    const existingIdx = registeredManagers.indexOf(this);
+    if (existingIdx >= 0) registeredManagers.splice(existingIdx, 1);
+    registeredManagers.push(this);
+    if (registeredManagers.length > 8) registeredManagers.shift();
+  }
+
+  ownsProject(projectId: string): boolean {
+    try { return Boolean(this.options.db.get<{ id: string }>('SELECT id FROM projects WHERE id=?', projectId)); }
+    catch { return false; }
   }
 
   private scheduleIdleEviction(conn: PooledConnection): void {
@@ -194,7 +267,7 @@ export class McpClientManager {
   }
 
   /** Computes effective external MCP servers, filtered tools (with read-only guardrails), and deterministic signature. */
-  effectiveToolsForSession(context: AgentContext): EffectiveMcpSessionTools {
+  effectiveToolsForSession(context: Pick<AgentContext, 'user' | 'project' | 'session'>): EffectiveMcpSessionTools {
     const resolvedServers = this.options.store.resolveSessionServers(context);
     if (!resolvedServers.length) return { servers: [], signature: '', totalTools: 0, truncated: false };
     const readOnlyOnly = isReadOnlyContext(context);
@@ -315,7 +388,12 @@ export class McpClientManager {
     }
     if (message.method === 'tools/call') {
       const executed = await this.executeTool(services, slug, String(params.name ?? ''), params.arguments ?? {}, signal);
-      return { result: { content: executed.mcpContent, ...(executed.hubResult.isError ? { isError: true } : {}) } };
+      const content = services.context.session.engine === 'claude'
+        ? executed.mcpContent.map(block => block.type === 'audio'
+          ? { type: 'text' as const, text: `[音频 ${block.mimeType}，约 ${Math.max(1, Math.ceil((block.data.length * 3) / 4 / 1024))} KiB]` }
+          : block)
+        : executed.mcpContent;
+      return { result: { content, ...(executed.hubResult.isError ? { isError: true } : {}) } };
     }
     return { error: { code: -32601, message: `不支持的 MCP 方法：${String(message.method ?? '')}` } };
   }

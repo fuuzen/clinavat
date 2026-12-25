@@ -4,7 +4,10 @@ import path from 'node:path';
 import { resolveUserApiModelContextWindow, userPiHomeDir, type UserApiModelConfig } from '../../accounts/user-api.js';
 import { HttpError } from '../../models.js';
 import { vmProjectRoot, vmWorkingDirectory } from '../environment.js';
-import { hubToolsFor, isClientDirect, isSuperAgent, nativeReadsEnabled, superNativeReadLimit, superReadModeOf } from '../orchestration-tools.js';
+import {
+  externalMcpServersFor, hubToolsFor, isClientDirect, isSuperAgent, nativeReadsEnabled, superNativeReadLimit, superReadModeOf,
+} from '../orchestration-tools.js';
+import { sanitizeToolSchemaForCompat } from '../../mcp/types.js';
 import { getPermissionMode } from '../permissions.js';
 import { conversationInstructions } from '../project-instructions.js';
 import type { RunServices } from '../types.js';
@@ -172,7 +175,20 @@ export async function preparePiRun(services: RunServices): Promise<PiRunSetup> {
     sessionPromptId: context.session.system_prompt_id,
     providerPromptId: provider.system_prompt_id,
   }) ?? null;
-  const hubTools = hubToolsFor(config, context);
+  const hubTools = [...hubToolsFor(config, context)];
+  const seenToolNames = new Set(hubTools.map(item => item.name));
+  for (const entry of externalMcpServersFor(config, context)) {
+    for (const tool of entry.tools) {
+      const qualifiedName = `${entry.server.slug}__${tool.name}`;
+      if (seenToolNames.has(qualifiedName)) continue;
+      seenToolNames.add(qualifiedName);
+      hubTools.push({
+        name: qualifiedName,
+        description: tool.description ? `[MCP ${entry.server.slug}] ${tool.description}` : `[MCP ${entry.server.slug}] ${tool.name}`,
+        inputSchema: sanitizeToolSchemaForCompat(tool.inputSchema),
+      });
+    }
+  }
 
   const extensionConfig = {
     projectRoot,
@@ -222,6 +238,9 @@ export async function preparePiRun(services: RunServices): Promise<PiRunSetup> {
     thinkingLevel,
     secrets,
     forkedSessionFile,
-    close: async () => { await rm(agentDir, { recursive: true, force: true }).catch(() => undefined); },
+    close: async () => {
+      void config.mcp?.closeSession(context.session.id);
+      await rm(agentDir, { recursive: true, force: true }).catch(() => undefined);
+    },
   };
 }

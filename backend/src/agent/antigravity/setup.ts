@@ -51,7 +51,11 @@ async function exists(file: string): Promise<boolean> {
 }
 
 /** Writes the settings and hooks agy reads from the slot home, before every start: a user's profile can bring older ones. */
-export async function prepareAntigravityHome(context: AgentContext, workspaceDir?: string): Promise<AntigravityHome> {
+export async function prepareAntigravityHome(
+  context: AgentContext,
+  workspaceDir?: string,
+  externalMcpServers: readonly string[] = [],
+): Promise<AntigravityHome> {
   const direct = isClientDirect(context);
   const mirrored = isClientMirrored(context);
   const hubRoot = context.project.local_path;
@@ -134,6 +138,7 @@ export async function prepareAntigravityHome(context: AgentContext, workspaceDir
     CLINAVAT_AGY_AGENT_DIR: context.session.agent_directory ?? '',
     CLINAVAT_AGY_TASK_DIR: taskDir ?? '',
     CLINAVAT_AGY_TASK_RUNNER: taskDir ? taskRunner : '',
+    CLINAVAT_AGY_MCP_SERVERS: externalMcpServers.join(','),
   };
   return { stopLog, stopOffset, shell, toolShim, taskDir, hookEnvironment,
     resetReadBudget: async () => { if (counter) await atomicWrite(counter, '0'); },

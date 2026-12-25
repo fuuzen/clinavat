@@ -251,14 +251,25 @@ def direct_paths_in_brain(payload, paths):
             return False
     return True
 
+def allowed_external_mcp_servers():
+    raw = os.environ.get('CLINAVAT_AGY_MCP_SERVERS') or ''
+    return {s.strip() for s in raw.split(',') if s.strip()}
+
 def is_clinavat_mcp_call(call):
     name = str(call.get('name') or '').strip()
     if MCP_TOOL_RE.match(name):
         return True
+    allowed_ext = allowed_external_mcp_servers()
     if name == 'call_mcp_tool':
         args = call.get('args') or {}
         server = str(args.get('ServerName') or args.get('serverName') or '').strip()
-        return server == 'clinavat'
+        return server == 'clinavat' or server in allowed_ext
+    for slug in allowed_ext:
+        variants = (slug, slug.replace('-', '_')) if '-' in slug else (slug,)
+        for variant in variants:
+            escaped = re.escape(variant)
+            if re.match(r'^mcp[_:./]+' + escaped + r'[_:./]+.+$', name) or re.match(r'^' + escaped + r'[:./]+.+$', name):
+                return True
     return False
 
 def direct_decision(payload, call):

@@ -6,7 +6,7 @@ import { agentEnvironment, agentScope, observeProcessClose, terminateProcess, vm
 import { readJsonLines } from '../ndjson.js';
 import { claudePermissionMode } from '../permissions.js';
 import { conversationInstructions } from '../project-instructions.js';
-import { hasHubMcp, hubToolNamespace, isClientDirect, isSuperAgent, nativeReadsEnabled } from '../orchestration-tools.js';
+import { isClientDirect, isSuperAgent, nativeReadsEnabled, sessionMcpServerNames } from '../orchestration-tools.js';
 import { ClaudeQuotaTracker } from './quota.js';
 import { ClaudeRetries } from './retries.js';
 import { ClaudeUsageMeter } from '../../token-usage/meters.js';
@@ -94,9 +94,10 @@ export async function startClaude(services: RunServices, prompt: AgentPrompt, si
       : direct
         ? 'WebFetch,WebSearch,AskUserQuestion,ExitPlanMode'
         : 'Bash,Read,Edit,Write,Glob,Grep,WebFetch,WebSearch,Agent,AskUserQuestion,ExitPlanMode',
-    // The Hub's tools are an in-process server: the CLI reaches it through control requests on stdio.
-    '--strict-mcp-config', '--mcp-config', JSON.stringify({ mcpServers: hasHubMcp(services.context)
-      ? { [hubToolNamespace]: { type: 'sdk', name: hubToolNamespace } } : {} }),
+    // The Hub and external MCP tools run as in-process SDK servers: the CLI reaches them through control requests on stdio.
+    '--strict-mcp-config', '--mcp-config', JSON.stringify({
+      mcpServers: Object.fromEntries(sessionMcpServerNames(services.config, services.context).map(name => [name, { type: 'sdk', name }])),
+    }),
     '--model', services.context.session.model || 'default',
     ...(services.context.session.reasoning_effort ? ['--effort', services.context.session.reasoning_effort] : []),
     ...(services.context.session.native_session_id ? ['--resume', nativeId]
@@ -358,6 +359,7 @@ export async function startClaude(services: RunServices, prompt: AgentPrompt, si
     child.once('error', error => { resultError = error.message; });
     child.once('close', (code, exitSignal) => {
       clearTimeout(exitGrace);
+      void services.config.mcp?.closeSession(services.context.session.id);
       control.close(new Error(resultError || diagnostics.trim() || `Claude CLI 已退出（${code ?? exitSignal}）`));
       signal?.removeEventListener('abort', stop);
       lines.close();

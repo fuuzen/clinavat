@@ -26,6 +26,25 @@ function formatDynamicToolContent(items: unknown[]): string {
   return parts.join('\n').slice(0, 128 * 1024);
 }
 
+/** Formats native Codex `mcpToolCall` result content or error message safely without persisting raw base64 data. */
+function formatMcpToolCallOutput(item: Record<string, any>): string | undefined {
+  if (item.error) {
+    const message = typeof item.error === 'string' ? item.error : typeof item.error?.message === 'string' ? item.error.message : JSON.stringify(item.error);
+    return message.slice(0, 128 * 1024);
+  }
+  const content = item.result?.content;
+  if (!Array.isArray(content)) return undefined;
+  const parts: string[] = [];
+  for (const raw of content) {
+    if (!raw || typeof raw !== 'object') continue;
+    const block = raw as Record<string, unknown>;
+    if (block.type === 'text' && typeof block.text === 'string' && block.text) parts.push(block.text);
+    else if (block.type === 'image') parts.push(`[image: ${typeof block.mimeType === 'string' ? block.mimeType : 'image'}]`);
+    else if (block.type === 'audio') parts.push(`[audio: ${typeof block.mimeType === 'string' ? block.mimeType : 'audio'}]`);
+  }
+  return parts.length ? parts.join('\n').slice(0, 128 * 1024) : undefined;
+}
+
 /** Read, List, or Search for a command whose every action is read-only, with the parsed actions as its input. */
 function readOnlyCommand(item: Record<string, any>): { tool: string; input: unknown } | undefined {
   const actions: unknown[] = Array.isArray(item.commandActions) ? item.commandActions : [];
@@ -111,7 +130,8 @@ export class CodexSubagents {
     if (completed) this.commandTools.delete(String(item.id));
     const event = {
       id: item.id, tool: readOnly?.tool ?? (item.type === 'fileChange' ? 'apply_patch' : collab ? `agent.${String(item.tool)}`
-        : item.type === 'dynamicToolCall' ? `${String(item.namespace ?? 'dynamic')}.${String(item.tool)}` : item.type),
+        : item.type === 'dynamicToolCall' ? `${String(item.namespace ?? 'dynamic')}.${String(item.tool)}`
+          : item.type === 'mcpToolCall' ? `${String(item.server ?? 'mcp')}.${String(item.tool ?? '')}` : item.type),
       input: readOnly?.input ?? (collab ? { prompt: item.prompt, model: item.model, agents: this.agentNames(item.receiverThreadIds) }
         : item.command ?? item.action ?? item.arguments ?? item.changes),
       ...(agent ? { agent } : {}),
@@ -125,10 +145,11 @@ export class CodexSubagents {
         .join('\n\n').slice(0, 128 * 1024) || undefined
         : typeof item.aggregatedOutput === 'string' ? item.aggregatedOutput.slice(0, 128 * 1024)
           : Array.isArray(item.contentItems) ? formatDynamicToolContent(item.contentItems)
-            : undefined,
+            : item.type === 'mcpToolCall' ? formatMcpToolCallOutput(item)
+              : undefined,
       status: item.status === 'declined' ? 'declined'
         : ['cancelled', 'canceled', 'interrupted'].includes(item.status) ? 'interrupted'
-        : item.status === 'failed' || item.exitCode > 0 || item.success === false ? 'failed' : 'completed',
+        : item.status === 'failed' || item.exitCode > 0 || item.success === false || Boolean(item.error) ? 'failed' : 'completed',
     };
   }
 

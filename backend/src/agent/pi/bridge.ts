@@ -1,5 +1,5 @@
-import { callHubTool } from '../orchestration-tools.js';
-import type { RunServices } from '../types.js';
+import { callHubTool, externalMcpServersFor } from '../orchestration-tools.js';
+import type { HubToolResult, RunServices } from '../types.js';
 import { unansweredNotice, type UserInputQuestion } from '../user-input.js';
 
 export interface PiUiRequest {
@@ -13,6 +13,20 @@ export interface PiUiRequest {
 }
 
 type ReplyFn = (response: Record<string, unknown>) => void;
+
+/** Pi tool results only support text and image blocks; convert audio blocks to explicit text placeholders so they are never silently dropped. */
+function normalizePiToolResult(result: HubToolResult): HubToolResult {
+  if (!result.content?.some(item => item.type === 'audio')) return result;
+  return {
+    ...result,
+    content: result.content.map(item => {
+      if (item.type !== 'audio') return item;
+      const bytes = item.bytes ?? Math.max(1, Math.floor((item.data.length * 3) / 4));
+      const kib = Math.max(1, Math.ceil(bytes / 1024));
+      return { type: 'text', text: `[音频 ${item.mimeType}，约 ${kib} KiB]` };
+    }),
+  };
+}
 
 function parseQuestions(raw: unknown): UserInputQuestion[] {
   if (!Array.isArray(raw)) return [];
@@ -95,8 +109,20 @@ export async function handlePiUiRequest(
   if (method === 'input' && title.startsWith('CLINAVAT_HUB_TOOL:')) {
     try {
       const payload = JSON.parse(title.slice('CLINAVAT_HUB_TOOL:'.length)) as { name?: string; args?: unknown };
-      const result = await callHubTool(services, String(payload.name ?? ''), payload.args ?? {}, signal);
-      reply({ type: 'extension_ui_response', id, value: JSON.stringify(result) });
+      const rawName = String(payload.name ?? '');
+      const sep = rawName.indexOf('__');
+      let result;
+      if (sep > 0 && sep + 2 < rawName.length && services.config.mcp) {
+        const slug = rawName.slice(0, sep);
+        const toolName = rawName.slice(sep + 2);
+        const isExternal = externalMcpServersFor(services.config, services.context).some(entry => entry.server.slug === slug);
+        result = isExternal
+          ? await services.config.mcp.callTool(services, slug, toolName, payload.args ?? {}, signal)
+          : await callHubTool(services, rawName, payload.args ?? {}, signal);
+      } else {
+        result = await callHubTool(services, rawName, payload.args ?? {}, signal);
+      }
+      reply({ type: 'extension_ui_response', id, value: JSON.stringify(normalizePiToolResult(result)) });
     } catch (error) {
       reply({
         type: 'extension_ui_response',

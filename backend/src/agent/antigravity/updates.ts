@@ -104,6 +104,23 @@ export function describeToolCall(call: AcpToolCall): { tool: string; input: Reco
     const command = typeof args.CommandLine === 'string' ? unwrapTaskRunnerCommand(args.CommandLine) : args.CommandLine;
     return { tool: 'Bash', input: { command, description: args.toolSummary } };
   }
+  if (call.name === 'call_mcp_tool') {
+    const serverName = typeof args.ServerName === 'string' ? args.ServerName.trim()
+      : typeof args.serverName === 'string' ? args.serverName.trim() : '';
+    const toolName = typeof args.ToolName === 'string' ? args.ToolName.trim()
+      : typeof args.toolName === 'string' ? args.toolName.trim() : '';
+    const rawArgs = args.Arguments ?? args.arguments;
+    const mcpInput = rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)
+      ? rawArgs as Record<string, unknown>
+      : args;
+    return {
+      tool: serverName && toolName ? `mcp.${serverName}.${toolName}` : (call.name || call.title || 'mcp'),
+      input: mcpInput,
+    };
+  }
+  if (typeof call.name === 'string' && /^mcp[_:./]+/i.test(call.name.trim())) {
+    return { tool: call.name.trim(), input: args };
+  }
   const diff = call.content?.find(item => item.type === 'diff' && typeof item.path === 'string');
   if (diff) {
     return diff.oldText === null || diff.oldText === undefined
