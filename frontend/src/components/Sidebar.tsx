@@ -1,27 +1,7 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
-  BookMarked,
-  ChevronDown,
-  ChevronRight,
-  ExternalLink,
-  Folder,
-  FolderSync,
-  GitBranch,
-  Laptop,
-  LogOut,
-  MessagesSquare,
-  Monitor,
-  MoreHorizontal,
-  Network,
-  PanelLeftClose,
-  Plus,
-  Search,
-  Server,
-  Settings2,
-  ShieldCheck,
-  Trash2,
-  X,
-  Timer,
+  Blocks, BookMarked, ChevronDown, ChevronRight, ExternalLink, Folder, FolderSync, GitBranch, Laptop, LogOut,
+  MessagesSquare, Monitor, MoreHorizontal, Network, PanelLeftClose, Plus, Search, Server, Settings2, ShieldCheck, Trash2, X, Timer,
 } from "lucide-react";
 import Brand from "./Brand";
 import HostMenu from "./sidebar/HostMenu";
@@ -68,6 +48,8 @@ interface Props {
   onDiscuss: (project: Project) => void;
   /** Opens persistent project memories in a browsable modal. */
   onMemory: (project: Project) => void;
+  /** Opens default MCP servers binding modal for a project. */
+  onProjectMcp: (project: Project) => void;
   /** Opens the project's background jobs (clinavat-job). */
   onJobs: (project: Project) => void;
   /** Opens worktree initialization setup for a project. */
@@ -333,6 +315,17 @@ export default function Sidebar(props: Props) {
                                     <BookMarked size={14} />
                                     项目记忆
                                   </button>
+                                  {!project.parent_project_id && (
+                                    <button
+                                      role="menuitem"
+                                      disabled={maintenanceEnabled}
+                                      title={maintenanceEnabled ? maintenanceTip : "配置该项目下新对话默认启用的 MCP 服务器"}
+                                      onClick={() => { props.onProjectMcp(project); setMenu(""); }}
+                                    >
+                                      <Blocks size={14} />
+                                      默认 MCP 服务器
+                                    </button>
+                                  )}
                                   {!client && (
                                     <button role="menuitem" onClick={() => { props.onJobs(project); setMenu(""); }}>
                                       <Timer size={14} />

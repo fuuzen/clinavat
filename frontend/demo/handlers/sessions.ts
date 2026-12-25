@@ -208,7 +208,41 @@ export const sessionHandlers = [
     return HttpResponse.json(next);
   }),
   http.get("/api/agent-profiles", () => HttpResponse.json(db.agentProfiles)),
-  http.post("/api/agent-profiles", () => fail(409, "在线预览中无法保存智能体名册")),
+  http.post("/api/agent-profiles", async ({ request }) => {
+    const body = await readBody<{
+      name: string; engine: Session["engine"] | null; slotId: string | null; model: string | null;
+      reasoningEffort: string | null; serviceTier?: string | null; access: "read" | "write";
+      instructions: string | null; mcpServers?: string[] | null;
+    }>(request);
+    const created = {
+      id: crypto.randomUUID(), name: body.name, engine: body.engine, slot_id: body.slotId, model: body.model,
+      reasoning_effort: body.reasoningEffort, service_tier: body.serviceTier ?? null, access: body.access,
+      instructions: body.instructions, mcpServers: body.mcpServers ?? null,
+    };
+    db.agentProfiles.push(created);
+    return HttpResponse.json(created, { status: 201 });
+  }),
+  http.put("/api/agent-profiles/:id", async ({ params, request }) => {
+    const profile = db.agentProfiles.find((item) => item.id === params.id);
+    if (!profile) return fail(404, "名册中没有这个智能体");
+    const body = await readBody<{
+      name: string; engine: Session["engine"] | null; slotId: string | null; model: string | null;
+      reasoningEffort: string | null; serviceTier?: string | null; access: "read" | "write";
+      instructions: string | null; mcpServers?: string[] | null;
+    }>(request);
+    Object.assign(profile, {
+      name: body.name, engine: body.engine, slot_id: body.slotId, model: body.model,
+      reasoning_effort: body.reasoningEffort, service_tier: body.serviceTier ?? null,
+      access: body.access, instructions: body.instructions,
+      ...(body.mcpServers !== undefined ? { mcpServers: body.mcpServers } : {}),
+      customized: Boolean(profile.builtIn),
+    });
+    return HttpResponse.json(profile);
+  }),
+  http.delete("/api/agent-profiles/:id", ({ params }) => {
+    db.agentProfiles = db.agentProfiles.filter((item) => item.id !== params.id);
+    return ok();
+  }),
   // The preview runs no CLIs, so there is nobody to discuss with.
   http.post("/api/projects/:id/discussions", () => fail(409, "在线预览中无法启动参与讨论的 CLI")),
   http.post("/api/discussions/:id/stop", () => fail(404, "讨论不存在")),

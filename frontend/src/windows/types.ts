@@ -6,6 +6,7 @@ export type DetachedWindowKind = "preview" | "settings" | "admin" | "memory" | "
 export const SETTINGS_TABS = [
   "account",
   "custom-api",
+  "mcp",
   "usage",
   "conversation",
   "roster",
@@ -25,6 +26,7 @@ export const ADMIN_TABS = [
   "connections",
   "users",
   "slots",
+  "mcp",
   "usage",
   "questions",
 ] as const satisfies readonly AdminTab[];

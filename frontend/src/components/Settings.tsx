@@ -2,6 +2,7 @@ import { lazy, Suspense, useState } from "react";
 import {
   Archive,
   BarChart3,
+  Blocks,
   CircleUserRound,
   Home,
   MessageCircleQuestion,
@@ -16,6 +17,7 @@ import type { SettingsTab } from "../windows/types";
 import { Modal } from "./Dialogs";
 import AccountSettings from "./settings/AccountSettings";
 import CustomApiSettings from "./settings/CustomApiSettings";
+import McpUserSettings from "./mcp/McpUserSettings";
 import RosterSettings from "./settings/RosterSettings";
 import ServiceStatus from "./settings/ServiceStatus";
 import QuestionSettings from "./settings/QuestionSettings";
@@ -75,6 +77,10 @@ export default function Settings({
           <Plug size={16} />
           自定义 API
         </button>
+        <button className={tab === "mcp" ? "active" : ""} onClick={() => selectTab("mcp")}>
+          <Blocks size={16} />
+          MCP 服务
+        </button>
         <button className={tab === "usage" ? "active" : ""} onClick={() => selectTab("usage")}>
           <BarChart3 size={16} />
           用量统计
@@ -112,6 +118,9 @@ export default function Settings({
         )}
         {tab === "custom-api" && (
           <CustomApiSettings onRefresh={onRefresh} onNotice={onNotice} />
+        )}
+        {tab === "mcp" && (
+          <McpUserSettings overview={overview} onNotice={onNotice} />
         )}
         {tab === "usage" && <TokenUsageSettings />}
         {tab === "conversation" && (

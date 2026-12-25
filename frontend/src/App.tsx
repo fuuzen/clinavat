@@ -374,6 +374,7 @@ export default function App() {
         onArchive={(selected, archived) => void archiveSession(selected, archived)}
         onDiscuss={(target) => setDialog({ type: "discussion", project: target })}
         onMemory={openMemory}
+        onProjectMcp={(target) => setDialog({ type: "project-mcp", project: target })}
         onJobs={(target) => setDialog({ type: "jobs", project: target })}
         onWorktree={(target) => setDialog({ type: "worktree", project: target })}
         onSyncManage={(target, host) => setDialog({ type: "sync", project: target, host })}
@@ -416,6 +417,7 @@ export default function App() {
           onSlotChange={changeSlot}
           onSystemPromptChange={changeSystemPrompt}
           onManageSystemPrompts={() => openSettings("custom-api")}
+          onManageMcp={() => openSettings("mcp")}
           onPause={runControl.pause}
           onResume={runControl.resume}
           onRestore={(target) => archiveSession(target, false).then(() => undefined)}
@@ -472,6 +474,7 @@ export default function App() {
         onOpenSession={openSession}
         onRestoreSession={(target) => archiveSession(target, false)}
         onSessionDeleted={handleSessionDeleted}
+        onOpenSettings={openSettings}
       />
     </div>
   );

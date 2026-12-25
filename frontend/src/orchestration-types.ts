@@ -307,6 +307,7 @@ export interface AgentProfile {
   service_tier?: string | null;
   access: "read" | "write";
   instructions: string | null;
+  mcpServers?: string[] | null;
   builtIn?: boolean;
   customized?: boolean;
   summary?: string | null;

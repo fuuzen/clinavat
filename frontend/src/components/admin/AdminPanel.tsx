@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { BarChart3, Boxes, Globe2, Home, LayoutDashboard, Menu, MessageCircleQuestion, Network, PanelLeftOpen, Server, ShieldCheck, Users, Waypoints, X } from "lucide-react";
+import { BarChart3, Blocks, Boxes, Globe2, Home, LayoutDashboard, Menu, MessageCircleQuestion, Network, PanelLeftOpen, Server, ShieldCheck, Users, Waypoints, X } from "lucide-react";
 import { api, errorText } from "../../api";
 import { useSiteSettings } from "../../site/store";
 import type { DevHost, Overview, Project, Slot, User } from "../../types";
@@ -13,6 +13,7 @@ import ResourceManagement from "./ResourceManagement";
 import QuestionDefaults from "./QuestionDefaults";
 import OrchestrationLimits from "./OrchestrationLimits";
 import CustomApiAdminSettings from "./CustomApiAdminSettings";
+import McpAdminSettings from "../mcp/McpAdminSettings";
 import TokenUsageReport from "./TokenUsageReport";
 import type { AdminHealth, AdminTab } from "./types";
 
@@ -44,6 +45,7 @@ const tabs = [
   { id: "connections", label: "开发机连接", icon: Network },
   { id: "users", label: "用户与权限", icon: Users },
   { id: "slots", label: "槽位管理", icon: ShieldCheck },
+  { id: "mcp", label: "MCP 服务", icon: Blocks },
   { id: "usage", label: "用量统计", icon: BarChart3 },
   { id: "questions", label: "对话设置", icon: MessageCircleQuestion },
 ] satisfies { id: AdminTab; label: string; icon: typeof Server }[];
@@ -145,6 +147,7 @@ export default function AdminPanel(props: Props) {
             {(id === "workspaces" || id === "connections") && tab === id && <ResourceManagement kind={id} overview={props.overview} users={users} selectedUserId={resourceUserId} onSelectUser={setResourceUserId} onOpenProject={props.onOpenProject} onNewProject={props.onNewProject} onNewHost={props.onNewHost} onEditHost={props.onEditHost} onConnect={props.onConnect} onRefresh={refresh} refreshing={loading} />}
             {id === "users" && tab === id && <div className="admin-existing-module"><UserManagement currentUserId={props.overview.user.id} onRefresh={refresh} onSlots={() => selectTab("slots")} /></div>}
             {id === "slots" && tab === id && <div className="admin-existing-module"><SlotManagement onRefresh={refresh} /></div>}
+            {id === "mcp" && tab === id && <McpAdminSettings overview={props.overview} />}
             {id === "questions" && tab === id && <><QuestionDefaults /><OrchestrationLimits /><CustomApiAdminSettings /></>}
             {id === "usage" && tab === id && <TokenUsageReport />}
           </section>

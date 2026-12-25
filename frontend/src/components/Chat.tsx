@@ -77,6 +77,7 @@ interface Props {
   onSlotChange: (sessionId: string, selection: AccountSelection) => Promise<void>;
   onSystemPromptChange: (sessionId: string, systemPromptId: string | null) => Promise<void>;
   onManageSystemPrompts?: () => void;
+  onManageMcp?: () => void;
   onPermissionChange: (sessionId: string, mode: PermissionMode) => Promise<void>;
   onStop: () => void;
   onPause: () => Promise<boolean>;
@@ -131,10 +132,7 @@ export default function Chat(props: Props) {
   const {
     stickToBottom, stickToBottomRef, stickBottom, unstickFromBottom, handleWheel, handleScroll,
   } = useChatAutoScroll({
-    scrollRef,
-    sessionId: session?.id,
-    projectId: project?.id,
-    loading: props.loading,
+    scrollRef, sessionId: session?.id, projectId: project?.id, loading: props.loading,
     followDeps: [
       props.messages, props.turns, props.streaming, props.tools, props.approvals,
       goal.goal, goal.visible, goal.editing, btw.exchanges,
@@ -194,20 +192,9 @@ export default function Chat(props: Props) {
     && !props.streaming
     && !(session && (session.parent_session_id || session.agent_name));
   const chatMascot = useChatMascot({
-    project,
-    session,
-    turns: props.turns,
-    engine: currentEngine,
-    slot,
-    catalogSlot,
-    catalogModels,
-    preference: overview.agentDefaults?.[currentEngine],
-    selection,
-    isNewConversation,
-    active,
-    runStatus,
-    runtimeTasksCount: sessionRuntime.runtime.tasks.length,
-    backgroundActivity: overview.backgroundActivity,
+    project, session, turns: props.turns, engine: currentEngine, slot, catalogSlot, catalogModels,
+    preference: overview.agentDefaults?.[currentEngine], selection, isNewConversation, active, runStatus,
+    runtimeTasksCount: sessionRuntime.runtime.tasks.length, backgroundActivity: overview.backgroundActivity,
   });
 
   return (
@@ -386,6 +373,7 @@ export default function Chat(props: Props) {
           onPause={() => void props.onPause()}
           onResume={() => void props.onResume()}
           onScrollToBottom={stickBottom}
+          onManageMcp={props.onManageMcp}
           onNotice={props.onNotice}
           status={<>
             <RuntimeStrip
