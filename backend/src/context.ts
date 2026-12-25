@@ -28,6 +28,8 @@ import type { MaintenanceService } from './runtime/maintenance.js';
 import type { BtwService } from './agent/btw/service.js';
 import type { CustomApiSettingsStore, UserApiProviderStore } from './accounts/user-api.js';
 import type { UserSystemPromptStore } from './accounts/user-system-prompts.js';
+import type { ProjectJobs } from './jobs/service.js';
+import type { McpSubsystem } from './mcp/routes.js';
 import { HttpError, type ClientDevice, type Host, type Project, type Session } from './models.js';
 
 export interface Context {
@@ -61,6 +63,8 @@ export interface Context {
   customApiSettings: CustomApiSettingsStore;
   userApiProviders: UserApiProviderStore;
   userSystemPrompts: UserSystemPromptStore;
+  projectJobs?: ProjectJobs;
+  mcp?: McpSubsystem;
 }
 const activeResources = new WeakMap<Context, Set<string>>();
 const sharedResources = new WeakMap<Context, Map<string, number>>();
